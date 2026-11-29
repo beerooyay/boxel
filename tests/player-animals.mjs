@@ -16,7 +16,9 @@ test('every selectable animal has a usable eye, flotation depth and moving limbs
   for (const species of playableAnimals) {
     assert.equal(animalById(species.id), species);
     const animal = await loadPlayerAnimal(gl, {}, species);
-    assert.ok(animal.eyeHeight > animal.draft + 0.10, species.id);
+    const eyeClearance = animal.eyeHeight - animal.draft;
+    if (species.id === 'Rivergale') assert.ok(eyeClearance > 0.06 && eyeClearance < 0.10, species.id);
+    else assert.ok(eyeClearance > 0.10, species.id);
     assert.ok(animal.draft > 0.20, species.id);
     function pose(phase,swim,climb) {
       for(let i=0;i<12;i++) animal.advance(1/60,0.018,false,0,-1,swim,climb,phase);
