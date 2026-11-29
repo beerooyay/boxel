@@ -5130,13 +5130,12 @@ function scripted(m, frames = 900, view = 'shore') {
     sources: [[...LAKE, 1.27], [spring.x, spring.z, 0.55]] });
   bootStatus('Finishing the sky and lighting…');
   checkPrograms();
-  const t0 = performance.now();
   glowF = new Layer(engine.boxel, SPECS.glow, texGlow);
   groundF = new Layer(engine.boxel, SPECS.moist, texGround);
   wearF = new Layer(engine.boxel, SPECS.wear, texWear);
   setMode(BOXEL);
   refreshModeUI();
-  document.getElementById('status').textContent = `boxel ready: three surface fields on an unbounded plane, cones computed in ${Math.round(performance.now() - t0)} ms`;
+  document.getElementById('status').textContent = '';
   if (touch) { document.getElementById('go').textContent = GRASS_LAB ? 'Enter grass lab' : 'Tap to step onto the shore'; document.getElementById('keys').innerHTML = '<b>left thumb</b><span>walk, pull back, or push forward to run</span><b>right thumb</b><span>look</span><b>buttons</b><span>jump, throw, or open the field menu</span>'; }
   window.__game = { setNight: (v) => { night = nightTarget = v; }, setDay: (a) => { day = a === null ? 'still' : 'paused'; dayAngle = a ?? 0; shadowKeys.stale = true; },
     runDay: (seconds) => { day = 'running'; for (let s = 0; s < seconds; s += 1 / 30) { advanceDay(1 / 30); placeStar(); } day = 'paused'; }, setStorm: (v) => { storm = stormTarget = v; }, look: (view, pitch, yaw) => { const c = typeof view === 'string' ? VIEWS[view] : view; Object.assign(player, { x: c.eye[0], y: c.eye[1] - 1.65, z: c.eye[2], yaw: c.yaw + (yaw ?? 0), pitch: pitch ?? c.pitch, bob: 0, vx: 0, vz: 0 });
@@ -5195,7 +5194,8 @@ function scripted(m, frames = 900, view = 'shore') {
   enter.disabled = false;
   document.getElementById('bootRetry').hidden = true;
   if (!touch) enter.textContent = GRASS_LAB ? 'Enter grass lab' : 'Step onto the shore';
-  document.getElementById('intro').addEventListener('click', () => {
+  document.getElementById('intro').addEventListener('click', event => {
+    if (enter.disabled || event.target.closest('details, a')) return;
     document.getElementById('intro').hidden = true; document.documentElement.classList.remove('intro'); started = true;
     audio = createAudio(); audio?.resume();
 

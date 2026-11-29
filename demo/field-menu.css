@@ -1,0 +1,62 @@
+/* The cover and its field-menu inset share the same printed frame and ice-blue ink. */
+#intro, #fieldMenu {
+  --ice: #afedf1;
+  --paper: #f2f2ec;
+  --line: #94b2b65c;
+  --charcoal: #141b20;
+  color: var(--paper);
+}
+.wordmark { font: 800 1em/.88 var(--display); letter-spacing: .075em; margin: 0; }
+.wordmark span { color: var(--ice); }
+#intro {
+  position: fixed; inset: 0; z-index: 20; isolation: isolate; overflow-y: auto;
+  display: flex; flex-direction: column; box-sizing: border-box;
+  padding: max(42px, 7vh) max(42px, 7vw); background: var(--charcoal);
+}
+#intro::before {
+  content: ""; position: fixed; inset: 0 0 0 auto; width: max(76vw, 108vh); max-width: 100%; z-index: -1; pointer-events: none;
+  background: linear-gradient(90deg,var(--charcoal),#141b20e0 13%,#141b205e 36%,transparent 64%),
+    linear-gradient(0deg,#12191ed6,transparent 46%), url(valley-cover.webp) center 44% / cover no-repeat;
+}
+#intro::after {
+  content: ""; position: fixed; inset: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  border: 1px solid #c4d5d961; border-radius: 2px 2px 34px 2px; pointer-events: none;
+}
+#intro .card { margin-top: auto; width: min(29rem,100%); display: grid; gap: 17px; }
+#intro h1 { font-size: clamp(3.4rem,8vw,8.5rem); }
+#intro h1::after, #fieldMenu h2::after {
+  content: ""; display: block; width: 100%; height: 2px; margin-top: 20px;
+  background: linear-gradient(90deg,var(--ice) 0 13%,var(--line) 13% 100%);
+}
+#intro p { max-width: 37ch; margin: 0; font: 400 1rem/1.5 var(--body); color: #e1e5e4; }
+#intro summary { width: fit-content; cursor: pointer; font: 500 .79rem/1.6 var(--mono); color: #ccdada; }
+#intro .keys { display: grid; grid-template-columns: auto 1fr; gap: .3em .85em; margin-top: 8px; font: .78rem/1.5 var(--body); }
+#intro .keys b { color: var(--ice); }
+#intro .go { justify-self: start; padding: 12px 20px; border: 1px solid var(--ice); border-radius: 2px 2px 12px 2px; background: var(--ice); color: #102329; cursor: pointer; font: 600 .87rem var(--display); letter-spacing: .08em; }
+#intro .go:disabled { background: #22373c; color: #c4d6d8; border-color: var(--line); cursor: progress; }
+#intro .status { font: .75rem/1.5 var(--mono); color: #cfdddd; }
+#intro .status:empty, #animalStatus:empty { display: none; }
+#intro :focus-visible, #fieldMenu :focus-visible { outline: 2px solid var(--ice); outline-offset: 3px; }
+#fieldMenu { box-sizing: border-box; width: min(28rem,calc(100vw - 24px)); max-height: 90vh; max-height: 90dvh; overflow: auto; margin: auto max(12px,env(safe-area-inset-right)) auto auto; padding: 0 22px 20px; background: var(--charcoal); border: 1px solid var(--line); border-radius: 2px 2px 28px 2px; box-shadow: 0 12px 48px #0008; }
+#fieldMenu::backdrop { background: #0a12184d; }
+#fieldMenu header { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin: 0 -22px 18px; padding: 34px 22px 17px; background: linear-gradient(0deg,#141b20,transparent 160%),url(valley-cover.webp) center 18% / cover; }
+#fieldMenu header .wordmark { font-size: 2.55rem; }
+#fieldMenu h2, #fieldMenu legend { font: 600 .76rem var(--display); letter-spacing: .17em; text-transform: uppercase; }
+#fieldMenu h2 { margin: 9px 0 0; }
+#fieldMenu h2::after { margin-top: 10px; }
+#fieldMenu fieldset { min-width: 0; display: flex; flex-wrap: wrap; gap: 7px; border: 0; border-top: 1px solid var(--line); padding: 10px 0 0; margin: 16px 0; }
+#fieldMenu legend { padding: 0 10px 0 0; color: var(--ice); }
+#fieldMenu button, #animalChoice { background: #232e34; color: var(--paper); border: 1px solid #46585f; border-radius: 2px 2px 8px 2px; padding: 8px 11px; font: 500 .88rem var(--body); cursor: pointer; }
+#fieldMenu button[aria-pressed=true], #fieldMenu #menuClose { background: #263f44; color: var(--ice); border-color: #8dc4c8; }
+#fieldMenu button:hover { border-color: var(--ice); }
+#playerSettings label { align-self: center; }
+#playerSettings .camera-options { display: flex; gap: 7px; width: 100%; }
+#fieldMenu p, #animalStatus { font: .82rem/1.5 var(--body); color: #c3d0d1; }
+@media (max-width: 700px) and (orientation: portrait) {
+  #intro { padding: max(34px,env(safe-area-inset-top)) 8vw max(40px,env(safe-area-inset-bottom)); }
+  #intro::before { inset: 0 0 auto; width: 100%; height: 74%; background: linear-gradient(0deg,var(--charcoal),#141b20ad 11%,transparent 35%),url(valley-cover.webp) 9% center / cover no-repeat; }
+  #intro .card { gap: 12px; }
+  #intro h1 { font-size: clamp(3.4rem,13vw,5.2rem); }
+}
+@media (pointer: coarse) { #fieldMenu button, #animalChoice, #intro summary { min-height: 44px; } }
+@media (max-height: 480px) { #intro { padding: 25px max(32px,6vw); } #intro .card { gap: 8px; } #intro h1 { font-size: 3.4rem; } }

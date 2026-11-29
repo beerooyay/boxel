@@ -27,22 +27,6 @@ html, body { height: 100%; }
 body { background: var(--void); color: var(--ink); font-family: var(--body); overflow: hidden; -webkit-user-select: none; user-select: none; }
 #gl { position: fixed; touch-action: none; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; background: var(--void); }
 
-#intro {
-  position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
-  padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(16px, env(safe-area-inset-left, 0px));
-  background: radial-gradient(120% 80% at 50% 110%, rgba(95, 242, 224, 0.10), transparent 60%), rgba(7, 9, 18, 0.55);
-  cursor: pointer;
-}
-#intro .card { width: min(34rem, 100%); min-width: 0; display: grid; gap: 14px; text-align: left; }
-#intro h1 { font-family: var(--display); font-weight: 800; font-size: clamp(1.9rem, 8.4vw, 5.2rem); letter-spacing: 0.04em; line-height: 0.92; margin: 0; color: var(--ink); text-wrap: balance; }
-#intro h1 span { color: var(--glow); text-shadow: 0 0 28px rgba(95, 242, 224, 0.55); }
-#intro p { margin: 0; color: var(--dim); line-height: 1.55; font-size: 1rem; max-width: 62ch; }
-#intro .keys { font-family: var(--mono); font-size: 0.78rem; color: var(--dim); display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; }
-#intro .keys b { color: var(--ink); font-weight: 500; }
-#intro .go { justify-self: start; background: transparent; border: 0; padding: 7px 0; cursor: pointer; font-family: var(--display); font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--glow); font-size: 0.9rem; }
-#intro .go:focus-visible { outline: 2px solid var(--glow); outline-offset: 4px; }
-#intro .status { font-family: var(--mono); font-size: 0.75rem; color: var(--dim); }
-
 #hud {
   box-sizing: border-box;
   position: fixed; z-index: 10; top: calc(env(safe-area-inset-top, 0px) + 12px); left: max(12px, env(safe-area-inset-left, 0px));
@@ -119,22 +103,9 @@ html.intro #hud, html.intro #pad, html.intro #stick, html.intro #cross { display
 .capture-date { font-size: 12px; color: var(--dim); }
 #capture-library .capture-delete { color: #ffb5b5; font-size: 12px; padding: 5px 7px; }
 .capture-detail video { display: block; width: 100%; max-height: 60dvh; background: #090c15; margin-bottom: 14px; }
-#fieldMenu { box-sizing:border-box; width:min(25rem,calc(100vw - 28px)); max-height:85dvh; margin:auto max(14px,env(safe-area-inset-right)) auto auto; padding:22px; color:var(--ink); background:#161b27f7; border:1px solid var(--edge); border-radius:16px; box-shadow:0 14px 60px #0006; }
-#fieldMenu::backdrop { background:#070b142e; }
-#fieldMenu header { display:flex; align-items:center; justify-content:space-between; }
-#fieldMenu h2 { font:600 24px var(--display); margin:0; }
-#fieldMenu fieldset { border:0; border-top:1px solid #ffffff24; margin:20px 0 0; padding:8px 0 0; display:flex; flex-wrap:wrap; gap:6px; }
-#fieldMenu legend { color:#b8c5ca; font:500 13px var(--body); padding:0 8px 0 0; }
-#fieldMenu button { background:#282f3b; color:var(--ink); border:1px solid transparent; border-radius:7px; padding:9px 12px; cursor:pointer; font:500 14px var(--body); }
-#fieldMenu button[aria-pressed=true] { color:var(--glow); border-color:#5ff2e054; }
-#fieldMenu :is(button, select):focus-visible { outline:2px solid var(--glow); outline-offset:2px; }
-#playerSettings label { align-self:center; }
-#animalChoice { font:inherit; padding:7px 10px; background:#282f3b; color:var(--ink); border:1px solid #43505c; border-radius:7px; min-width:9em; }
-#playerSettings .camera-options { display:flex; gap:6px; width:100%; margin-top:4px; }
-#animalStatus:empty { display:none; }
-#fieldMenu p { font:13px/1.6 var(--body); color:#bcc4ce; margin:14px 0 0; }
 body:not(.touch) #bJump, body:not(.touch) #bThrow, body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-controller) .controller-guide { display:none; }
 </style>
+<link rel="stylesheet" href="field-menu.css">
 
 <script>document.documentElement.classList.add("intro")</script>
 <canvas id="gl" aria-label="Tarn, a playable lakeshore valley"></canvas>
@@ -172,7 +143,7 @@ body:not(.touch) #bJump, body:not(.touch) #bThrow, body:not(.touch) .touch-guide
   <button id="menuOpen" type="button" aria-haspopup="dialog" title="Field menu (Q)">☰ &nbsp; Field menu</button>
 </div>
 <dialog id="fieldMenu" aria-labelledby="fieldTitle">
-  <header><h2 id="fieldTitle">Field menu</h2><button id="menuClose" autofocus>Resume</button></header>
+  <header><div><div class="wordmark" aria-hidden="true">T<span>A</span>RN</div><h2 id="fieldTitle">Field menu</h2></div><button id="menuClose" autofocus>Resume</button></header>
   <fieldset id="playerSettings"><legend>Player settings</legend>
     <label for="animalChoice">Play as</label><select id="animalChoice"></select> <button id="newIndividual" type="button" hidden>New individual</button>
     <div class="camera-options" role="group" aria-label="Camera view">
@@ -223,13 +194,15 @@ body:not(.touch) #bJump, body:not(.touch) #bThrow, body:not(.touch) .touch-guide
 
 <div id="intro">
   <div class="card">
-    <h1>T<span>A</span>RN</h1>
-    <p>Start as Rivergale, the four-tailed Tarnid. Follow the river to the waterfall, swim across the lake, or scramble up the eastern rock shelf. Choose your animal and camera in the field menu. After dark, throw a glowstone and watch the moss wake where it lands.</p>
+    <h1 class="wordmark" aria-label="Tarn">T<span>A</span>RN</h1>
+    <p>Follow the river to the falls, swim across the lake, or climb the eastern rock shelf.</p>
+    <details class="controls"><summary>Controls</summary>
     <div class="keys" id="keys">
       <b>keyboard</b><span>WASD to move · Shift to run · Space to jump</span>
       <b>mouse / pad</b><span>drag or two-finger scroll to look · click to throw</span>
       <b>controller</b><span>A to enter · sticks to move and look · RT to run · A to jump</span>
     </div>
+    </details>
     <button class="go" id="go" type="button" disabled>Preparing the valley…</button>
     <a class="go" id="bootRetry" href="?light" hidden>Try lighter graphics</a>
     <div class="status" role="status" id="status">Downloading the game…</div>
