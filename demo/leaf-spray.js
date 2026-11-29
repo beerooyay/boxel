@@ -2,8 +2,8 @@
 export const SPRAY_COLUMNS = 4, SPRAY_ROWS = 2, SPRAY_MAX_LEVEL = 6;
 export const STRAP_ASPECT = 0.20;
 
-export async function loadLeafSprays(coarsePointer) {
-  const deflate = typeof DecompressionStream === 'function';
+export async function loadLeafSprays(coarsePointer, raw = false) {
+  const deflate = !raw && typeof DecompressionStream === 'function';
   const small = coarsePointer || !deflate;
   const fileName = !deflate ? 'leaf-sprays-raw.ktx2' : small ? 'leaf-sprays-small.ktx2' : 'leaf-sprays.ktx2';
   const response = await fetch(new URL(fileName, import.meta.url));
@@ -18,8 +18,8 @@ export async function loadLeafSprays(coarsePointer) {
   return Promise.all(Array.from({ length: levels }, async (_, mip) => {
     const entry = 80 + 24 * mip;
     const width = word(20) >> mip, height = word(24) >> mip;
-    const start = Number(header.getBigUint64(entry, true));
-    const size = Number(header.getBigUint64(entry + 8, true));
+    const start = word(entry);
+    const size = word(entry + 8);
     let bytes = new Uint8Array(file, start, size);
     if (deflate) {
       const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));

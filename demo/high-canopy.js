@@ -366,7 +366,7 @@ export function highCanopyMesh(random, variant = 0) {
     const centres=sockets.map(s=>s.base[1]+(s.throat[1]-s.base[1])*0.46);
     const edges=[Math.max(0.018,centres[0]-(centres[1]-centres[0])*0.66)];
     for(let i=1;i<centres.length;i++) edges.push((centres[i]+centres[i-1])/2);
-    edges.push((centres.at(-1)+0.94)/2);
+    edges.push((centres[centres.length - 1]+0.94)/2);
     const levels=[0,Math.min(0.09,edges[0]*0.65),...edges,0.94];
     const shared=[];
     function row(y) {

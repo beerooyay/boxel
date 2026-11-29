@@ -230,9 +230,39 @@ body:not(.touch) #bJump, body:not(.touch) #bThrow, body:not(.touch) .touch-guide
       <b>controller</b><span>A to enter · sticks to move and look · RT to run · A to jump</span>
     </div>
     <button class="go" id="go" type="button" disabled>Preparing the valley…</button>
-    <div class="status" id="status">loading the field engine…</div>
+    <a class="go" id="bootRetry" href="?light" hidden>Try lighter graphics</a>
+    <div class="status" role="status" id="status">Downloading the game…</div>
   </div>
 </div>
 <div id="err" hidden></div>
 
-<script type="module" src="game.js"></script>
+<script data-src="game.js">
+(function () {
+  var url = document.currentScript.dataset.src;
+  var retry = document.getElementById('bootRetry');
+  var light = new URL(location.href);
+  light.searchParams.set('light', '1');
+  retry.href = light.href;
+  if (location.search.indexOf('light') >= 0) retry.textContent = 'Retry lighter graphics';
+  function failed(message) {
+    document.getElementById('go').disabled = true;
+    document.getElementById('status').textContent = message;
+    document.getElementById('go').textContent = 'Couldn’t open the valley';
+    retry.hidden = false;
+  }
+  var late = setTimeout(function () {
+    if (document.getElementById('go').disabled) retry.hidden = false;
+  }, 12000);
+  window.addEventListener('unhandledrejection', function (event) {
+    if (document.getElementById('go').disabled) failed(String(event.reason && event.reason.message || event.reason));
+  });
+  document.getElementById('gl').addEventListener('webglcontextlost', function () {
+    failed('The graphics connection was lost. Reload with lighter graphics.');
+    document.getElementById('intro').hidden = false;
+  });
+  import(new URL(url, document.baseURI).href).catch(function (error) {
+    clearTimeout(late);
+    failed(error.message || 'The game files could not be opened. Check the connection and retry.');
+  });
+})();
+</script>

@@ -56,8 +56,11 @@ const GRASS_LAB = !TEST && qs.has('grass-lab');
 const PLOT = { x: 15, z: 42, half: 5 };
 const plotDistance = (x, z) => Math.max(Math.abs(x-PLOT.x), Math.abs(z-PLOT.z));
 const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
+const lightMode = qs.has('light');
+const bootStatus = message => { document.getElementById('status').textContent = message; };
+bootStatus('Starting the graphics engine…');
 const surfacesReady = Promise.all(['boulder-surface.jpg', 'bark-color.jpg', 'bark-normal.jpg'].map(loadSurface));
-const leafSpraysReady = loadLeafSprays(touch);
+const leafSpraysReady = loadLeafSprays(touch, lightMode);
 if (touch) document.body.classList.add('touch');
 
 // ---------------------------------------------------------------- noise + terrain (CPU)
@@ -295,7 +298,7 @@ function vao(attribs, index, firstInstance = 0) {
 }
 
 // HDR when the device can render to float (Corey's pipeline); otherwise the same passes in 8 bits
-const HDR = !!(gl && gl.getExtension('EXT_color_buffer_float'));
+const HDR = !lightMode && !!(gl && gl.getExtension('EXT_color_buffer_float'));
 const CFMT = HDR ? gl.RGBA16F : gl.RGBA8, CTYPE = HDR ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
 // The HDR colour and depth formats must both support the chosen sample count.
 const colorSamples = gl.getInternalformatParameter(gl.RENDERBUFFER, CFMT, gl.SAMPLES);
@@ -2048,7 +2051,7 @@ const MILKY = program(FSQ, galaxyFragment);
 // ---------------------------------------------------------------- geometry
 // Preserve the lake's original triangles. The surrounding highlands use wider
 // intervals on each axis, meeting the inner grid at shared vertices.
-const INNER_RADIUS = 80, INNER_STEPS = 192, INNER_STEP = INNER_RADIUS / INNER_STEPS;
+const INNER_RADIUS = 80, INNER_STEPS = lightMode ? 96 : 192, INNER_STEP = INNER_RADIUS / INNER_STEPS;
 const OUTER_STEP = 2 * INNER_STEP, outerSteps = Math.ceil((WORLD_HALF + 12 - INNER_RADIUS) / OUTER_STEP);
 const NEAR = { S: 2 * (INNER_STEPS + outerSteps), half: INNER_RADIUS + outerSteps * OUTER_STEP };
 function terrainCoord(m) {
@@ -2112,7 +2115,7 @@ function terrainNear() {
   return { ground, pos, nor, heights: hs, heightRange: [low - 0.05, high - low + 0.1] };
 }
 function terrainFar() {
-  const rings = touch ? 150 : 190, sectors = touch ? 320 : 512, stride = sectors + 1, edge = NEAR.half - 0.5;
+  const rings = lightMode ? 96 : touch ? 150 : 190, sectors = lightMode ? 192 : touch ? 320 : 512, stride = sectors + 1, edge = NEAR.half - 0.5;
   const pos = new Float32Array((rings + 1) * stride * 3), packedNormals = new Int16Array((rings + 1) * stride * 4);
   const innerRadius = NEAR.half - 10;
   const spacing = Math.max(2 * Math.PI / sectors, Math.expm1(Math.log(1500 / innerRadius) / rings));
@@ -2320,7 +2323,7 @@ function nearNy(near, x, z) {
   return near.nor[(j * (S + 1) + i) * 3 + 1];
 }
 // Blades per square metre in a full stand. bakeMeadow thins distant tiles.
-const GRASS_DENSITY = touch ? 70 : TEST ? 64 : 150;
+const GRASS_DENSITY = lightMode ? 30 : touch ? 70 : TEST ? 64 : 150;
 const START = GRASS_LAB ? [PLOT.x-1.8, PLOT.z+2.5] : [8, 30], SHORE_CAM = [19, 26];
 function southLanding(x,z) {
   return GRASS_LAB ? 0 : 1-sm(0.20,1.35,((x-11)/15)**2+((z-28)/8)**2);
@@ -2980,6 +2983,7 @@ function outsideView(planes, tile, width, depth = width) {
 
 // ---------------------------------------------------------------- build the scene
 const loc = (p, n) => gl.getAttribLocation(p, n);
+bootStatus('Building the valley terrain and trees…');
 const highSites = highCanopySites(H, vnoise, rng(914), VALLEY_HALF, trailCover, waterLevel);
 const { near, wm, surface, boulderCells, sc, rocks, forest, leaves, grass, plants, coilView, lanternView, sailwings, wildlife, heightRange } = buildValley();
 const far = (() => {
@@ -4196,7 +4200,7 @@ function bakeFloraSpill(plants) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 }
-const valleyShadows = createShadows(gl, touch ? 1536 : 2560, WORLD_HALF, 3, [
+const valleyShadows = createShadows(gl, lightMode ? 768 : touch ? 1536 : 2560, WORLD_HALF, 3, [
   { source: TERRAIN, draw() { gl.bindVertexArray(near.vao); gl.drawElements(gl.TRIANGLES, near.count, gl.UNSIGNED_INT, 0); } },
   { source: ROCK, draw: () => drawRocks() },
   { source: CANOPY, slices: 3, fragmentSource: `#version 300 es
@@ -4537,7 +4541,7 @@ function drawFox(eye, VP, mirror, t) {
 
 function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   // Bound the combined scene, reflection and post-processing targets on tablets.
-  const pixelCap = touch ? Math.sqrt(1_000_000 / Math.max(1, canvas.clientWidth * canvas.clientHeight)) : 2;
+  const pixelCap = (touch || lightMode) ? Math.sqrt((lightMode ? 450_000 : 1_000_000) / Math.max(1, canvas.clientWidth * canvas.clientHeight)) : 2;
   const dpr = Math.min(devicePixelRatio || 1, touch ? 1.5 : 2, pixelCap) * renderScale;
   const w = Math.max(1, Math.floor(canvas.clientWidth * dpr)), h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
   const output = capture?.outputSize;
@@ -5056,6 +5060,7 @@ function scripted(m, frames = 900, view = 'shore') {
   const avatarReady = TEST ? null : chooseAnimal(saved).then(() => {
     if (!fox && saved !== animals[0]) return chooseAnimal(animals[0]);
   });
+  bootStatus('Loading the animal, field engine and forest textures…');
   const [fieldEngine, [rock, bark, barkNormal], sprays] = await Promise.all([loadEngine(), surfacesReady, leafSpraysReady, avatarReady]);
   setCamera(thirdPerson, false);
   engine = fieldEngine;
@@ -5074,6 +5079,7 @@ function scripted(m, frames = 900, view = 'shore') {
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
   clouds = createClouds(gl, program, FSQ, engine.boxel, { mobile: touch, test: TEST,
     sources: [[...LAKE, 1.27], [spring.x, spring.z, 0.55]] });
+  bootStatus('Finishing the sky and lighting…');
   checkPrograms();
   const t0 = performance.now();
   glowF = new Layer(engine.boxel, SPECS.glow, texGlow);
@@ -5137,6 +5143,7 @@ function scripted(m, frames = 900, view = 'shore') {
   bindInput();
   const enter = document.getElementById('go');
   enter.disabled = false;
+  document.getElementById('bootRetry').hidden = true;
   if (!touch) enter.textContent = GRASS_LAB ? 'Enter grass lab' : 'Step onto the shore';
   document.getElementById('intro').addEventListener('click', () => {
     document.getElementById('intro').hidden = true; document.documentElement.classList.remove('intro'); started = true;
