@@ -55,7 +55,7 @@ const TEST = qs.has('test');
 const GRASS_LAB = !TEST && qs.has('grass-lab');
 const PLOT = { x: 15, z: 42, half: 5 };
 const plotDistance = (x, z) => Math.max(Math.abs(x-PLOT.x), Math.abs(z-PLOT.z));
-const touch = matchMedia('(pointer: coarse)').matches;
+const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
 const surfacesReady = Promise.all(['boulder-surface.jpg', 'bark-color.jpg', 'bark-normal.jpg'].map(loadSurface));
 const leafSpraysReady = loadLeafSprays(touch);
 if (touch) document.body.classList.add('touch');
@@ -216,7 +216,14 @@ class Layer {
 }
 
 async function loadEngine() {
-  return { kind: 'boxel · Rust → wasm', boxel: await load(fetch(new URL('./boxel.wasm', import.meta.url))) };
+  let boxel;
+  try {
+    boxel = await load(fetch(new URL('./boxel.wasm', import.meta.url)));
+  } catch (error) {
+    if (!(error instanceof WebAssembly.CompileError)) throw error;
+    boxel = await load(fetch(new URL('./boxel-basic.wasm', import.meta.url)));
+  }
+  return { kind: 'boxel · Rust → wasm', boxel };
 }
 
 // ---------------------------------------------------------------- GL helpers
@@ -294,8 +301,8 @@ const CFMT = HDR ? gl.RGBA16F : gl.RGBA8, CTYPE = HDR ? gl.HALF_FLOAT : gl.UNSIG
 const colorSamples = gl.getInternalformatParameter(gl.RENDERBUFFER, CFMT, gl.SAMPLES);
 const depthSamples = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, gl.SAMPLES);
 const commonSamples = colorSamples.filter(n => n > 1 && n <= 4 && depthSamples.includes(n));
-const lightSamples = Math.max(0, ...commonSamples.filter(n => n <= 2));
-const preferredSamples = GRASS_LAB && lightSamples ? lightSamples : Math.max(0, ...commonSamples);
+const lightSamples = touch ? 0 : Math.max(0, ...commonSamples.filter(n => n <= 2));
+const preferredSamples = touch ? 0 : GRASS_LAB && lightSamples ? lightSamples : Math.max(0, ...commonSamples);
 let sceneSamples = preferredSamples;
 
 // ---------------------------------------------------------------- shaders
@@ -4529,7 +4536,9 @@ function drawFox(eye, VP, mirror, t) {
 }
 
 function render(t, camOverride, glowTexture = texGlow, dt = 0) {
-  const dpr = Math.min(devicePixelRatio || 1, touch ? 1.5 : 2) * renderScale;
+  // Bound the combined scene, reflection and post-processing targets on tablets.
+  const pixelCap = touch ? Math.sqrt(1_000_000 / Math.max(1, canvas.clientWidth * canvas.clientHeight)) : 2;
+  const dpr = Math.min(devicePixelRatio || 1, touch ? 1.5 : 2, pixelCap) * renderScale;
   const w = Math.max(1, Math.floor(canvas.clientWidth * dpr)), h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
   const output = capture?.outputSize;
   const outWidth = output?.width ?? w, outHeight = output?.height ?? h;
@@ -5126,6 +5135,9 @@ function scripted(m, frames = 900, view = 'shore') {
     };
     document.documentElement.classList.remove('intro'); document.getElementById('intro').hidden = true; document.getElementById('pad').hidden = true; document.getElementById('cross').hidden = true; return; }
   bindInput();
+  const enter = document.getElementById('go');
+  enter.disabled = false;
+  if (!touch) enter.textContent = GRASS_LAB ? 'Enter grass lab' : 'Step onto the shore';
   document.getElementById('intro').addEventListener('click', () => {
     document.getElementById('intro').hidden = true; document.documentElement.classList.remove('intro'); started = true;
     audio = createAudio(); audio?.resume();

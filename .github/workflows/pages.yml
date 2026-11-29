@@ -26,11 +26,14 @@ jobs:
           cargo build --locked --release --target wasm32-unknown-unknown -p boxel-ffi
           cargo run --locked --release -p boxel-bench -- replay "$RUNNER_TEMP/tarn-replay.json"
           node bench/replay.mjs "$RUNNER_TEMP/tarn-replay.json" target/wasm32-unknown-unknown/release/boxel_ffi.wasm
+          RUSTFLAGS="-C target-feature=-simd128" cargo build --locked --release --target-dir target/basic --target wasm32-unknown-unknown -p boxel-ffi
+          node bench/replay.mjs "$RUNNER_TEMP/tarn-replay.json" target/basic/wasm32-unknown-unknown/release/boxel_ffi.wasm
       - name: Stage the browser demo and its WASM binding
         run: |
           mkdir -p site/ffi site/demo
           rsync -a --exclude=/oak/ --exclude=/oak.js --exclude=/boxel.wasm demo/ site/demo/
           cp target/wasm32-unknown-unknown/release/boxel_ffi.wasm site/demo/boxel.wasm
+          cp target/basic/wasm32-unknown-unknown/release/boxel_ffi.wasm site/demo/boxel-basic.wasm
           cp ffi/boxel.js site/ffi/
           sed 's|src="game.js"|src="./demo/game.js"|' demo/index.html > site/index.html
       - uses: actions/upload-pages-artifact@v5

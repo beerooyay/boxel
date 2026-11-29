@@ -13,7 +13,9 @@
 export async function load(source) {
   source = await source;
   const { instance } = source instanceof Response
-    ? await WebAssembly.instantiateStreaming(source, {}).catch(async () => WebAssembly.instantiate(await source.arrayBuffer(), {}))
+    ? await (typeof WebAssembly.instantiateStreaming === 'function' && source.headers.get('content-type')?.split(';')[0].trim() === 'application/wasm'
+      ? WebAssembly.instantiateStreaming(source, {})
+      : WebAssembly.instantiate(await source.arrayBuffer(), {}))
     : await WebAssembly.instantiate(source, {});
   const ex = instance.exports;
   const floats = (ptr, n) => new Float32Array(ex.memory.buffer, ptr, n);
