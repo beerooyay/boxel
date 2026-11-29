@@ -81,7 +81,7 @@ Tarn spans 256 × 256 metres, about 16 acres. Four connected upland walks add ab
 around the original lake. Follow the river north to a spring, take the west walk through the coilferns,
 climb the eastern rock shelf or look back across the lake from the arrowleaf groves on the southern ridge.
 Switchbacks cross the lake-facing hill with resting shelves on the way to the summit.
-Start as the fox, or open **Field menu → Player settings** to play as any of the twelve animals.
+Start as Rivergale, the four-tailed Tarnid. Open **Field menu → Player settings** to choose among eight Tarnids and twelve other animals.
 Choose first or third person there, or press **P** to switch while moving. Tarn remembers both preferences on this device.
 An animal paddles when its paws lose the bottom and plants its feet again in the shallows. Hold a direction to
 scramble up steep terrain and over boulders. A deer grazes in the pink meadow above the shore, a stag walks beyond the hillside grove,

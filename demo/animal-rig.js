@@ -1,3 +1,4 @@
+import { tarnidMesh } from './tarnids.js';
 // The Quaternius pack uses one skin per animal and flat-colour materials.
 const component = { 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const width = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
@@ -82,6 +83,7 @@ export function animalProgram(program, vertexHeader) {
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNor;
 layout(location=4) in vec4 aColour;
+layout(location=5) in vec3 aGroom;
 layout(location=2) in vec4 aWeights;
 layout(location=3) in uvec4 aJoints;
 uniform mat4 uBones[${MAX_JOINTS}];
@@ -91,6 +93,7 @@ uniform float uAnimalScale, uAnimalWet, uAnimalWaterLevel, uNight;
 out vec3 vWP, vN, vFur;
 out vec2 vWaterLight;
 out vec3 vCoatPosition;
+out vec3 vHair;
 flat out float vCoat;
 void main() {
   mat4 skin = uBones[aJoints.x] * aWeights.x + uBones[aJoints.y] * aWeights.y
@@ -101,6 +104,9 @@ void main() {
   // Allow for the source rig's 100x armature transform. Bind-space
   // markings move with the skin through every gait.
   vCoatPosition = aPos * (100. * uAnimalScale);
+  // Unbound attributes on stock animals have zero RGB. Generated tail
+  // vertices carry a seamless angular projection and a root-to-tip coordinate.
+  vHair=aGroom.rgb;
   vN = uAnimalBasis * mat3(skin) * aNor;
   vWaterLight = vec2(0.);
   if (uNight > 0. && uMirror > 0. && uAnimalWet > 0.) {
@@ -117,6 +123,7 @@ void main() {
 in vec3 vWP, vN, vFur;
 in vec2 vWaterLight;
 in vec3 vCoatPosition;
+in vec3 vHair;
 flat in float vCoat;
 uniform float uClip, uAnimalWet;
 out vec4 o;
@@ -133,16 +140,22 @@ void main() {
     // in small locks. Fade the grain when a lock is smaller than a pixel.
     vec3 p = vCoatPosition;
     float across = p.x + 0.68*p.z;
-    vec2 lay = vec2(105.*across, 16.*p.y);
+    float axial=p.y;
+    if (vHair.x+vHair.y>.01) {
+      across=.16*(vHair.x+.63*vHair.y)+.006*sin(vHair.z*11.+3.*vHair.x);
+      axial=.68*vHair.z;
+    }
+    vec2 lay = vec2(138.*across, 13.*axial);
     float resolved = 1.-smoothstep(0.35,1.1,max(fwidth(lay.x),fwidth(lay.y)));
-    float lock = vnoise(vec2(18.*across,6.*p.y));
+    float lock = vnoise(vec2(35.*across,5.*axial));
     float hair = vnoise(lay + vec2(3.6*lock,0.));
-    pigment *= 1.+(1.-uNight)*(1.-0.75*uAnimalWet)*resolved*(0.14*(lock-0.5)+0.26*(hair-0.5));
+    pigment *= 1.+(1.-uNight)*(1.-0.75*uAnimalWet)*resolved*mix(0.18*(lock-0.5)+0.36*(hair-0.5),0.36*(lock-0.5)+0.61*(hair-0.5),step(.01,vHair.x+vHair.y));
   }
-  vec3 color = pbr(pigment * mix(1., .7, uAnimalWet), mix(.88, .56, uAnimalWet), 0., N,V,vWP,sun,canopyCover(vWP));
+  vec3 color = pbr(pigment * mix(1., .7, uAnimalWet), mix(abs(vCoat-.22)<.01 ? .59 : .88, .56, uAnimalWet), 0., N,V,vWP,sun,canopyCover(vWP));
   // Light caught at a grazing angle gives the coat a soft edge. Wet hair
   // lies flat, reducing the sheen as the animal wades or swims.
   color += (0.06+0.20*pigment)*uSunCol*sun*sheen;
+  if (abs(vCoat-.5)<.001) color += vFur*(.18+.85*uNight);
   // Grazing green light from the excited water catches the wet flanks and
   // paws. Keep the fur pigment and let the refracted scene carry it to the eye.
   float immersed = smoothstep(0.,0.055,vWaterLight.x);
@@ -156,7 +169,9 @@ void main() {
 function contactMesh(positions, joints, weights, triangles) {
   const ids = new Map(), source = [];
   const remap = new Uint16Array(positions.length/3);
-  for (let vertex = 0; vertex < remap.length; vertex++) {
+  remap.fill(65535);
+  for (const vertex of triangles) {
+    if (remap[vertex]!==65535) continue;
     const p = 3*vertex, b = 4*vertex;
     let key = positions[p] + ',' + positions[p+1] + ',' + positions[p+2];
     for (let j = b; j < b+4; j++) key += ';' + joints[j] + ',' + weights[j];
@@ -241,6 +256,11 @@ function uploadAnimal(gl, model, parts, read, contact) {
     base += n;
   }
   softenCoatNormals(positions,normals,colours);
+  return uploadGeometry(gl, arrays, indices, surfaces);
+}
+
+function uploadGeometry(gl, arrays, indices, surfaces) {
+  const attributes = [3,3,4,4,4,3];
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   const buffers = [];
@@ -254,7 +274,7 @@ function uploadAnimal(gl, model, parts, read, contact) {
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     gl.enableVertexAttribArray(slot);
     if (slot === 3) gl.vertexAttribIPointer(slot, 4, gl.UNSIGNED_BYTE, 0, 0);
-    else gl.vertexAttribPointer(slot, attributes[slot], slot===4 ? gl.UNSIGNED_SHORT : gl.FLOAT, slot===4, 0, 0);
+    else gl.vertexAttribPointer(slot, attributes[slot], slot===5 ? gl.UNSIGNED_BYTE : slot===4 ? gl.UNSIGNED_SHORT : gl.FLOAT, slot>=4, 0, 0);
   });
   bindBuffer(gl.ELEMENT_ARRAY_BUFFER);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Uint16Array.from(indices), gl.STATIC_DRAW);
@@ -266,11 +286,23 @@ function uploadAnimal(gl, model, parts, read, contact) {
   return { vao, count: indices.length, surfaces, dispose };
 }
 
-export async function loadAnimal(gl, shader, url, keep, contact = false) {
+export async function loadAnimal(gl, shader, url, keep, contact = false, dna = null) {
   const response = await fetch(url);
   if (!response.ok) throw Error('Could not load ' + url);
   const { model, read, rest, order, bones, clips, parts } = readRig(await response.arrayBuffer(), keep);
-  const { vao, count, surfaces, dispose } = uploadAnimal(gl, model, parts, read, contact);
+  let geometry, jawHinge;
+  if (dna) {
+    const jawJoint=bones.length;
+    if(jawJoint>=MAX_JOINTS) throw Error('No skin slot available for the Tarnid jaw');
+    bones.push(bones[8]); // Shares the head bind transform until the gesture opens the jaw.
+    const mesh=tarnidMesh(model,parts,read,dna,jawJoint);
+    const {arrays,indices,contactIndices}=mesh;
+    jawHinge=mesh.jawHinge;
+    const [positions,normals,weights,joints,colours]=arrays;
+    softenCoatNormals(positions,normals,colours);
+    geometry=uploadGeometry(gl,arrays,indices,[contactMesh(positions,joints,weights,contactIndices)]);
+  } else geometry=uploadAnimal(gl,model,parts,read,contact);
+  const {vao,count,surfaces,dispose}=geometry;
   const world = rest.map(() => new Float32Array(16)), local = new Float32Array(16);
   const matrices = new Float32Array(bones.length * 16);
   const skinMatrices = bones.map((_, i) => matrices.subarray(i*16, (i+1)*16));
@@ -311,7 +343,7 @@ export async function loadAnimal(gl, shader, url, keep, contact = false) {
     gl.bindVertexArray(vao);
     gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
   }
-  return { rest, clips, sample, apply, draw, dispose, skinMatrices, surfaces, world,
+  return { rest, clips, sample, apply, draw, dispose, skinMatrices, surfaces, world, jawHinge,
     boneNames: bones.map(bone => model.nodes[bone.index].name),
     nodeIndex: name => model.nodes.findIndex(n => n.name === name) };
 }

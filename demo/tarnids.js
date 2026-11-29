@@ -1,0 +1,530 @@
+import { addRivergaleCoat } from './tarnid-coat.js';
+import { anatomyFor, sculpt } from './tarnid-anatomy.js';
+
+// Dimensions are ratios to the shared quadruped bind pose. Tail numbers and
+// adaptations belong to the family. Seeds vary individuals inside that envelope.
+const families = [
+  // name, scale, build (girth, muzzle, ears, paw), coat, bib, lumen, tail form, count
+  ['Rivergale', .34, [1,.96,1.03,1], '38393b','b7a77e','94dff4','plume',4,['runner','wedge','point','track']],
+  ['Bracken', .36, [.91,1.04,1.48,1.12], '9a5336','c8ab86','efb75e','mineral',2,['runner','wedge','lance/swept','rake']],
+  ['Pandan', .37, [1.48,.57,.60,1.52], '9d582e','e0aa66','ff983a','heavy',1,['furnace','blunt','cup/shell','pad']],
+  ['Pikelark', .24, [.95,.66,.77,1.05], 'c6bda7','eee5d1','caa8fe','sail',2,['glider','tapered','cup/shell','track']],
+  ['Flicker', .25, [.79,.79,1.47,.86], '333e55','7f889b','ffd474','filament',9,['runner','wedge','lance/swept','track']],
+  ['Snowcap', .26, [1.16,.77,.79,1.23], 'd2dbe0','faf4e8','a4e6fa','brush',1,['digger','wedge','point','pad']],
+  ['Tumbra', .24, [1.38,.54,.55,1.45], '877467','bfa88c','cab18e','brace',6,['burrower','spade','button/shell','rake']],
+  ['Reedwake', .33, [.84,.84,.57,1.14], '374c50','939d92','66e9dd','streamer',5,['swimmer','tapered','button/shell','paddle']],
+];
+export const tarnids = families.map(([id,scale,build,coat,bib,lumen,form,tails,parts]) => ({
+  id,label:id,scale,build,coat,bib,lumen,form,tails,parts,tarnid:true,url:new URL('./fox.glb',import.meta.url)
+}));
+function linear(hex) {
+  return hex.match(/../g).map(pair=>((parseInt(pair,16)/255+.055)/1.055)**2.4);
+}
+export function individual(family,seed=0) {
+  let state=seed>>>0;
+  function roll() {
+    state=(Math.imul(state,1664525)+1013904223)>>>0;
+    return state/4294967296;
+  }
+  const tint=.86+.28*roll(), warmth=.92+.16*roll();
+  const colour=hex=>linear(hex).map((v,k)=>Math.min(1,v*tint*warmth**(1-k)));
+  return {...family, height:surfaces[family.form].height, seed:seed>>>0, build:family.build.map(r=>r*(.95+.1*roll())),
+    coat:colour(family.coat),bib:colour(family.bib),lumen:colour(family.lumen),
+    spread:.91+.18*roll(),phase:roll()*2*Math.PI, markings:.12+.28*roll(),
+    anatomy:anatomyFor(family.parts,roll)};
+}
+
+const surfaces = {
+  plume: {ruff:1,claw:.72,height:1}, mineral:{ruff:.56,claw:1.05,height:1.06}, heavy:{ruff:.65,claw:1.25,height:.78},
+  sail:{ruff:.36,claw:.56,height:.88}, filament:{ruff:.24,claw:.64,height:1.04}, brush:{ruff:1.12,claw:.72,height:.89},
+  brace:{ruff:.28,claw:1.32,height:.76}, streamer:{ruff:0,claw:.82,height:1.06}
+};
+const clamp=x=>Math.max(0,Math.min(1,x));
+const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
+const dark=[.018,.014,.013];
+function typed([positions,normals,weights,joints,colours]) {
+  return [Float32Array.from(positions),Float32Array.from(normals),Float32Array.from(weights),
+    Uint8Array.from(joints),Uint16Array.from(colours)];
+}
+
+// Author additions in millimetres of bind space, then skin them in exactly
+// the same draw and contact surface as the source body.
+export function tarnidMesh(model,parts,read,dna,jawJoint) {
+  if(dna.tails<1 || dna.tails>11) throw Error('Tarnid fan exceeds the available tail joints');
+  const groom=[], values=[[],[],[],[],[]], indices=[], contactIndices=[];
+  function vertex(p,n,w,j,color,finish=1) {
+    const i=values[0].length/3;
+    groom.push(0,0,0);
+    values[0].push(...p.map(x=>x*.001)); values[1].push(...n);
+    values[2].push(...w); values[3].push(...j);
+    values[4].push(...[...color,finish].map(x=>Math.round(clamp(x)*65535)));
+    return i;
+  }
+  const [girth,muzzle,ear,paw]=dna.build;
+  const traits=surfaces[dna.form], shape=dna.anatomy;
+  const broadHead=dna.form==='brace'||dna.form==='heavy';
+  const roundEars=['cup','button','shell'].includes(shape.ears);
+  // A small tapered loft makes an opaque lock of fur or a curved horn claw.
+  // Ring normals keep it soft at grazing light without alpha-sorted cards.
+  function lock(start,end,width,depth,joint,color,finish=1,tailStart,tailEnd) {
+    const base=values[0].length/3, sides=5;
+    const d=end.map((v,i)=>v-start[i]), len=Math.hypot(...d);
+    const axis=d.map(v=>v/len);
+    const uLength=Math.hypot(axis[1],axis[2])||1;
+    const u=[0,axis[2]/uLength,-axis[1]/uLength];
+    const v=[axis[1]*u[2]-axis[2]*u[1],-axis[0]*u[2],axis[0]*u[1]];
+    for(const [ring,t,radius] of [[0,0,.42],[1,.28,1],[2,.66,.7],[3,1,.015]]) {
+      for(let i=0;i<sides;i++) {
+        const a=i*2*Math.PI/sides, c=Math.cos(a), s=Math.sin(a);
+        const normal=u.map((n,k)=>n*c+v[k]*s);
+        const point=start.map((n,k)=>n+d[k]*t+radius*(u[k]*depth*c+v[k]*width*s));
+        if(tailStart!==undefined) {
+          const u=tailStart+t*(tailEnd-tailStart), w=u*u*(3-2*u);
+          vertex(point,normal,[1-w,w,0,0],[31,joint,0,0],color,finish);
+        } else vertex(point,normal,[1,0,0,0],[joint,0,0,0],color,finish);
+        if(ring) {
+          const b=base+ring*sides+i,next=base+ring*sides+(i+1)%sides;
+          indices.push(b-sides,next-sides,b,next-sides,next,b);
+        }
+      }
+    }
+  }
+  const rivergale=dna.form==='plume';
+  const browGold=[.81,.65,.43];
+  const lightFur=rivergale?mix(dna.bib,browGold,.44):dna.bib;
+  const neckRim=new Map();
+  for(const {primitive} of parts) {
+    const a=primitive.attributes, P=read(a.POSITION), N=read(a.NORMAL), W=read(a.WEIGHTS_0), J=read(a.JOINTS_0);
+    const tri=read(primitive.indices), remap=new Map();
+    const material=model.materials[primitive.material].name;
+    // Retain the original socket faces as skin under the fitted eyelids.
+    function source(i) {
+      if(remap.has(i)) return remap.get(i);
+      const x=P[i*3]*1000, y=P[i*3+1]*1000, z=P[i*3+2]*1000;
+      const head=clamp((-y-13)/6), earTip=clamp((z-22)/3)*head;
+      const barrel=clamp((z-5)/9), foot=clamp((5-z)/3);
+      const p=[x*(1+(girth-1)*barrel)+foot*(x-Math.sign(x)*3.3)*(paw-1),
+        y+Math.min(0,y+20)*(muzzle-1)+(y<0?Math.min(0,y+10):Math.min(0,y-10))*foot*(paw-1),
+        z+earTip*(z-22)*(ear-1)+(girth-1)*barrel*(z-16)*.48];
+      // Lift the original chin into the upper muzzle where the articulated
+      // mandible begins. The closed mouth retains its tapered silhouette.
+      p[2]+=clamp((-y-21)/3)*Math.max(0,19.15-z)*.76;
+      sculpt(p,[x,y,z],shape);
+      if(roundEars && z>22 && head>.9) {
+        // Fold the pointed source pinna into the crown under its new auricle.
+        const fold=clamp((z-22)/2.5);
+        p[2]-=(z-22)*fold*.96;
+        p[0]-=Math.sign(x)*fold*.78;
+      } else if(shape.ears==='lance'||shape.ears==='swept') {
+        p[1]+=earTip*(z-22)*(shape.ears==='swept'?.72:.37)*shape.earScale;
+        p[0]+=Math.sign(x)*earTip*.42;
+      }
+      let color=dna.coat, finish=1;
+      const stripe=(.5+.5*Math.cos(y*.66+Math.abs(x)*.8+z*.22+dna.phase))**3;
+      if(material==='Main') color=mix(dna.coat,dark,dna.markings*stripe+(rivergale?.17*(1-head):0));
+      if(material==='Main_Light') color=mix(dna.bib,dna.coat,.2+.25*stripe);
+      if(head>0 && material!=='Black') {
+        const cheek=clamp((21.25-z+.10*(y+22))/2.85);
+        const brow=Math.exp(-((z-22.15-.10*(y+22))**2)/.46-((y+21.6)**2)/9);
+        const mantle=mix(dna.coat,dna.bib,.1+.63*cheek+.23*brow);
+        color=mix(color,mantle,head*.94);
+      }
+      if(rivergale && (material==='Main'||material==='Main_Light')) {
+        const bib=Math.exp(-x*x/11-((y+15.5)**2)/27-((z-14)**2)/38);
+        color=mix(color,lightFur,.88*bib);
+      }
+      if(dna.form==='brace' && z>6 && y>-16 && y<9) {
+        const mantle=Math.exp(-((y+5)**2)/100)*clamp((z-7)/8);
+        color=mix(color,dna.bib,.32*mantle);
+      }
+      if(dna.form==='streamer') finish=.22;
+      if(material==='Grey') color=mix(dna.coat,dark,.64);
+      if(material==='Black') {color=dark; finish=0;}
+      if((dna.form==='heavy'||dna.form==='brush') && z<1.35) {color=mix(dna.bib,dna.lumen,.67);finish=.5;}
+      const tailRoot=y>10 && z>14 && J.subarray(i*4,i*4+4).some((b,s)=>b>=31&&b<=38&&W[4*i+s]>.1);
+      if(tailRoot) {
+        const taper=1-clamp((y-10)/17);
+        p[0]*=taper; p[1]=10+(y-10)*.1; p[2]=19.5+(p[2]-19.5)*taper;
+      }
+      const result=vertex(p,N.subarray(i*3,i*3+3),tailRoot?[1,0,0,0]:W.subarray(i*4,i*4+4),
+        tailRoot?[31,0,0,0]:J.subarray(i*4,i*4+4),color,finish);
+      remap.set(i,result);return result;
+    }
+    const cut=-.0164;
+    // Clip the old neck at one plane. Skin and pigment on its cut edges
+    // become the actual rear boundary of the new skull, even in a head turn.
+    function cutEdge(a,b) {
+      const t=(cut-P[3*a+1])/(P[3*b+1]-P[3*a+1]), ia=source(a),ib=source(b);
+      const sample=(slot,size,k)=>values[slot][ia*size+k]*(1-t)+values[slot][ib*size+k]*t;
+      const point=[0,1,2].map(k=>1000*sample(0,3,k));
+      const key=point.map(v=>Math.round(v*1e5)).join(',');
+      if(neckRim.has(key)) return neckRim.get(key);
+      const influence=new Map();
+      for(const [v,w] of [[ia,1-t],[ib,t]]) for(let k=0;k<4;k++) {
+        const bone=values[3][v*4+k];
+        influence.set(bone,(influence.get(bone)||0)+w*values[2][v*4+k]);
+      }
+      const pairs=[...influence].sort((a,b)=>b[1]-a[1]).slice(0,4);
+      while(pairs.length<4) pairs.push([0,0]);
+      const total=pairs.reduce((sum,pair)=>sum+pair[1],0);
+      const i=vertex(point,[0,1,2].map(k=>sample(1,3,k)),pairs.map(p=>p[1]/total),
+        pairs.map(p=>p[0]),[0,1,2].map(k=>sample(4,4,k)/65535));
+      neckRim.set(key,i); return i;
+    }
+    for(let k=0;k<tri.length;k+=3) {
+      const a=tri[k],b=tri[k+1],c=tri[k+2];
+      if(!broadHead || Math.min(P[a*3+1],P[b*3+1],P[c*3+1])>=cut) {
+        indices.push(source(a),source(b),source(c)); continue;
+      }
+      if(Math.max(P[a*3+1],P[b*3+1],P[c*3+1])<cut) continue;
+      const poly=[];
+      for(const [i,j] of [[a,b],[b,c],[c,a]]) {
+        const inside=P[3*i+1]>=cut;
+        if(inside) poly.push(source(i));
+        if(inside!==(P[3*j+1]>=cut)) poly.push(cutEdge(i,j));
+      }
+      for(let i=2;i<poly.length;i++) indices.push(poly[0],poly[i-1],poly[i]);
+    }
+  }
+  if(broadHead) {
+    // Loft one continuous nasal bridge, cheek and crown back into the neck.
+    // The muzzle is shallow at the lip so the separate lower jaw can open.
+    const rows=[
+      [-26.9,19.38,.16,.22],[-26.7,19.42,.65,.53],[-26.1,19.47,.91,.67],
+      [-25.4,19.52,1.12,.80],[-24.4,19.74,1.58,1.06],[-23.3,20,2.02,1.53],
+      [-22.2,20.35,2.50,1.96],[-20.9,20.62,2.91,2.49],[-19.35,20.58,3.02,2.69],
+      [-17.8,20.26,2.83,2.56]];
+    const base=values[0].length/3, sides=20;
+    for(let r=0;r<rows.length;r++) {
+      const [y,height,width,depth]=rows[r];
+      for(let i=0;i<sides;i++) {
+        const a=2*Math.PI*i/sides, lateral=Math.cos(a),up=Math.sin(a);
+        const x=lateral*width,z=height+up*depth;
+        const p=sculpt([x*girth,y+Math.min(0,y+20)*(muzzle-1),z+(girth-1)*(z-16)*.48],[x,y,z],shape);
+        const cheek=clamp(.5-.85*up);
+        const brow=dna.form==='plume'?Math.exp(-((up-.74)**2)/.035-((y+21.5)**2)/9):0;
+        const tint=mix(dna.coat,lightFur,.10+.45*cheek+.58*brow);
+        const nasal=r<3 && up>-.8, neckWeight=.9*clamp((y+18)/3.5);
+        vertex(p,[lateral,0,up],[1-neckWeight,neckWeight,0,0],[8,7,0,0],nasal?mix(dark,[.004,.003,.003],.66):tint,nasal?0:1);
+        if(r) {
+          const j=base+r*sides+i,k=base+r*sides+(i+1)%sides;
+          indices.push(j-sides,j,k-sides,k-sides,j,k);
+        }
+      }
+    }
+    const rim=[...neckRim.values()], coords=values[0];
+    const cz=rim.reduce((sum,i)=>sum+coords[i*3+2],0)/rim.length;
+    const turn=2*Math.PI;
+    const angle=i=>(Math.atan2(coords[3*i+2]-cz,coords[3*i])+turn)%turn;
+    rim.sort((a,b)=>angle(a)-angle(b));
+    const ring=base+(rows.length-1)*sides;
+    let i=0,j=0;
+    while(i<sides || j<rim.length) {
+      const a=ring+i%sides,b=rim[j%rim.length];
+      const nextHead=(i+1)*turn/sides;
+      const nextNeck=j+1<rim.length?angle(rim[j+1]):turn+angle(rim[0]);
+      if(i<sides && (j===rim.length || nextHead<=nextNeck)) {
+        i++; indices.push(a,b,ring+i%sides);
+      } else {
+        j++; indices.push(a,b,rim[j%rim.length]);
+      }
+    }
+  }
+  const pos=values[0], normalSums=new Float32Array(pos.length);
+  for(let t=0;t<indices.length;t+=3) {
+    const a=3*indices[t],b=3*indices[t+1],c=3*indices[t+2];
+    const ux=pos[b]-pos[a],uy=pos[b+1]-pos[a+1],uz=pos[b+2]-pos[a+2];
+    const vx=pos[c]-pos[a],vy=pos[c+1]-pos[a+1],vz=pos[c+2]-pos[a+2];
+    for(const i of [a,b,c]) {
+      normalSums[i]+=uy*vz-uz*vy;
+      normalSums[i+1]+=uz*vx-ux*vz;
+      normalSums[i+2]+=ux*vy-uy*vx;
+    }
+  }
+  for(let i=0;i<pos.length;i+=3) {
+    const len=Math.hypot(normalSums[i],normalSums[i+1],normalSums[i+2]);
+    if(len>1e-12) for(let axis=0;axis<3;axis++) values[1][i+axis]=normalSums[i+axis]/len;
+  }
+  const socketFaces=[];
+  for(let i=0;i<indices.length;i+=3) {
+    const face=indices.slice(i,i+3);
+    if(face.some(v=>pos[v*3]>0 && pos[v*3+1]<-.015 && pos[v*3+2]>.016)) socketFaces.push(...face);
+  }
+  const coatPatches=[{start:0,end:indices.length,tail:false}];
+  contactIndices.push(...indices);
+  // Four solid cross-sections carry the chin and the darker inside lip.
+  const jawStart=values[0].length/3, sidesOfJaw=8;
+  const hinge=sculpt([0,-20.4,19.25+(girth-1)*1.56],[0,-20.4,19.25],shape);
+  for(const [ring,y,z,width,depth] of [[0,-20.4,18.9,1.25,.6],[1,-22.4,18.45,1.45,.72],
+    [2,-25.1,18.45,.87,.52],[3,-26.35,18.65,.29,.27],[4,-26.50,18.66,.035,.05]]) {
+    for(let a=0;a<sidesOfJaw;a++) {
+      const angle=a*2*Math.PI/sidesOfJaw,x=Math.cos(angle)*width*(rivergale?1.10:1),up=Math.sin(angle);
+      const bz=z+depth*up*(rivergale && up<0?1.12:1)+(broadHead?.30:0);
+      const p=sculpt([x*girth,y+Math.min(0,y+20)*(muzzle-1),bz+(girth-1)*(bz-16)*.48],[x,y,bz],shape);
+      vertex(p,[Math.cos(angle),-.1,up],[1,0,0,0],[jawJoint,0,0,0],up>.3?dark:mix(lightFur,dna.coat,rivergale?.18+.12*(1+up):.42),up>.3?0:1);
+      if(ring) {
+        const j=jawStart+ring*sidesOfJaw+a,k=jawStart+ring*sidesOfJaw+(a+1)%sidesOfJaw;
+        indices.push(j-sidesOfJaw,k-sidesOfJaw,j,k-sidesOfJaw,k,j);
+      }
+    }
+  }
+  const shapes={
+    // length, lateral fan, lift, thickness
+    plume:[24,17,9,3.35],mineral:[22,6,2,1.7],heavy:[15,0,0,3.9],
+    sail:[21,5,4,2.4],filament:[21,12,17,.57],brush:[20,0,3,4.1],
+    brace:[17,12,6,2.1],streamer:[26,8,-2,.84]
+  };
+  const [length,fan,lift,thickness]=shapes[dna.form];
+  for(let tail=0;tail<dna.tails;tail++) {
+    const side=dna.tails===1?0:2*tail/(dna.tails-1)-1;
+    const rings=20,sides=dna.form==='plume'?16:8,base=values[0].length/3;
+    const coatStart=indices.length;
+    const center=t=>{
+      const across=side*(1.35+fan*dna.spread*t**1.15), arch=Math.sin(Math.PI*t);
+      if(dna.form==='brace'||dna.form==='filament') {
+        // The crown turns back over the haunches, exposing the tips from the side.
+        const crown=dna.form==='brace', phase=Math.PI*t*(crown?1.08:.88);
+        const stagger=Math.sin((tail+1)*2.4+dna.phase);
+        return [across,8+(crown?12:10)*Math.sin(phase)+
+          (Math.cos(phase)-1)*(crown?5.7:2.9)+stagger*2*t,
+          19.5+(crown?22:21)*Math.sin((crown?.82:.72)*Math.PI*t)*(1-.41*side*side)
+          +t*(2.3*side+1.5*stagger)];
+      }
+      const reach=8+(length-3*Math.abs(side))*t;
+      if(dna.form==='plume') {
+        const spread=t*t*(3-2*t);
+        const outer=Math.abs(side)>.7;
+        const width=outer?fan*.97:fan*.43;
+        return [Math.sign(side)*(1.35+width*dna.spread*spread),
+          reach+(outer?0:-3)*spread,19.5+(outer?8:9)*arch+(outer?14:20)*spread];
+      }
+      if(dna.form==='mineral') return [across,reach,19.5+(9+2*side)*arch+(4+side)*t];
+      return [across,reach,19.5+lift*t+3.2*arch*(1-.6*Math.abs(side))+1.6*Math.sin(t*3+tail)*t];
+    };
+    for(let r=0;r<=rings;r++) {
+      const t=r/rings,p=center(t), ahead=center(t+.001);
+      const dx=ahead[0]-p[0],dy=ahead[1]-p[1],dz=ahead[2]-p[2];
+      const yz=Math.hypot(dy,dz), length3=Math.hypot(dx,yz);
+      const tangent=[dx/length3,dy/length3,dz/length3];
+      const radial=[yz/length3,-dx*dy/(yz*length3),-dx*dz/(yz*length3)];
+      const upAxis=[0,-dz/yz,dy/yz];
+      const plume=dna.form==='plume'||dna.form==='brush';
+      const profile=u=>{
+        if(dna.form==='brace') return thickness*(.92-.78*u)*Math.min(1,Math.sqrt((1-u)*24));
+        let radius=thickness*(.58*(1-u)+Math.sin(Math.PI*u)**.85);
+        if(dna.form==='mineral') radius+=1.8*Math.exp(-((u-.84)**2)/.009);
+        return radius;
+      };
+      const radius=profile(t),nextT=Math.min(1,t+.001),prevT=Math.max(0,t-.001);
+      const slope=(profile(nextT)-profile(prevT))/((nextT-prevT)*length3*1000);
+      const joint=32+tail,w=t*t*(3-2*t);
+      // Place the marking along the crown facing the head on each splayed tail.
+      const crownAngle=dna.form==='plume'?Math.atan2(-upAxis[1],-radial[1]):0;
+      const blend=clamp((t-.18)/.44);
+      const plumeColor=rivergale?blend*blend*(3-2*blend):1;
+      for(let a=0;a<sides;a++) {
+        const angle=2*Math.PI*a/sides,x=Math.cos(angle),up=Math.sin(angle);
+        const axis=radial.map((v,k)=>v*x+upAxis[k]*up);
+        const n=axis.map((v,k)=>(v-slope*tangent[k])/Math.hypot(1,slope));
+        const veinAngle=angle-crownAngle-Math.sign(side)*.30*Math.sin(4*t);
+        const streak=dna.form==='plume'
+          ? Math.sin(Math.PI*clamp((t-.22)/.78))**.88*Math.exp(-12*(1-Math.cos(veinAngle)))
+          : clamp(1-Math.abs(t-.77)*6.2)*
+          (dna.form==='mineral'||dna.form==='filament'?1:Math.max(0,x*side+.38*up)**3);
+        const tip=mix(dna.coat,dna.bib,plumeColor*(.10+.25*(.5+.5*up)*t));
+        const pigment=mix(tip,dna.lumen,plumeColor*clamp(streak)*(dna.form==='brace'?.12:.72));
+        vertex(p.map((v,k)=>v+axis[k]*radius*(plume?1+.06*Math.cos(3*angle+t*4):1)),n,
+          [1-w,w,0,0],[31,joint,0,0],pigment,streak>.6 && dna.form!=='brace'?.5:1);
+        const uv=groom.length-3;
+        groom[uv]=Math.round(127+126*x); groom[uv+1]=Math.round(127+126*up);
+        groom[uv+2]=Math.round(255*t);
+        if(r) {
+          const i=base+r*sides+a,j=base+r*sides+(a+1)%sides;
+          indices.push(i-sides,i,j-sides,j-sides,i,j);
+        }
+      }
+    }
+    coatPatches.push({start:coatStart,end:indices.length,tail:true});
+    // The wake sees a four-sided envelope sampled along the same animated
+    // tail. Individual guard hairs and claw tips need no waterline tests.
+    for(let r=3;r<rings+3;r+=3) {
+      const last=Math.min(r,rings);
+      for(let a=0;a<sides;a+=sides/4) {
+        const j=(a+sides/4)%sides;
+        const prev=base+(r-3)*sides,next=base+last*sides;
+        contactIndices.push(prev+a,next+a,prev+j,prev+j,next+a,next+j);
+      }
+    }
+    if(dna.form==='plume'||dna.form==='brush') {
+      // Overlapping locks break up the outer edge and carry the grain toward
+      // each tip. Positions past the root follow the individual tail joint.
+      for(let layer=0;layer<5;layer++) for(const edge of [-1,1]) {
+        const t=.45+.095*layer, p=center(t), end=center(t+.14);
+        const r=thickness*(.58*(1-t)+Math.sin(Math.PI*t)**.85);
+        p[0]+=edge*r*.68;
+        end[0]+=edge*r*(1.09-.05*layer);
+        end[2]+=r*(.53-.16*layer);
+        // Locks share the bend of their parent at the root and tip.
+        lock(p,end,.58,.68,32+tail,mix(dna.coat,dna.bib,.13+.046*layer),1,t,t+.14);
+      }
+    }
+  }
+  // Project the eyelids onto the finished skull. Scaling a generic socket
+  // from the spine leaves the eye floating on wide-cheeked individuals.
+  function skullSurface(y,z) {
+    let outer=0;
+    for(let i=0;i<socketFaces.length;i+=3) {
+      const a=3*socketFaces[i],b=3*socketFaces[i+1],c=3*socketFaces[i+2];
+      const ay=pos[a+1]*1000,az=pos[a+2]*1000;
+      const by=pos[b+1]*1000-ay,bz=pos[b+2]*1000-az;
+      const cy=pos[c+1]*1000-ay,cz=pos[c+2]*1000-az;
+      const det=by*cz-bz*cy;
+      if(Math.abs(det)<1e-7) continue;
+      const u=((y-ay)*cz-(z-az)*cy)/det,v=(by*(z-az)-bz*(y-ay))/det;
+      if(u>=0 && v>=0 && u+v<=1) outer=Math.max(outer,1000*((1-u-v)*pos[a]+u*pos[b]+v*pos[c]));
+    }
+    return outer;
+  }
+  for(const side of [-1,1]) {
+    // A low corneal dome sits proud of the cheek. The narrow luminous iris
+    // surrounds a dark pupil so the face still has a gaze in full daylight.
+    const eye=[side*2.77*girth,-22.22+(muzzle-1)*-2.22,21.58+(girth-1)*2.68];
+    sculpt(eye,[side*2.77,-22.22,21.58],shape);
+    const eyeBase=values[0].length/3, facets=14;
+    const foxEye=dna.form==='plume';
+    if(foxEye) eye[1]-=.48;
+    const iris=foxEye?dna.lumen:mix(dna.bib,dna.lumen,.34);
+    const layers=[[1,.012,mix(dna.coat,dark,.66)],[.82,.12,iris],[.47,.21,dark],[0,.23,dark]];
+    for(let layer=0;layer<layers.length;layer++) {
+      const [radius,rise,pigment]=layers[layer];
+      for(let a=0;a<facets;a++) {
+        const angle=a*Math.PI*2/facets, along=Math.cos(angle)*radius, up=Math.sin(angle)*radius;
+        // Pinch the corners of the lids and let the upper lid shade the iris.
+        const span=foxEye && layer===2?.64:1;
+        const opening=foxEye?.58*(1-.32*Math.abs(Math.cos(angle))):.54;
+        const y=eye[1]+(broadHead?.35:0)+.91*along*span;
+        const z=eye[2]-(broadHead?1.26:.52)+opening*up+(foxEye?.22:.1)*along*span;
+        const flank=skullSurface(y,z);
+        const p=[side*(flank+rise*(foxEye?.57:1)+.035),y,z];
+        const shine=layer===2 && a===5;
+        const eyeColor=foxEye && layer===1?mix(pigment,dark,.18+.72*clamp(up/.82)):pigment;
+        vertex(p,[side, (foxEye?-.68:-.22)+.30*along,up*.52],[1,0,0,0],[8,0,0,0],shine?(foxEye?[.45,.55,.54]:[.86,.83,.72]):eyeColor,0);
+        if(layer) {
+          const j=eyeBase+facets*layer+a,k=eyeBase+facets*layer+(a+1)%facets;
+          indices.push(j-facets,k-facets,j);
+          if(radius>0) indices.push(k-facets,k,j);
+        }
+      }
+    }
+    if(foxEye) {
+      // A tapered sweep of guard hairs follows the skull above each lid.
+      for(let i=0;i<11;i++) {
+        const t=i/10, y=eye[1]-.79+1.55*t;
+        const z=eye[2]-.20+.48*Math.sin(t*Math.PI*.85)+.38*t;
+        const width=.09+.18*Math.sin(Math.PI*t);
+        const endY=y+.45, endZ=z+.23+.10*Math.sin(3*i);
+        const start=values[0].length/3;
+        for(const [py,pz,lift] of [[y,z-width,.044],[y,z+width,.05],[endY,endZ,.092]]) {
+          const flank=skullSurface(py,pz);
+          vertex([side*(flank+lift),py,pz],[side,-.55,.62],[1,0,0,0],[8,0,0,0],
+            mix(dna.bib,browGold,.28+.22*Math.sin(i*2)),1);
+        }
+        if(side>0) indices.push(start,start+2,start+1);
+        else indices.push(start,start+1,start+2);
+      }
+    }
+    if(roundEars) {
+      // A continuous rolled rim and recessed inner bowl. The tip follows
+      // the animated pinna and the base follows the skull as the head turns.
+      const base=values[0].length/3, sides=12, button=shape.ears==='button';
+      const anchor=[side*2.65*girth,-19.25,23+(girth-1)*3.2];
+      sculpt(anchor,[side*2.65,-19.25,23],shape);
+      const size=(button?.82:shape.ears==='shell'?1.03:1.25)*shape.earScale;
+      const earJoint=side>0?10:14;
+      const rings=[[.04,.55],[.80,.36],[1,0],[.82,-.36],[.04,.06]];
+      for(let ring=0;ring<rings.length;ring++) {
+        const [radius,depth]=rings[ring];
+        for(let i=0;i<sides;i++) {
+          const a=2*Math.PI*i/sides, dx=radius*Math.cos(a), dz=radius*Math.sin(a);
+          const swivel=shape.ears==='shell'?.83:.70;
+          const rim=dx*1.45+.28*dz;
+          const p=[anchor[0]+side*size*(rim*Math.cos(swivel)-depth*Math.sin(swivel)),
+            anchor[1]+size*(rim*Math.sin(swivel)+depth*Math.cos(swivel)),anchor[2]+size*(dz*1.36+.32)];
+          const w=.35+.28*dz;
+          const color=ring===4?mix(dna.coat,dark,.65):ring===3?mix(dna.bib,dna.coat,.56):dna.coat;
+          vertex(p,[side*dx,ring<2?.8:-.8,dz],[1-w,w,0,0],[8,earJoint,0,0],color);
+          if(ring) {
+            const j=base+ring*sides+i,k=base+ring*sides+(i+1)%sides;
+            indices.push(j-sides,k-sides,j,k-sides,k,j);
+          }
+        }
+      }
+    }
+    // A layered cheek and throat ruff follows the neck when turning. Keep
+    // the otter-like family smooth, and give the cold-weather family bulk.
+    for(let i=0;i<6 && traits.ruff>.3 && !rivergale;i++) {
+      const y=-19+i*1.18, z=20.35-i*.53, x=side*(2.28+.18*i)*girth;
+      const root=sculpt([x,y,z],[x/girth,y,z],shape);
+      lock(root,[root[0]+side*traits.ruff*1.4,root[1]+2.5*traits.ruff,root[2]-2.65*traits.ruff],
+        1.04,.67,i<2?8:6,mix(lightFur,dna.coat,.32+.09*i));
+    }
+    for(const front of [false,true]) {
+      const joint=front?(side>0?46:50):(side>0?44:48);
+      const y=front?-12.45:8.05;
+      for(const toe of [-1,0,1]) {
+        const x=side*3.4+toe*.54*paw;
+        const root=sculpt([x,y,.56],[x,y,.56],shape);
+        lock(root,[root[0],root[1]-traits.claw*(1.1-.15*Math.abs(toe)),.15],
+          .20*paw,.21,joint,mix(dark,dna.bib,.17),0);
+      }
+    }
+  }
+  if(dna.form==='sail') {
+    const start=indices.length;
+    // When folded, the free hem lifts between the wrist and ankle. Give
+    // each rib a little camber and interpolate its attachments across the sail.
+    for(const side of [-1,1]) {
+      const front=side>0?45:49,hind=side>0?43:47;
+      const base=values[0].length/3, ribs=6, bands=3;
+      for(let r=0;r<=ribs;r++) for(let b=0;b<=bands;b++) {
+        const t=r/ribs, outer=b/bands, bow=Math.sin(t*Math.PI);
+        const x=3.4+bow*(2.7*outer+1.15*Math.sin(outer*Math.PI));
+        const z=15.1+outer*(3.9+5.7*bow-15.1)+.4*Math.sin(r*1.7)*outer;
+        const p=[x*side,-9.5+18*t,z];
+        const glow=outer===1 && r>1 && r<ribs-1;
+        const tint=glow?mix(dna.bib,dna.lumen,.55):mix(dna.coat,dna.bib,.16+.25*outer);
+        vertex(p,[side,.1,.26],[(1-t)*(1-outer),t*(1-outer),(1-t)*outer,t*outer],
+          [4,1,front,hind],tint,glow?.5:.18);
+        if(r && b) {
+          const i=base+r*(bands+1)+b,j=i-bands-1;
+          indices.push(...(side>0?[j-1,j,i,j-1,i,i-1]:[j-1,i,j,j-1,i-1,i]));
+        }
+      }
+    }
+    contactIndices.push(...indices.slice(start));
+  }
+  if(dna.form==='plume') addRivergaleCoat(values,indices,coatPatches,dna.seed,vertex);
+  return {arrays:[...typed(values),Uint8Array.from(groom)],indices,contactIndices,jawHinge:hinge.map(v=>v*.001)};
+}
+
+// Reuse the distal tail and unweighted pole slots on this specific rig.
+// Each plume rotates in bind space about the same moving tail root.
+export function poseFan(matrices,dna,time,base,gesture,swim) {
+  base.set(matrices[31]);
+  const stream=dna.form==='plume'?swim:0;
+  const pitch=-.66*stream, cp=Math.cos(pitch),sp=Math.sin(pitch);
+  for(let i=0;i<dna.tails;i++) {
+    const wave=gesture.voice.swing*gesture.wagWeight*Math.sin(gesture.wagPhase-i*gesture.voice.lag);
+    const angle=.105*Math.sin(time*2.3+i*1.7+dna.phase)+wave, c=Math.cos(angle),s=Math.sin(angle);
+    const m=matrices[32+i];m.set(base);
+    for(let row=0;row<3;row++) {
+      m[row]=c*base[row]+s*base[4+row];
+      m[4+row]=-s*base[row]+c*base[4+row];
+      const y=m[4+row],z=base[8+row];
+      m[row]*=1-.46*stream;
+      m[4+row]=cp*y+sp*z;
+      m[8+row]=cp*z-sp*y;
+      m[12+row]+=.008*(base[4+row]-m[4+row])+.0195*(base[8+row]-m[8+row]);
+    }
+  }
+}

@@ -1,18 +1,25 @@
+import { gestures, poseJaw } from './tarnid-gestures.js';
+import { individual, poseFan } from './tarnids.js';
 // Controllable quadrupeds from Quaternius's Ultimate Animated Animal Pack (CC0).
 // https://quaternius.com/packs/ultimateanimatedanimals.html
 // GLB conversion: https://github.com/trebeljahr/quaternius-showcase/blob/5b491b755c6d2aaa263aaaf8671b30b559a380a4/public/glb/animals_pack/Fox.glb
 import { interpolate, loadAnimal } from './animal-rig.js';
 import { sampleWaterline, waterlineEdges, waterPart } from './swim-wake.js';
 
-export async function loadPlayerAnimal(gl, shader, species) {
+export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
   const { scale } = species;
-  const rig = await loadAnimal(gl, shader, species.url, ['Idle', 'Walk', 'Gallop', 'Gallop_Jump'], true);
+  const dna = species.tarnid ? individual(species,seed) : null;
+  const stature = dna?.height ?? 1;
+  const tailBase = dna && new Float32Array(16);
+  const gesture=dna && gestures(dna.form);
+  let fanTime=0, idleSupport=1;
+  const rig = await loadAnimal(gl, shader, species.url, ['Idle', 'Walk', 'Gallop', 'Gallop_Jump'], true,dna);
   const { rest, clips, nodeIndex, surfaces, skinMatrices } = rig;
-  const waterMesh=waterlineEdges(surfaces,rig.boneNames.map(waterPart));
+  const waterMesh=waterlineEdges(surfaces,rig.boneNames.map((name,i)=>waterPart(dna && i>=32 && i<32+dna.tails?'Tail2':name)));
   const pose = rest.map(n => n.slice()), blended = rest.map(n => n.slice()), from = rest.map(n => n.slice());
   const chest = nodeIndex('Torso'), neck = nodeIndex('Neck1'), tail = nodeIndex('Tail2');
   const frontFeet = [nodeIndex('IKFrontLeg.L'), nodeIndex('IKFrontLeg.R')];
-  const foxRig=species.id==='Fox';
+  const foxRig=species.id==='Fox' || !!dna;
   const ribcage=nodeIndex('Torso2');
   const pelvis=nodeIndex('Back'), upperNeck=nodeIndex('Neck2');
   const limbs = new Map(), pawEnds=new Map(), elbows=new Map();
@@ -32,7 +39,7 @@ export async function loadPlayerAnimal(gl, shader, species) {
     }
   }
   const hipJoints = new Map();
-  if (species.id === 'Fox') for (const [side,sign] of [['L',1],['R',-1]]) {
+  if (foxRig) for (const [side,sign] of [['L',1],['R',-1]]) {
     const limb=limbs.get(nodeIndex('BackShoulder.'+side));
     hipJoints.set(nodeIndex('BackLeg.'+side),{sign, limb, gain:1});
     hipJoints.set(nodeIndex('BackUpperLeg.'+side),{sign, limb, gain:-1.55});
@@ -45,7 +52,7 @@ export async function loadPlayerAnimal(gl, shader, species) {
   const jumpBase = clips.Gallop_Jump.tracks.find(t => t.index === body && !t.offset).values[2];
   rig.sample(pose, clips.Idle, 0);
   rig.apply(pose);
-  const heightOf = name => rig.world[nodeIndex(name)][13] * scale;
+  const heightOf = name => rig.world[nodeIndex(name)][13] * scale * stature;
   const shoulderHeight = heightOf('FrontShoulder.L');
   const head = heightOf('Head');
   const eyeHeight = nodeIndex('Head_end') < 0 ? head + 0.12*shoulderHeight : 0.78*head+0.22*heightOf('Head_end');
@@ -57,7 +64,7 @@ export async function loadPlayerAnimal(gl, shader, species) {
     halfWidth: Math.max(Math.abs(fore[12]), Math.abs(hind[12])) * scale + 0.25 * draft,
     draft
   };
-  const contactScale = species.id === 'Fox' ? 1 : Math.max(0.72, eyeHeight / 0.85, shoulderHeight / 0.51);
+  const contactScale = foxRig ? scale/.32 : Math.max(0.72, eyeHeight / 0.85, shoulderHeight / 0.51);
   let gait = 'Idle', time = 0, fade = 1, dirty = true, contactDirty = true;
   let steering = 0, tailLag = 0, bakedLift = 0, fromLift = 0;
   let swim = 0, climb = 0, swimPhase = 0, cycle = 0;
@@ -73,10 +80,15 @@ export async function loadPlayerAnimal(gl, shader, species) {
   function isStride(g) { return g !== 'Idle' && g !== 'Gallop_Jump'; }
   function clipFor(g) { return clips[g === 'Swim' || g === 'Scramble' ? 'Walk' : g]; }
   function advance(dt, distance, running, turning, jumpPhase, swimming, scrambling, stroke, grade = Number(scrambling), diagonal = 0, settle = 0, push = -1) {
+    if (dna) { fanTime+=dt; gesture.advance(dt); }
     pawOffset += (diagonal/scale-pawOffset) * -Math.expm1(-24*dt);
     compression = settle * 0.10;
     const next = swimming ? 'Swim' : jumpPhase >= 0 ? 'Gallop_Jump' : scrambling ? 'Scramble'
       : Math.abs(distance) / dt < 0.10 ? 'Idle' : running ? 'Gallop' : 'Walk';
+    if(dna) {
+      const standing=next==='Idle' && push<0 && settle<.05;
+      idleSupport+=(Number(standing)-idleSupport)*-Math.expm1(-18*dt);
+    }
     if (next !== gait) {
       if (dirty) palette();
       for (let i = 0; i < from.length; i++) from[i].set(fade < 1 ? blended[i] : pose[i]);
@@ -174,8 +186,15 @@ export async function loadPlayerAnimal(gl, shader, species) {
     }
     if (index === neck) steerBone(world[index], -steering*0.48);
     else if (index === tail) steerBone(world[index], tailLag*0.82);
-    if (index === neck) pitchBone(world[index],neckPitch);
+    if (index === neck) pitchBone(world[index],neckPitch+(gesture?.nod??0));
     const limb = limbs.get(index);
+    if(dna && limb?.front && idleSupport>.001) {
+      // Both the leg chain and independent paw control adopt the same
+      // horizontal offset at a given height. The sole keeps its ground height.
+      const m=world[index], pivot=world[limb.shoulder][13], shear=.09*idleSupport;
+      for(let k=0;k<12;k+=4) m[k+2]+=shear*m[k+1];
+      m[14]+=shear*(m[13]-pivot);
+    }
     if (foxRig && index===upperNeck) pitchBone(world[index],0.09*swim);
     if(foxRig && limb && limb.swing) pitchBone(world[index],limb.swing,world[limb.shoulder]);
     const elbow=elbows.get(index);
@@ -218,6 +237,13 @@ export async function loadPlayerAnimal(gl, shader, species) {
     // World physics supplies the jump arc; keep the authored leg motion.
     bakedLift = fromLift*(1-weight) + (gait === 'Gallop_Jump' ? (pose[body][2]-jumpBase)*100 : 0)*weight;
     rig.apply(fade < 1 ? blended : pose, steer, bakedLift + (compression+0.19*preload)*shoulderHeight/scale);
+    if (stature !== 1) for (const matrix of skinMatrices) {
+      for (let k=1;k<16;k+=4) matrix[k]*=stature;
+    }
+    if (dna) {
+      poseFan(skinMatrices,dna,fanTime,tailBase,gesture,swim);
+      poseJaw(skinMatrices.at(-1),skinMatrices[8],gesture.jaw,rig.jawHinge[1],rig.jawHinge[2]);
+    }
     dirty = false;
     contactDirty = true;
   }
@@ -251,6 +277,6 @@ export async function loadPlayerAnimal(gl, shader, species) {
     contactSurfaces();
     sampleWaterline(waterMesh,contactScale,origin,basis,height,slopeX,slopeZ,bounds);
   }
-  return { shader, species, eyeHeight, shoulderHeight, draft, waterline, contactScale,
-    advance, draw, contactSurfaces, waterContacts, dispose: rig.dispose, get gait() { return gait; } };
+  return { shader, species, seed, eyeHeight, shoulderHeight, draft, waterline, contactScale,
+    emote: action=>gesture?.trigger(action), advance, draw, contactSurfaces, waterContacts, dispose: rig.dispose, get gait() { return gait; } };
 }

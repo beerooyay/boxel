@@ -1,3 +1,4 @@
+import { tarnids } from './tarnids.js';
 // Both the player and the free-roaming animals use these world scales.
 export const animals = [
   ['Fox', 'Fox', 0.32], ['Deer', 'Deer', 0.35], ['Stag', 'Stag', 0.38],
@@ -7,6 +8,10 @@ export const animals = [
 ].map(([id, label, scale]) => ({ id, label, scale,
   url: new URL(id === 'Fox' ? './fox.glb' : './animals/' + id + '.glb', import.meta.url) }));
 
+export const playableAnimals = [...tarnids,...animals];
+
 export function animalById(id) {
-  return animals.find(animal => animal.id === id);
+  return playableAnimals.find(animal => animal.id === id);
 }
+
+export const primaryAnimal = animalById('Rivergale');

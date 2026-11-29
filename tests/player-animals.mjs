@@ -1,7 +1,9 @@
+import { sculpt } from '../demo/tarnid-anatomy.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { animalById, animals } from '../demo/animal-catalog.js';
+import { animalById, animals, playableAnimals } from '../demo/animal-catalog.js';
+import { individual, tarnids } from '../demo/tarnids.js';
 import { loadPlayerAnimal } from '../demo/fox.js';
 
 // Run the real GLB decoder, skinning and pose evaluation. Only buffer uploads
@@ -11,7 +13,7 @@ test('every selectable animal has a usable eye, flotation depth and moving limbs
   const noop = () => {};
   const gl = new Proxy({}, {get: () => noop});
   assert.equal(new Set(animals.map(a=>a.id)).size, 12);
-  for (const species of animals) {
+  for (const species of playableAnimals) {
     assert.equal(animalById(species.id), species);
     const animal = await loadPlayerAnimal(gl, {}, species);
     assert.ok(animal.eyeHeight > animal.draft + 0.10, species.id);
@@ -85,4 +87,90 @@ test('the walking fox bends its waist to both sides over a straight stride', asy
   }
   assert(Math.min(...bends)<-0.01 && Math.max(...bends)>0.01);
   fox.dispose();
+});
+
+
+test('a seed reproduces the individual while preserving the codex family traits', () => {
+  assert.equal(tarnids.length,8);
+  for(const family of tarnids) {
+    const first=individual(family,73421), second=individual(family,3781);
+    assert.deepEqual(first,individual(family,73421));
+    assert.notDeepEqual(first.build,second.build);
+    assert.notDeepEqual(first.coat,second.coat);
+    assert.equal(first.tails,second.tails);
+    assert.equal(first.form,second.form);
+  }
+  assert.equal(animalById('Rivergale').tails,4);
+  assert.equal(animalById('Bracken').tails,2);
+});
+
+test('family part rolls stay symmetric and sole shaping keeps its ground height', () => {
+  for(const family of tarnids) {
+    const ears=new Set();
+    for(let seed=0;seed<64;seed++) {
+      const {anatomy}=individual(family,seed);
+      ears.add(anatomy.ears);
+      for(const [x,y,z] of [[3.35,-12,0],[3.35,9,0],[3,-8,17],[2.5,-21,21]]) {
+        const left=sculpt([x,y,z],[x,y,z],anatomy);
+        const right=sculpt([-x,y,z],[-x,y,z],anatomy);
+        assert.ok(left.every(Number.isFinite));
+        assert.deepEqual(right,[-left[0],left[1],left[2]]);
+        if(z===0) assert.equal(left[2],0);
+      }
+    }
+    assert.deepEqual(ears,new Set(family.parts[2].split('/')));
+  }
+});
+
+test('talk opens the jaw independently of the nose and wag leaves the head alone', async t => {
+  t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
+  for(const family of tarnids) {
+    const palettes=[];
+    const gl=new Proxy({uniformMatrix4fv:(_location,_transpose,p)=>palettes.push(p.slice())},
+      {get:(obj,key)=>obj[key]??(()=>{})});
+    const shader={u:name=>name};
+    const actors=await Promise.all([0,1,2].map(()=>loadPlayerAnimal(gl,shader,family)));
+    actors[1].emote('talk');
+    actors[2].emote('wag');
+    let jawMoved=false, tailMoved=false;
+    for(let step=0;step<75;step++) {
+      palettes.length=0;
+      for(const animal of actors) {
+        animal.advance(1/30,.035,false,0,-1,false,false,0);
+        animal.draw([0,0,0],[1,0,0,0,1,0,0,0,1],0);
+      }
+      const [idle,talk,wag]=palettes, head=8*16, jaw=talk.length-16;
+      assert.deepEqual(idle.slice(head,head+16),wag.slice(head,head+16));
+      jawMoved ||= talk.slice(jaw).some((v,i)=>Math.abs(v-talk[head+i])>.01);
+      tailMoved ||= wag.slice(32*16,33*16).some((v,i)=>Math.abs(v-idle[32*16+i])>.01);
+    }
+    assert.ok(jawMoved && tailMoved,family.id);
+    assert.deepEqual(palettes[0],palettes[1]);
+    assert.deepEqual(palettes[0],palettes[2]);
+    for(const actor of actors) actor.dispose();
+  }
+});
+
+test('the resting Tarnid foreankles support the shoulders through the idle cycle', async t=>{
+  t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
+  let palette;
+  const gl=new Proxy({uniformMatrix4fv:(_loc,_tr,m)=>palette=m},{get:(o,k)=>o[k]??(()=>{})});
+  for(const id of ['Tumbra','Rivergale']) {
+    const species=animalById(id), animal=await loadPlayerAnimal(gl,{u:name=>name},species);
+    for(let frame=0;frame<120;frame++) {
+      animal.advance(1/60,0,false,0,-1,false,false,0);
+      animal.draw([0,0,0],[1,0,0,0,1,0,0,0,1],0);
+      // Project the bind-space joint centres onto the forward axis in metres.
+      const forward=(joint,x,y,z)=>{
+        const i=joint*16;
+        return species.scale*(palette[i+2]*x+palette[i+6]*y+palette[i+10]*z+palette[i+14]);
+      };
+      for(const [side,leg,foot] of [[1,18,45],[-1,21,49]]) {
+        const shoulder=forward(leg,side*.0033,-.0094,.0146);
+        const ankle=forward(foot,side*.0033,-.0105,.0022);
+        assert.ok(Math.abs(ankle-shoulder)<.018,id+' supporting foreankle');
+      }
+    }
+    animal.dispose();
+  }
 });

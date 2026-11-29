@@ -174,11 +174,12 @@ body:not(.touch) #bJump, body:not(.touch) #bThrow, body:not(.touch) .touch-guide
 <dialog id="fieldMenu" aria-labelledby="fieldTitle">
   <header><h2 id="fieldTitle">Field menu</h2><button id="menuClose" autofocus>Resume</button></header>
   <fieldset id="playerSettings"><legend>Player settings</legend>
-    <label for="animalChoice">Play as</label><select id="animalChoice"></select>
+    <label for="animalChoice">Play as</label><select id="animalChoice"></select> <button id="newIndividual" type="button" hidden>New individual</button>
     <div class="camera-options" role="group" aria-label="Camera view">
       <button id="bFirstPerson" type="button" aria-pressed="false">First person</button>
       <button id="bCamera" type="button" aria-pressed="true">Third person</button>
     </div>
+    <div id="animalGestures" hidden><button type="button" id="bTalk" title="Talk (Y)">Talk</button> <button type="button" id="bWag" title="Wag (U)">Wag</button></div>
     <span id="animalStatus" role="status"></span>
   </fieldset>
   <fieldset><legend>Sky & weather</legend>
@@ -223,7 +224,7 @@ body:not(.touch) #bJump, body:not(.touch) #bThrow, body:not(.touch) .touch-guide
 <div id="intro">
   <div class="card">
     <h1>T<span>A</span>RN</h1>
-    <p>Follow the river to the waterfall, swim across the lake, or scramble up the eastern rock shelf. Choose your animal and camera in the field menu. After dark, throw a glowstone and watch the moss wake where it lands.</p>
+    <p>Start as Rivergale, the four-tailed Tarnid. Follow the river to the waterfall, swim across the lake, or scramble up the eastern rock shelf. Choose your animal and camera in the field menu. After dark, throw a glowstone and watch the moss wake where it lands.</p>
     <div class="keys" id="keys">
       <b>keyboard</b><span>WASD to move · Shift to run · Space to jump</span>
       <b>mouse / pad</b><span>drag or two-finger scroll to look · click to throw</span>

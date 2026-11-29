@@ -8,7 +8,7 @@ import { contactVolume, contactGLSL } from './fox-contact.js';
 import { createWildlife } from './wildlife.js';
 import { animalProgram } from './animal-rig.js';
 import { loadPlayerAnimal } from './fox.js';
-import { animals, animalById } from './animal-catalog.js';
+import { animals, playableAnimals, animalById, primaryAnimal } from './animal-catalog.js';
 import { DAY_RATE, TIMELAPSE_SECONDS, timelapseTravel } from './sky-clock.js';
 import { bindCapture } from './capture.js';
 import { floraPalette, understoryPigment, writeMeadowColour } from './flora-palette.js';
@@ -3891,7 +3891,7 @@ function updateFox(dt, ground, distance, alongBody, running) {
   // paw leaves a diagonal residual that the individual legs can take up.
   const diagonal = Math.max(-0.09*size,Math.min(0.09*size,(fl-fr-hl+hr)*0.25));
   const flying = !player.swimming && !player.grounded;
-  const pitch = flying ? 0.21*Math.tanh(player.vy/3) : player.swimming ? (fox?.species.id==='Fox' ? 0.015 : 0.065) : Math.atan(Math.max(-3.4,Math.min(3.4,(front-rear)/(2*span))));
+  const pitch = flying ? 0.21*Math.tanh(player.vy/3) : player.swimming ? ((fox?.species.id==='Fox'||fox?.species.tarnid) ? 0.015 : 0.065) : Math.atan(Math.max(-3.4,Math.min(3.4,(front-rear)/(2*span))));
   const roll = flying ? 0 : player.swimming ? 0.026*Math.sin(2*Math.PI*player.stroke)
     : Math.atan(Math.max(-0.80,Math.min(0.80,(right-left)/(2*width))));
   foxPose.pitch += (pitch - foxPose.pitch) * ease;
@@ -3954,27 +3954,32 @@ function setCamera(third, remember = true) {
 }
 function toggleCamera() { if (fox) setCamera(!thirdPerson); }
 
-async function chooseAnimal(species) {
+async function chooseAnimal(species, seed=Number(readPreference('individual.'+species.id))>>>0, remember=true) {
   const version = ++selection, picker = document.getElementById('animalChoice');
   const status = document.getElementById('animalStatus');
   picker.value = species.id;
   status.textContent = '';
-  if (fox?.species === species) return;
+  const roll=document.getElementById('newIndividual');
+  roll.hidden=!species.tarnid;
+  if (fox?.species === species && fox.seed === seed) return;
   status.textContent = 'Loading ' + species.label + '…';
   try {
-    const next = await loadPlayerAnimal(gl, ANIMAL, species);
+    const next = await loadPlayerAnimal(gl, ANIMAL, species, seed);
     if (version !== selection) { next.dispose(); return; }
     const previous = fox;
     fox = next;
+    document.getElementById('animalGestures').hidden=!species.tarnid;
     previous?.dispose();
     bladeContact?.reset();
     swimmerWake.reset();
     post.previous = null;
-    savePreference('animal', species.id);
+    if (remember) savePreference('animal', species.id);
+    if (species.tarnid) savePreference('individual.'+species.id,seed);
     status.textContent = '';
   } catch (error) {
     if (version !== selection) return;
     picker.value = fox?.species.id ?? '';
+    roll.hidden=!fox?.species.tarnid;
     status.textContent = 'Couldn’t load ' + species.label + '. Choose it again to retry.';
     console.warn(error);
   }
@@ -4861,6 +4866,8 @@ function bindInput() {
     keys[e.code] = true;
     if (!started || e.repeat) return;
     if (e.code === 'Space') { e.preventDefault(); jump(); }
+    if (e.code === 'KeyY') fox?.emote('talk');
+    if (e.code === 'KeyU') fox?.emote('wag');
     if (e.code === 'KeyF') throwStone();
     if (e.code === 'KeyR') toggleRain();
     if (e.code === 'KeyT') toggleStorm();
@@ -4947,6 +4954,13 @@ function bindInput() {
     stick.x = dx; stick.y = dy; knob.style.transform = `translate(${dx * 38}px, ${dy * 38}px)`;
   }
   document.getElementById('bJump').onclick = jump;
+  for(const [id,action] of [['bTalk','talk'],['bWag','wag']]) {
+    document.getElementById(id).onclick=()=>{
+      if(!started || !fox?.species.tarnid) return;
+      if(menu.open) toggleMenu();
+      fox.emote(action);
+    };
+  }
   document.getElementById('bThrow').onclick = () => started && throwStone();
   document.getElementById('bRain').onclick = () => started && toggleRain();
   document.getElementById('bStorm').onclick = () => started && toggleStorm();
@@ -4957,6 +4971,7 @@ function bindInput() {
   document.getElementById('bCamera').onclick = () => setCamera(true);
   document.getElementById('bFirstPerson').onclick = () => setCamera(false);
   const picker = document.getElementById('animalChoice');
+  document.getElementById('newIndividual').onclick=()=>chooseAnimal(animalById(picker.value),crypto.getRandomValues(new Uint32Array(1))[0]);
   picker.onchange = () => chooseAnimal(animalById(picker.value));
   document.getElementById('bDay').onclick = () => started && toggleDay();
   document.getElementById('bTimelapse').onclick = () => started && toggleTimelapse();
@@ -5081,11 +5096,17 @@ function scripted(m, frames = 900, view = 'shore') {
 // ---------------------------------------------------------------- boot
 (async () => {
   const picker = document.getElementById('animalChoice');
-  for (const species of animals) picker.add(new Option(species.label, species.id));
+  for (const [label,entries] of [['Tarnids',playableAnimals.filter(a=>a.tarnid)],['Animal pack',animals]]) {
+    const group=document.createElement('optgroup');
+    group.label=label;
+    for(const species of entries) group.append(new Option(species.label,species.id));
+    picker.append(group);
+  }
   document.getElementById('playerSettings').hidden = TEST;
-  const saved = animalById(readPreference('animal')) ?? animals[0];
-  const avatarReady = TEST ? null : chooseAnimal(saved).then(() => {
-    if (!fox && saved !== animals[0]) return chooseAnimal(animals[0]);
+  const saved = animalById(qs.get('animal')) ?? animalById(readPreference('animal')) ?? primaryAnimal;
+  const avatarReady = TEST ? null : chooseAnimal(saved,undefined,false).then(async () => {
+    if (!fox && saved !== primaryAnimal) await chooseAnimal(primaryAnimal,undefined,false);
+    if (!fox && saved !== animals[0]) await chooseAnimal(animals[0],undefined,false);
   });
   bootStatus('Loading the animal, field engine and forest textures…');
   const [fieldEngine, [rock, bark, barkNormal], sprays] = await Promise.all([loadEngine(), surfacesReady, leafSpraysReady, avatarReady, prepareSky()]);
