@@ -22,7 +22,7 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
   const foxRig=species.id==='Fox' || !!dna;
   const ribcage=nodeIndex('Torso2');
   const rivergale=species.id==='Rivergale', skull=nodeIndex('Head');
-  const swimPitch = rivergale ? 0.21 : foxRig ? 0.015 : 0.065;
+  const swimPitch = rivergale ? 0.195 : foxRig ? 0.015 : 0.065;
   const pelvis=nodeIndex('Back'), upperNeck=nodeIndex('Neck2');
   const limbs = new Map(), pawEnds=new Map(), elbows=new Map();
   const legChains=[];
@@ -59,7 +59,7 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
   const head = heightOf('Head');
   const eyeHeight = nodeIndex('Head_end') < 0 ? head + 0.12*shoulderHeight : 0.78*head+0.22*heightOf('Head_end');
   // Seat Rivergale to mid-rib depth with the underside of his level chin at the surface.
-  const draft = Math.min(eyeHeight * (foxRig ? 0.80 : 0.72), shoulderHeight * (foxRig ? 1.03 : 0.9)) + (rivergale ? shoulderHeight*.24 : 0);
+  const draft = Math.min(eyeHeight * (foxRig ? 0.80 : 0.72), shoulderHeight * (foxRig ? 1.03 : 0.9)) + (rivergale ? shoulderHeight*.255 : 0);
   const fore = rig.world[frontFeet[0]], hind = rig.world[nodeIndex('IKBackLeg.L')];
   const waterline = {
     centre: (fore[14] + hind[14]) * scale * 0.5,
