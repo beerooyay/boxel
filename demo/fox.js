@@ -21,6 +21,8 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
   const frontFeet = [nodeIndex('IKFrontLeg.L'), nodeIndex('IKFrontLeg.R')];
   const foxRig=species.id==='Fox' || !!dna;
   const ribcage=nodeIndex('Torso2');
+  const rivergale=species.id==='Rivergale', skull=nodeIndex('Head');
+  const swimPitch = rivergale ? 0.21 : foxRig ? 0.015 : 0.065;
   const pelvis=nodeIndex('Back'), upperNeck=nodeIndex('Neck2');
   const limbs = new Map(), pawEnds=new Map(), elbows=new Map();
   const legChains=[];
@@ -56,7 +58,7 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
   const shoulderHeight = heightOf('FrontShoulder.L');
   const head = heightOf('Head');
   const eyeHeight = nodeIndex('Head_end') < 0 ? head + 0.12*shoulderHeight : 0.78*head+0.22*heightOf('Head_end');
-  const draft = Math.min(eyeHeight * (foxRig ? 0.80 : 0.72), shoulderHeight * (foxRig ? 1.03 : 0.9));
+  const draft = Math.min(eyeHeight * (foxRig ? 0.80 : 0.72), shoulderHeight * (foxRig ? 1.03 : 0.9)) + (rivergale ? shoulderHeight*.12 : 0);
   const fore = rig.world[frontFeet[0]], hind = rig.world[nodeIndex('IKBackLeg.L')];
   const waterline = {
     centre: (fore[14] + hind[14]) * scale * 0.5,
@@ -184,6 +186,14 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
       steerBone(world[index],chestSway,world[ribcage]);
       pitchBone(world[index],chestFlex,world[ribcage]);
     }
+    if (rivergale && index===skull && swim>.001) {
+      // The head joint points along local Y toward the muzzle. Counter the
+      // paddling clip's head bob while the hips settle below the shoulders.
+      const m=world[index];
+      const muzzlePitch=Math.atan2(m[5],m[6]);
+      // The underside of the generated chin rises 25.5° from this joint axis.
+      pitchBone(m,(muzzlePitch+swimPitch+.445)*swim);
+    }
     if (index === neck) steerBone(world[index], -steering*0.48);
     else if (index === tail) steerBone(world[index], tailLag*0.82);
     if (index === neck) pitchBone(world[index],neckPitch+(gesture?.nod??0));
@@ -277,6 +287,6 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
     contactSurfaces();
     sampleWaterline(waterMesh,contactScale,origin,basis,height,slopeX,slopeZ,bounds);
   }
-  return { shader, species, seed, eyeHeight, shoulderHeight, draft, waterline, contactScale,
+  return { shader, species, seed, eyeHeight, shoulderHeight, draft, swimPitch, waterline, contactScale,
     emote: action=>gesture?.trigger(action), advance, draw, contactSurfaces, waterContacts, dispose: rig.dispose, get gait() { return gait; } };
 }
