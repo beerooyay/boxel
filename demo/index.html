@@ -257,7 +257,8 @@ body:not(.touch) #bJump, body:not(.touch) #bThrow, body:not(.touch) .touch-guide
     if (document.getElementById('go').disabled) failed(String(event.reason && event.reason.message || event.reason));
   });
   document.getElementById('gl').addEventListener('webglcontextlost', function () {
-    failed('The graphics connection was lost. Reload with lighter graphics.');
+    var stage = document.getElementById('go').disabled ? document.getElementById('status').textContent : 'Drawing the valley';
+    failed('Graphics stopped during startup or play (' + stage + ').');
     document.getElementById('intro').hidden = false;
   });
   import(new URL(url, document.baseURI).href).catch(function (error) {

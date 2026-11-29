@@ -25,7 +25,7 @@ import { stoneBed, stoneDrop, stoneSpacing } from './stone-bed.js';
 import { coarsePatch } from './terrain-lod.js';
 import { matureHeight, matureTrunkScale, forestStands, highCanopySites, treeFieldMask, treeFieldTiles } from './high-canopy.js';
 import { createSailwings } from './fauna.js';
-import { cloudSky, createClouds } from './clouds.js';
+import { cloudSky, createClouds } from './clouds.js?tablet=2';
 import { bakeCanopy, valleyAir, canopyShelter } from './atmosphere.js';
 import { createAudio } from './audio.js';
 import { bakeGroundLight, groundLight, mistFragment, viewRay } from './valley-light.js';
@@ -622,7 +622,7 @@ void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)
   vec3 d = uF + (p.x - uJitter.x) * uTan.x * uR + (p.y - uJitter.y) * uTan.y * uU; d.y *= uMirror; vDir = d; gl_Position = vec4(p, 1., 1.); }`,
 `in vec3 vDir; out vec4 o; void main(){ vec3 sky = skyColor(normalize(vDir)); o = vec4(tonemap(sky), starTransmission); }`);
 
-const OCEAN_ATLAS = program(FSQ,oceanAtlasFragment);
+const OCEAN_ATLAS = lightMode ? null : program(FSQ,oceanAtlasFragment);
 const BRUSH_VS = `
 uniform sampler2D uBendTex;
 uniform vec3 uBrush; // player xz, enabled
@@ -2046,7 +2046,7 @@ void main(){
 // the band in the galaxy's own coordinates (x toward the core, y its pole): a meandering disc, fatter toward the core,
 // knotted with star clouds, split by a rift of dust, a gold bulge, blue-white arms, rose and teal nebulae. Stored as
 // the square root of radiance, so eight bits are enough.
-const MILKY = program(FSQ, galaxyFragment);
+const MILKY = lightMode ? null : program(FSQ, galaxyFragment);
 
 // ---------------------------------------------------------------- geometry
 // Preserve the lake's original triangles. The surrounding highlands use wider
@@ -2847,12 +2847,19 @@ function starScatter() {
   return { S, C };
 }
 // paint the band into a cube map once, at boot; the sky samples it in its own frame and it turns with the stars
-const MILKY_SIZE = touch || TEST ? 512 : 1024;
-function bakeMilkyWay(bounded = true) {
-  const t = gl.createTexture(), f = gl.createFramebuffer();
+const MILKY_SIZE = lightMode ? 128 : touch || TEST ? 512 : 1024;
+function bakeMilkyWay(bounded = true, pixels = null) {
+  const t = gl.createTexture();
   gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_CUBE_MAP, t);
   gl.texStorage2D(gl.TEXTURE_CUBE_MAP, 1, gl.RGBA8, MILKY_SIZE, MILKY_SIZE);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_CUBE_MAP, k, v);
+  if (pixels) {
+    const faceBytes = MILKY_SIZE * MILKY_SIZE * 4;
+    for (let face = 0; face < 6; face++) gl.texSubImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, 0, 0,
+      MILKY_SIZE, MILKY_SIZE, gl.RGBA, gl.UNSIGNED_BYTE, pixels, face * faceBytes);
+    return t;
+  }
+  const f = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, MILKY_SIZE, MILKY_SIZE);
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindVertexArray(null); gl.useProgram(MILKY);
   // A deterministic RGBA8 write is part of the colour-range test in the sky shader.
@@ -3150,7 +3157,7 @@ function buildValley() {
     pl.P, i => 0.2 + 1.8 * pl.P[i * 4 + 3] * pl.F[i * 4 + 1], 25, 24, 0.06);
   const heightRange = bakeGroundLight(gl, EXTENT, (x, z) => nearH(near, x, z), waterLevel, sc, stands, pl);
   bakeFloraSpill(pl);
-  const wildlife = TEST || GRASS_LAB ? null : createWildlife(gl, ANIMAL, (x,z) => nearH(near,x,z), outsideView, touch);
+  const wildlife = lightMode || TEST || GRASS_LAB ? null : createWildlife(gl, ANIMAL, (x,z) => nearH(near,x,z), outsideView, touch);
   const sailwings = createSailwings({ gl, program, vao, worldVertex: WORLD_VS, groundAt: (x, z) => nearH(near, x, z), waterLevel, riverX, sc, stands, random: rng(971), windAt: (x,z) => wind.sample(x,z)*windStrength(), outsideView });
   const terrain = uploadTerrain(near), wm = uploadWater(waterMesh(near));
   // Resident animals keep sampling these heights after the mesh is uploaded.
@@ -3304,14 +3311,20 @@ function drawRocks(VP, mirror = 1, focalPixels, planes) {
 let grassDensity = 1;
 const stars = starScatter(), vStars = vao([{ loc: loc(STARS, 'aS'), size: 4, data: stars.S }, { loc: loc(STARS, 'aC'), size: 4, data: stars.C }]);
 let clouds;
-function bakeOceanAtlas() {
-  const width=1024, height=512, f=gl.createFramebuffer();
+function bakeOceanAtlas(pixels = null) {
+  const width=lightMode ? 256 : 1024, height=width/2;
   const atlas=gl.createTexture();
   gl.activeTexture(gl.TEXTURE0+18); gl.bindTexture(gl.TEXTURE_2D,atlas);
 
-  gl.texStorage2D(gl.TEXTURE_2D,11,gl.RGBA8,width,height);
+  gl.texStorage2D(gl.TEXTURE_2D,1+Math.log2(width),gl.RGBA8,width,height);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  if (pixels) {
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    return;
+  }
+  const f=gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER,f);
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,atlas,0);
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.DITHER);
@@ -3320,8 +3333,22 @@ function bakeOceanAtlas() {
   gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.deleteFramebuffer(f);
   gl.generateMipmap(gl.TEXTURE_2D);
 }
-bakeOceanAtlas();
-const milkyWay = bakeMilkyWay();
+let milkyWay;
+async function prepareSky() {
+  if (lightMode) {
+    bootStatus('Loading the tablet sky…');
+    const response = await fetch(new URL('./tablet-sky.rgba', import.meta.url));
+    if (!response.ok) throw Error('Could not download the tablet sky.');
+    const pixels = new Uint8Array(await response.arrayBuffer());
+    const oceanBytes = 256 * 128 * 4;
+    if (pixels.length !== oceanBytes + 6 * MILKY_SIZE * MILKY_SIZE * 4) throw Error('Incomplete tablet sky download.');
+    bakeOceanAtlas(pixels.subarray(0, oceanBytes));
+    milkyWay = bakeMilkyWay(true, pixels.subarray(oceanBytes));
+  } else {
+    bakeOceanAtlas();
+    milkyWay = bakeMilkyWay();
+  }
+}
 const motes = moteScatter();
 const vMotes = vao([{ loc: loc(POINTS, 'aP'), size: 4, data: motes }]);
 const RAIN_N = 700, rainSeeds = new Float32Array(RAIN_N * 4); { const r = rng(9); for (let i = 0; i < RAIN_N; i++) rainSeeds.set([(r() * 2 - 1) * 34, r(), (r() * 2 - 1) * 34, r()], i * 4); }
@@ -4200,7 +4227,7 @@ function bakeFloraSpill(plants) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 }
-const valleyShadows = createShadows(gl, lightMode ? 768 : touch ? 1536 : 2560, WORLD_HALF, 3, [
+const valleyShadows = createShadows(gl, lightMode ? 512 : touch ? 1536 : 2560, WORLD_HALF, 3, [
   { source: TERRAIN, draw() { gl.bindVertexArray(near.vao); gl.drawElements(gl.TRIANGLES, near.count, gl.UNSIGNED_INT, 0); } },
   { source: ROCK, draw: () => drawRocks() },
   { source: CANOPY, slices: 3, fragmentSource: `#version 300 es
@@ -4224,7 +4251,7 @@ void main(){ if (texture(uLeafSprays, sprayUV(clamp(vBlade.x, 0., 1.), clamp(vBl
     gl.bindVertexArray(first.vao);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, leaves.verts, last.start + last.count - first.start);
   } },
-]);
+].filter(caster => !lightMode || caster.source === TERRAIN || caster.source === ROCK));
 // the night sky turns about a tilted pole, once in about fifteen minutes
 const POLE = norm([0.25, 0.8, 0.55]), skyTurn = new Float32Array(9);
 function turnSky(t) {
@@ -5061,7 +5088,7 @@ function scripted(m, frames = 900, view = 'shore') {
     if (!fox && saved !== animals[0]) return chooseAnimal(animals[0]);
   });
   bootStatus('Loading the animal, field engine and forest textures…');
-  const [fieldEngine, [rock, bark, barkNormal], sprays] = await Promise.all([loadEngine(), surfacesReady, leafSpraysReady, avatarReady]);
+  const [fieldEngine, [rock, bark, barkNormal], sprays] = await Promise.all([loadEngine(), surfacesReady, leafSpraysReady, avatarReady, prepareSky()]);
   setCamera(thirdPerson, false);
   engine = fieldEngine;
   uploadSurface(gl, rock, 19, gl.RGBA8, [128,128,128]);
@@ -5069,6 +5096,7 @@ function scripted(m, frames = 900, view = 'shore') {
   uploadSurface(gl, barkNormal, 27, gl.RGBA8, () => barkTile(true));
   uploadLeafSprays(gl, sprays, 20);
   // Both lights see the same cutouts as the camera on their first bake.
+  bootStatus('Lighting the landscape…');
   valleyShadows.rebake(0, SUN); valleyShadows.rebake(1, PLANET); shadowKeys.stale = true;
   wind = createWind(engine.boxel, H);
   gl.activeTexture(gl.TEXTURE0+16); gl.bindTexture(gl.TEXTURE_2D,gustTexture);
@@ -5077,7 +5105,7 @@ function scripted(m, frames = 900, view = 'shore') {
   gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,wind.size,wind.size,gl.RGBA,gl.UNSIGNED_BYTE,wind.bytes);
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-  clouds = createClouds(gl, program, FSQ, engine.boxel, { mobile: touch, test: TEST,
+  clouds = createClouds(gl, program, FSQ, engine.boxel, { mobile: touch, lightMode, test: TEST,
     sources: [[...LAKE, 1.27], [spring.x, spring.z, 0.55]] });
   bootStatus('Finishing the sky and lighting…');
   checkPrograms();
@@ -5120,6 +5148,7 @@ function scripted(m, frames = 900, view = 'shore') {
     };
     window.__game.verifySky = async () => {
       const { compareSkyFaces } = await import('./verify.js');
+      if (lightMode) throw Error('Sky shader comparison requires procedural sky mode.');
       const full = bakeMilkyWay(false);
       try {
         return compareSkyFaces(gl, MILKY_SIZE, milkyWay, full);

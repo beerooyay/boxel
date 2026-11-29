@@ -35,7 +35,7 @@ jobs:
           cp target/wasm32-unknown-unknown/release/boxel_ffi.wasm site/demo/boxel.wasm
           cp target/basic/wasm32-unknown-unknown/release/boxel_ffi.wasm site/demo/boxel-basic.wasm
           cp ffi/boxel.js site/ffi/
-          sed 's|src="game.js"|src="./demo/game.js"|' demo/index.html > site/index.html
+          sed "s|src=\"game.js\"|src=\"./demo/game.js?v=$GITHUB_SHA\"|" demo/index.html > site/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

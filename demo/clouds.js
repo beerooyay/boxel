@@ -199,10 +199,10 @@ void main() {
 }`;
 }
 
-export function createClouds(gl, program, triangle, boxel, { mobile, test, sources }) {
+export function createClouds(gl, program, triangle, boxel, { mobile, lightMode, test, sources }) {
   const weather = createWeather(boxel, { sources });
-  const width = test ? 512 : mobile ? 1024 : 1536, height = width / 4;
-  const march = program(triangle, volumeShader(test ? 72 : mobile ? 120 : 168));
+  const width = lightMode ? 256 : test ? 512 : mobile ? 1024 : 1536, height = width / 4;
+  const march = program(triangle, volumeShader(lightMode ? 36 : test ? 72 : mobile ? 120 : 168));
   const fb = gl.createFramebuffer();
   function texture(unit, format, w, h, filter, levels = 1) {
     const t = gl.createTexture();
