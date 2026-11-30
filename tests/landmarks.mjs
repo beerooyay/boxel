@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inRestArea, overlooks, rangeWalks, riverFlow, riverX, spring, terrainHeight, trail, trailCover, trailDistance, valleyWalks, waterLevel } from '../demo/landmarks.js';
+import { hollowArch, inRestArea, overlooks, rangeWalks, riverFlow, riverX, shoreWalk, spring, terrainHeight, trail, trailCover, trailDistance, valleyWalks, waterLevel } from '../demo/landmarks.js';
+import { createRidgeArch } from '../demo/ridge-landmark.js';
 
 test('the full tread of every valley walk survives spatial bin boundaries', () => {
-  for (const route of [trail, ...Object.values(valleyWalks), ...Object.values(rangeWalks)]) {
+  for (const route of [trail, ...Object.values(valleyWalks), ...Object.values(rangeWalks), shoreWalk]) {
     for (let i = 1; i < route.length; i++) {
       const [x, z] = route[i - 1], dx = route[i][0] - x, dz = route[i][1] - z;
       const length = Math.hypot(dx, dz), steps = Math.ceil(length / 0.25);
@@ -13,6 +14,21 @@ test('the full tread of every valley walk survives spatial bin boundaries', () =
         for (const side of [-0.5, 0.5]) assert.equal(trailCover(cx - side * dz / length, cz + side * dx / length), 1);
       }
     }
+  }
+});
+
+test('the shore track follows the bank and joins the shelf beneath the arch', () => {
+  assert.deepEqual(shoreWalk.at(-1), valleyWalks.shelf[0].slice(0,2));
+  const [x,z] = shoreWalk[1];
+  assert.equal(terrainHeight(x,z,1.2),1.2);
+  assert.equal(terrainHeight(x,z,2.6),2.6);
+  const ground = (px,pz) => terrainHeight(px,pz,1.2);
+  const arch = createRidgeArch(ground);
+  const [cx,cz] = hollowArch;
+  for (let offset=-2; offset<=2; offset+=.5) {
+    const span = arch.spanAt(cx,cz+offset);
+    assert.ok(span.bottom > ground(cx,cz+offset)+4);
+    assert.ok(span.top > span.bottom);
   }
 });
 

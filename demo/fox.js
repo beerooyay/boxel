@@ -289,6 +289,66 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
     contactSurfaces();
     sampleWaterline(waterMesh,contactScale,origin,basis,height,slopeX,slopeZ,bounds);
   }
-  return { shader, species, seed, eyeHeight, shoulderHeight, draft, swimPitch, waterline, contactScale,
+  // Measure the planted animal once. The camera can then frame a profile turn
+  // on a narrow screen without reskinning the animal on every orbit.
+  const silhouette = { front: 0, rear: 0, width: 0 };
+  // Locate the supporting part of each toe in the actual posed geometry.
+  // Sample its centre with the same joint as the pad during play.
+  const feet=['FF.L','FF.R','FFB.L','FFB.R'].map(name=>({
+    joint:rig.boneNames.indexOf(name), samples:[],
+    minX:Infinity,maxX:-Infinity,minY:Infinity,minZ:Infinity,maxZ:-Infinity
+  }));
+  const footByJoint=new Map(feet.map(foot=>[foot.joint,foot]));
+  for (const surface of contactSurfaces()) {
+    const {positions,joints,weights}=surface;
+    for (let i=0; i<positions.length; i+=3) {
+      const x=positions[i]*contactScale, y=positions[i+1]*contactScale, z=positions[i+2]*contactScale;
+      silhouette.front = Math.max(silhouette.front, z);
+      silhouette.rear = Math.max(silhouette.rear, -z);
+      silhouette.width = Math.max(silhouette.width, Math.abs(x));
+      const b=i/3*4, foot=footByJoint.get(joints[b]);
+      if(!foot || weights[b]<.70) continue;
+      foot.minX=Math.min(foot.minX,x); foot.maxX=Math.max(foot.maxX,x);
+      foot.minZ=Math.min(foot.minZ,z); foot.maxZ=Math.max(foot.maxZ,z);
+      foot.minY=Math.min(foot.minY,y);
+      foot.samples.push({surface,i,x,y,z});
+    }
+  }
+  const pads=feet.filter(foot=>foot.samples.length).map(foot=>{
+    const cx=.5*(foot.minX+foot.maxX),cz=.5*(foot.minZ+foot.maxZ);
+    let nearest,score=Infinity;
+    for(const {surface,i,x,y,z} of foot.samples) {
+      const d=(x-cx)**2+(z-cz)**2+9*(y-foot.minY)**2;
+      if(d<score){nearest=surface.bind.subarray(i,i+3);score=d;}
+    }
+    return {bind:nearest, joint:foot.joint, radius:Math.max(.055*shoulderHeight,
+      .64*Math.hypot(foot.maxX-foot.minX,foot.maxZ-foot.minZ))};
+  });
+  const groundShadow={paws:new Float32Array(16),x:0,z:0,length:0,width:0};
+  function sampleGroundShadow(x,y,z,basis) {
+    if(dirty) palette();
+    let left=Infinity,right=-Infinity,front=-Infinity,back=Infinity;
+    for(let i=0;i<pads.length;i++) {
+      const {bind:[px,py,pz],joint,radius}=pads[i], m=skinMatrices[joint];
+      const sx=scale*(m[0]*px+m[4]*py+m[8]*pz+m[12]);
+      const sy=scale*(m[1]*px+m[5]*py+m[9]*pz+m[13]);
+      const sz=scale*(m[2]*px+m[6]*py+m[10]*pz+m[14]);
+      const j=4*i;
+      groundShadow.paws[j]=x+basis[0]*sx+basis[3]*sy+basis[6]*sz;
+      groundShadow.paws[j+1]=z+basis[2]*sx+basis[5]*sy+basis[8]*sz;
+      groundShadow.paws[j+2]=y+basis[1]*sx+basis[4]*sy+basis[7]*sz;
+      groundShadow.paws[j+3]=radius;
+      left=Math.min(left,sx-radius); right=Math.max(right,sx+radius);
+      back=Math.min(back,sz-radius); front=Math.max(front,sz+radius);
+    }
+    if(!pads.length) { left=back=-shoulderHeight*.48; right=front=shoulderHeight*.48; }
+    const cx=.5*(left+right), cz=.5*(front+back);
+    groundShadow.x=x+basis[0]*cx+basis[6]*cz;
+    groundShadow.z=z+basis[2]*cx+basis[8]*cz;
+    groundShadow.length=.5*(front-back)+.43*shoulderHeight;
+    groundShadow.width=.5*(right-left)+.19*shoulderHeight;
+    return groundShadow;
+  }
+  return { shader, species, seed, eyeHeight, shoulderHeight, silhouette, sampleGroundShadow, draft, swimPitch, waterline, contactScale,
     emote: action=>gesture?.trigger(action), advance, draw, contactSurfaces, waterContacts, dispose: rig.dispose, get gait() { return gait; } };
 }

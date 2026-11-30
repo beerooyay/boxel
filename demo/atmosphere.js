@@ -42,7 +42,11 @@ vec4 airAt(vec3 wp){
   // still separate one high ridge from another through that same air.
   float meanHeight = 0.5 * (max(uCam.y, 0.) + max(wp.y, 0.));
   float density = 1. - 0.44 * smoothstep(0., 125., meanHeight);
-  float f = 1. - exp(-dist * density * mix(0.00215, 0.0017, uNight) * (1. - 0.41 * clear));
+  // Through the far foothills, suspended dust picks out successive ridges.
+  // Shape this by sight distance so the animal and its stretch of trail stay clear.
+  float ridgeAir = 0.00095 * smoothstep(40., 215., dist) * clear;
+  float extinction = mix(0.00215, 0.0017, uNight) * (1. - 0.41 * clear) + ridgeAir;
+  float f = 1. - exp(-dist * density * extinction);
   // rain thickens the air: the far ridges go first
   if (uStorm > 0.) f = 1. - (1. - f) * exp(-dist * 0.0055 * uStorm);
   // Integrate exponential density between the eye and the surface. Looking

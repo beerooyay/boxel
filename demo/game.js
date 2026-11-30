@@ -3,6 +3,7 @@ import { basinGrid, createWaterSurface, waterTexture, waterSurfaceGLSL } from '.
 import { createSwimWake, swimmerWakeGLSL } from './swim-wake.js';
 import { advanceFlight, jumpDuration, requestJump, steerFox } from './fox-motion.js';
 import { foxController } from './gamepad.js';
+import { createFieldHud } from './field-hud.js';
 import { bladeStateGLSL, solveGLSL, stampGLSL, knotsFragment, stampFragment, createBladeContact } from './blade-contact.js';
 import { contactVolume, contactGLSL } from './fox-contact.js';
 import { createWildlife } from './wildlife.js';
@@ -42,6 +43,7 @@ import { createShadows } from './shadows.js';
 // re-uploads exactly the blocks the engine holds, clearing the ones it lets go.
 
 import { WORLD_HALF, VALLEY_HALF, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverFlow, waterLevel } from './landmarks.js';
+import { createRidgeArch } from './ridge-landmark.js';
 import { companionWorlds, oceanAtlasFragment, skyBodies } from './worlds.js';
 import { load } from '../ffi/boxel.js';
 
@@ -813,7 +815,7 @@ void main(){
   vCover = canopyCover(aPos); vAir = airAt(aPos);
   vGround = vec3(aGround,aNor.w); vWP = aPos; vN = aNor.xyz; gl_Position = project(aPos);
 }`,
-`uniform sampler2D uTrailMaterial, uRockSurface; uniform vec4 uFoxShadow; uniform float uClip; in vec4 vAir; in float vCover; in vec3 vGround; in vec3 vWP; in vec3 vN; out vec4 o;
+`uniform sampler2D uTrailMaterial, uRockSurface; uniform vec4 uFoxShadow, uPawShadow[4]; uniform vec2 uShadowSize; uniform float uClip; in vec4 vAir; in float vCover; in vec3 vGround; in vec3 vWP; in vec3 vN; out vec4 o;
 // Project the same mineral grain onto the bank, floor and sidewalls.
 vec3 bankWeights(vec3 n){
   vec3 w = abs(n); w *= w; w *= w; return w / (w.x + w.y + w.z);
@@ -1159,12 +1161,23 @@ void main(){
   col += lastAlpineLight(snow*alpine,dot(N,uSunDir),sun);
   // Scuffed dirt keeps its wear and moisture. Living blades and leaves carry contact light.
   col += moss * uNight * 0.16 * (1. - rk) * (1. - shore) * (1. - pathMask);
-  vec2 foxDelta = p - uFoxShadow.xy;
-  if (uFoxShadow.w > 0. && dot(foxDelta, foxDelta) < 1.6) {
-    vec2 along = vec2(sin(uFoxShadow.z), -cos(uFoxShadow.z));
-    vec2 spread = vec2(dot(foxDelta, along), dot(foxDelta, vec2(-along.y, along.x)));
-    vec2 ellipse = spread / vec2(0.86, 0.44);
-    col *= 1. - 0.39 * uFoxShadow.w * (1. - smoothstep(0.08, 1., dot(ellipse, ellipse)));
+  vec2 delta=p-uFoxShadow.xy;
+  float reach=max(uShadowSize.x,uShadowSize.y);
+  if (uFoxShadow.w>0. && dot(delta,delta)<1.65*reach*reach) {
+    vec2 along=vec2(sin(uFoxShadow.z),-cos(uFoxShadow.z)),side=vec2(-along.y,along.x);
+    vec2 body=vec2(dot(delta,along),dot(delta,side))/uShadowSize;
+    float belly=.36*uFoxShadow.w*(1.-smoothstep(.02,1.,dot(body,body)));
+    float contact=0.;
+    for(int i=0;i<4;i++) {
+      vec4 paw=uPawShadow[i];
+      if(paw.w<=0.) continue;
+      float gap=max(0.,paw.z-vWP.y), radius=max(.001,paw.w);
+      vec2 foot=p-paw.xy;
+      vec2 sole=vec2(.88*dot(foot,along),1.22*dot(foot,side))/(radius+.39*gap);
+      float opacity=(1.-smoothstep(.03,1.,dot(sole,sole)))*(1.-smoothstep(.014,1.75*radius,gap));
+      contact=max(contact,opacity);
+    }
+    col*=(1.-belly)*(1.-.63*contact*uFoxShadow.w);
   }
   o = vec4(tonemap(col * vAir.a + vAir.rgb), 0.);
 }`);
@@ -1186,7 +1199,7 @@ void main(){
   mat3 frame = mat3(vAlong, vUp, cross(vAlong,vUp));
   vLoc = rp * aS.xyz; vNl = normalize(rn / aS.xyz); vH = aS.w;
   vWP = aI.xyz + frame * vLoc;
-  vBed = vec4(max(0.,aBed.z),aBed.w,max(aS.x,aS.z),float(aBed.z<0.)); vToe = rp.y;
+  vBed = vec4(max(0.,aBed.z),aBed.w,max(aS.x,aS.z),max(0.,-aBed.z)); vToe = rp.y;
   gl_Position = project(vWP);
 }`,
 `uniform float uClip; uniform sampler2D uRockSurface;
@@ -1247,6 +1260,22 @@ void main(){
       float cap=ledge*(.38+.62*smoothstep(.27,.69,humus+.18*(mineral-.5)))*smoothstep(.03,.55,vWP.y-vBed.y);
       vec3 weathered=mix(alb,vec3(.23,.24,.205)*(.47+.82*mineral),.49);
       alb=mix(weathered*(1.-.33*joint),vec3(.085,.145,.047)*(.61+.85*n2),cap);
+      if (vBed.w>1.5) {
+        // Mineral bands continue between fins. Oblique fractures disappear
+        // into the less weathered parts of the cliff face.
+        vec2 cliff=vec2(dot(vWP.xz,vec2(.18,.11)),vWP.y*.19);
+        float fault=vnoise(cliff*.91);
+        float dip=dot(vWP,vec3(.095,.50,-.061))+.85*fault
+                 +.33*sin(.57*vWP.y+cliff.x*.4)+.20*mineral;
+        float bedId=floor(dip);
+        float cut=(1.-smoothstep(.015,.10,min(fract(dip),1.-fract(dip))))
+                 *(.26+.74*smoothstep(.21,.76,vnoise(cliff*1.91)));
+        float split=abs(fract(cliff.x*.83-cliff.y*.41+.40*fault+.09*mineral)-.5);
+        float vein=(1.-smoothstep(.008,.047,split))*smoothstep(.41,.78,vnoise(cliff*2.2+5.));
+        float band=vnoise(vec2(bedId,3.7));
+        vec3 strata=mix(vec3(.73,.77,.81),vec3(1.13,1.02,.87),band);
+        alb*=mix(vec3(1.),strata*(1.-.41*cut)*(1.-.42*vein),1.-.8*cap);
+      }
     }
     float shoreWet;
     alb = waterline(alb, vWP, vBed.y, shoreWet);
@@ -2584,7 +2613,8 @@ function scatter(near, fixed, meshes) {
   // formerly dry trunk site underwater, including outside the plunge pool.
   for (let i=trees.length-5;i>=0;i-=5) {
     const x=trees[i], z=trees[i+2];
-    if (nearH(near,x,z)<waterLevel(x,z)+0.09) trees.splice(i,5);
+    const ground = nearH(near,x,z), roof = ridgeArch.spanAt(x,z);
+    if (ground<waterLevel(x,z)+0.09 || (roof && ground+trees[i+4]>=roof.bottom && ground<=roof.top)) trees.splice(i,5);
   }
   // Roots keep their space. Reserve the larger stone landmarks before scattering
   // extra desktop gravel, so quality settings agree on where the boulders sit.
@@ -2992,6 +3022,7 @@ function outsideView(planes, tile, width, depth = width) {
 const loc = (p, n) => gl.getAttribLocation(p, n);
 bootStatus('Building the valley terrain and trees…');
 const highSites = highCanopySites(H, vnoise, rng(914), VALLEY_HALF, trailCover, waterLevel);
+const ridgeArch = createRidgeArch(H);
 const { near, wm, surface, boulderCells, sc, rocks, forest, leaves, grass, plants, coilView, lanternView, sailwings, wildlife, heightRange } = buildValley();
 const far = (() => {
   const mesh=terrainFar(), terrain=uploadTerrain(mesh);
@@ -3068,6 +3099,7 @@ function buildValley() {
     bed.level=level; bed.vz=speed/Math.hypot(1,tangent); bed.vx=tangent*bed.vz;
   });
   const rocks = stoneMeshes.map((mesh, k) => rockBatches(mesh, sc.rv[k], sc.rs[k], sc.beds[k]));
+  rocks.push(rockBatches(ridgeArch.mesh, ridgeArch.site, Float32Array.of(1,1,1,0.31), Float32Array.of(0,0,-2,0)));
   Object.assign(near, terrainPatches(near.pos, NEAR.S, NEAR.S, false, fixed));
   const sx = ISLET[0]-1.15, sz = ISLET[1]+0.55;
   // Wind-pruned crowns break the skyline at the switchbacks. Grow them on
@@ -3467,12 +3499,17 @@ void main(){
   else c = pow(clamp(pow(clamp(c + b * uBloom * 0.7 + r * uRays * 0.6, 0., 1.), vec3(2.2)) * fog.a + fog.rgb, 0., 1.), vec3(1./2.2));
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   float clear = (1.-uNight)*(1.-uStorm);
-  // Bring out quiet earth and midtone leaves. Roll off the chroma boost
-  // toward saturated pigments and bright water, snow and cloud highlights.
+  // Keep the quiet coat colours legible among much stronger leaf pigments.
   float chroma = max(c.r,max(c.g,c.b)) - min(c.r,min(c.g,c.b));
-  float vibrance = (0.075 + 0.12*clear) * (1.-smoothstep(0.17,0.65,chroma)) * (1.-smoothstep(0.64,0.96,l));
+  float vibrance = (0.075 + 0.04*clear) * (1.-smoothstep(0.17,0.65,chroma)) * (1.-smoothstep(0.64,0.96,l))
+                 - 0.09*clear*smoothstep(0.25,0.58,chroma);
   c += (c - l) * vibrance;
   c *= 1. + 0.29*clear*(l-0.35)*(1.-l);
+  // Retain cool skylight in open shadows and a straw-coloured shoulder on
+  // sunlit fur and earth. White snow and the star stay neutral.
+  float shadow = (1.-smoothstep(0.16,0.48,l))*smoothstep(0.015,0.14,l);
+  float sunlit = smoothstep(0.40,0.73,l)*(1.-smoothstep(0.76,0.97,l));
+  c += clear*(vec3(0.001,0.008,0.012)*shadow + vec3(0.011,0.003,-0.009)*sunlit);
   vec2 q = vUv - 0.5; c *= 1. - dot(q, q) * 0.32;
   c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.;
   o = vec4(c, 1.); }`);
@@ -3790,7 +3827,7 @@ function strike(r = stormRng, at = null) {
 }
 
 // ---------------------------------------------------------------- camera + player
-const player = { x: START[0], z: START[1], y: 0, yaw: GRASS_LAB ? 0.05 : -0.27, pitch: GRASS_LAB ? 0.06 : 0.18, vx: 0, vz: 0, vy: 0, grounded: true, onStone: false, swimming: false, scrambling: false, stroke: 0, flight: 0, stride: 0, bob: 0, foot: 1, wet: 0 };
+const player = { x: START[0], z: START[1], y: 0, yaw: GRASS_LAB ? 0.05 : 0.16, pitch: GRASS_LAB ? 0.06 : 0.17, vx: 0, vz: 0, vy: 0, grounded: true, onStone: false, swimming: false, scrambling: false, stroke: 0, flight: 0, stride: 0, bob: 0, foot: 1, wet: 0 };
 player.y = H(player.x, player.z);
 function readPreference(key) {
   try {
@@ -3802,11 +3839,12 @@ function savePreference(key, value) {
   try { localStorage.setItem('tarn.' + key, value); } catch { /* Play for this session. */ }
 }
 let fox, thirdPerson = readPreference('camera') !== 'first', selection = 0;
-const chase = { height: player.y, arm: 3.55 };
+const chase = { height: player.y, arm: 3.55, bankTilt: 0 };
 const contactGrid = TEST ? null : contactVolume();
 const bladeContact = TEST ? null : createBladeContact(gl,solveBlades,stampBlades,contactGrid);
 let contactOn = true, coupled = true, markContacts = false, stillGrass = true, labView = 0;
-const foxPose = { yaw: player.yaw, turn: 0, bend: 0, backing: false, reverseYaw: null, pitch: 0, roll: 0, height: player.y, impact: 0, landingTime: 1 };
+// At the shore the animal is already looking up the eastern side of the lake.
+const foxPose = { yaw: player.yaw + (GRASS_LAB ? 0 : 0.65), turn: 0, bend: 0, backing: false, reverseYaw: null, pitch: 0, roll: 0, height: player.y, impact: 0, landingTime: 1 };
 function indexBoulders(sc) {
   const cells = new Map();
   for (let group = 0; group < 3; group++) {
@@ -3829,6 +3867,8 @@ function indexBoulders(sc) {
 }
 
 function rockAt(x, y, z, padding, cells=boulderCells) {
+  const arch = ridgeArch.spanAt(x,z);
+  if (arch && y+padding>=arch.bottom && y-padding<=arch.top) return arch;
   const stones = cells.get(Math.floor(x/4) + 4096*Math.floor(z/4));
   if (!stones) return null;
   for (const rock of stones) {
@@ -3841,6 +3881,8 @@ function rockAt(x, y, z, padding, cells=boulderCells) {
 }
 
 function stoneTop(x, z, ceiling, floor) {
+  const arch = ridgeArch.spanAt(x,z);
+  if (arch && arch.top<=ceiling) floor=Math.max(floor,arch.top);
   const stones = boulderCells.get(Math.floor(x/4) + 4096*Math.floor(z/4));
   if (!stones) return floor;
   for (const stone of stones) {
@@ -3859,7 +3901,8 @@ function stoneTop(x, z, ceiling, floor) {
 // paw's reach wide. The rounded cap inside is the same one used for landings.
 function climbingSupport(x, z, terrain = H(x,z)) {
   const stones = boulderCells.get(Math.floor(x/4) + 4096*Math.floor(z/4));
-  let support = terrain;
+  const arch = ridgeArch.spanAt(x,z);
+  let support = arch && arch.bottom<=Math.max(terrain,player.y)+0.55 ? Math.max(terrain,arch.top) : terrain;
   if (!stones) return support;
   for (const rock of stones) {
     const dx=x-rock.x, dz=z-rock.z, rx=rock.sx*0.85, rz=rock.sz*0.85;
@@ -3903,7 +3946,7 @@ function updateFox(dt, ground, distance, alongBody, running) {
   const settle = player.grounded ? foxPose.impact * sm(0,0.055,foxPose.landingTime) * (1-sm(0.055,0.23,foxPose.landingTime)) : 0;
   const sole = ground + Math.min(0.10*size,Math.max(-0.05,0.225*(front+rear-2*ground))) + 0.02;
   foxPose.height = player.grounded ? Math.max(ground - 0.05, foxPose.height + (sole-foxPose.height)*ease) : player.y + 0.02;
-  const follow = player.swimming ? player.y : ground + 0.65*Math.max(0, player.y-ground);
+  const follow = player.swimming || player.onStone ? player.y : ground + 0.65*Math.max(0, player.y-ground);
   chase.height += (follow - chase.height) * -Math.expm1(-10*dt);
   const reverse = Math.abs(alongBody) > 0.0001 ? alongBody < 0 : foxPose.backing;
   const stride = Math.max(distance, Math.abs(foxPose.turn)*0.33) * (reverse ? -1 : 1);
@@ -3912,25 +3955,51 @@ function updateFox(dt, ground, distance, alongBody, running) {
   fox?.advance(dt,stride,running && distance/dt>2,foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1);
 }
 
+const CHASE_FOV = 1.04;
 function foxCamera(dt = 0) {
   const yaw = player.yaw, pitch = Math.max(-1.15, Math.min(1.1, player.pitch - 0.23));
-  const { f } = camBasis(yaw, pitch);
   const x = player.x, z = player.z, ground = H(x, z);
   const lift = Math.max(1.14, (fox?.eyeHeight ?? 0) + 0.26);
   const pivot = Math.max(chase.height + lift, ground + lift - 0.14, waterLevel(x, z) + 0.68);
-  const limit = (touch ? 3.35 : 3.55) + 0.65 * (lift - 1.14);
-  const shoulderX = Math.cos(yaw)*0.53, shoulderZ = Math.sin(yaw)*0.53;
-  let clear = limit;
-  for (let i = 1; i <= 14; i++) {
-    const d = limit*i/14, xx = x-f[0]*d+shoulderX*d/limit, yy = pivot-f[1]*d, zz = z-f[2]*d+shoulderZ*d/limit;
-    if (yy < Math.max(H(xx, zz), waterLevel(xx, zz)) + 0.32 || rockAt(xx, yy, zz, 0.22)) {
-      clear = Math.max(0.38, d-limit/14);
-      break;
+  // Let the trail occupy the open side of the frame. In portrait the tail needs
+  // that width, so bring the lens back behind the animal as the screen narrows.
+  const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+  const wide = sm(0.55, 1.65, aspect);
+  const { front, rear, width } = fox.silhouette;
+  const turn = foxPose.yaw - yaw, side = Math.sin(turn), along = Math.cos(turn);
+  const shoulder = 0.12 + 0.83 * wide + (front-rear)*side*0.5*(1-wide);
+  const horizontal = 0.91 * aspect * Math.tan(CHASE_FOV / 2);
+  const flank = Math.abs(along)*width + 0.08;
+  const fit = reach => (Math.abs(reach*side-shoulder)+flank)/horizontal - reach*along*Math.cos(pitch);
+  const limit = Math.max(3.65 - 0.42*wide + 0.85*(lift-1.14), fit(front), fit(-rear));
+  const shoulderX = Math.cos(yaw)*shoulder, shoulderZ = Math.sin(yaw)*shoulder;
+  function clearArm(f) {
+    for (let i = 1; i <= 14; i++) {
+      const d = limit*i/14, xx = x-f[0]*d+shoulderX*d/limit, yy = pivot-f[1]*d, zz = z-f[2]*d+shoulderZ*d/limit;
+      if (yy < Math.max(H(xx, zz), waterLevel(xx, zz)) + 0.32 || rockAt(xx, yy, zz, 0.22)) {
+        return Math.max(0.38, d-limit/14);
+      }
     }
+    return limit;
+  }
+  let f = camBasis(yaw, pitch).f, clear = clearArm(f);
+  // A low bank can force a level lens right into a tail. Ease the orbit over
+  // it when the raised sightline is clear, then settle back to the player's angle.
+  const bankTilt = Math.min(0.46, 1.15 + pitch);
+  let targetTilt = 0;
+  if (clear < 0.82*limit && bankTilt > 0 && clearArm(camBasis(yaw, pitch-bankTilt).f) > clear+0.35) {
+    targetTilt = bankTilt;
+  }
+  chase.bankTilt += (targetTilt-chase.bankTilt)*-Math.expm1(-9*dt);
+  if (chase.bankTilt < 0.002) chase.bankTilt = 0;
+  const viewPitch = Math.max(-1.15, pitch-chase.bankTilt);
+  if (viewPitch !== pitch) {
+    f = camBasis(yaw, viewPitch).f;
+    clear = clearArm(f);
   }
   chase.arm = Math.min(clear, chase.arm + (clear-chase.arm) * -Math.expm1(-7*dt));
   const d = chase.arm, xx = x-f[0]*d+shoulderX*d/limit, zz = z-f[2]*d+shoulderZ*d/limit;
-  return { eye: [xx, Math.max(pivot-f[1]*d, H(xx, zz)+0.30, waterLevel(xx, zz)+0.30), zz], yaw, pitch };
+  return { eye: [xx, Math.max(pivot-f[1]*d, H(xx, zz)+0.30, waterLevel(xx, zz)+0.30), zz], yaw, pitch:viewPitch };
 }
 
 function playerCamera(dt) {
@@ -4497,7 +4566,12 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   gl.depthMask(true); gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE); gl.frontFace(mirror < 0 ? gl.CW : gl.CCW);
   common(TERRAIN, eye, VP, mirror, t);
-  gl.uniform4f(TERRAIN.u('uFoxShadow'), player.x, player.z, foxPose.yaw, opts.avatar ? 1/(1+1.8*Math.max(0,player.y-H(player.x,player.z))) : 0);
+  if (opts.shadow) {
+    const shadow=opts.shadow;
+    gl.uniform4f(TERRAIN.u('uFoxShadow'),shadow.x,shadow.z,foxPose.yaw,1/(1+1.8*Math.max(0,player.y-H(player.x,player.z))));
+    gl.uniform2f(TERRAIN.u('uShadowSize'),shadow.length,shadow.width);
+    gl.uniform4fv(TERRAIN.u('uPawShadow[0]'),shadow.paws);
+  } else gl.uniform4f(TERRAIN.u('uFoxShadow'),0,0,0,0);
   drawIndexedPatches(near, planes, eye, opts.px * 400 / opts.tanY);
   drawIndexedPatches(far, planes);
   common(ROCK, eye, VP, mirror, t); drawRocks(VP, mirror, opts.px * 400 / opts.tanY, planes);
@@ -4583,9 +4657,11 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   const outWidth = output?.width ?? w, outHeight = output?.height ?? h;
   if (canvas.width !== outWidth) canvas.width = outWidth;
   if (canvas.height !== outHeight) canvas.height = outHeight;
-  const fov = 1.15, aspect = w / h, tanY = Math.tan(fov / 2), tanX = tanY * aspect;
+  const fov = started && thirdPerson && fox && !camOverride && !GRASS_LAB ? CHASE_FOV : 1.15;
+  const aspect = w / h, tanY = Math.tan(fov / 2), tanX = tanY * aspect;
   const cam = camOverride || playerCamera(dt);
   const avatar = Boolean(fox && (thirdPerson || labView) && !camOverride && started && chase.arm > 0.7);
+  const shadow=avatar && !player.swimming && fox.sampleGroundShadow(player.x,foxPose.height,player.z,foxBasis());
   const b = camBasis(cam.yaw, cam.pitch);
   ensurePost(w, h);
   const jitter = cameraJitter(post.previous, cam.eye, b.f, t, w, h);
@@ -4645,13 +4721,13 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, reflFbo); gl.viewport(0, 0, rw, rh);
     gl.enable(gl.SCISSOR_TEST); scissorWater(waterInView, rw, rh);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    drawScene([cam.eye[0], 2 * reflectionLevel - cam.eye[1], cam.eye[2]], b, reflectionVP, -1, t, { tanX, tanY, grass: false, px: rh / 800, jitter: jitter.offset, crop: waterInView, avatar });
+    drawScene([cam.eye[0], 2 * reflectionLevel - cam.eye[1], cam.eye[2]], b, reflectionVP, -1, t, { tanX, tanY, grass: false, px: rh / 800, jitter: jitter.offset, crop: waterInView, avatar, shadow });
     gl.disable(gl.SCISSOR_TEST);
     gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
   }
   gl.bindFramebuffer(gl.FRAMEBUFFER, post.ms || post.resF); gl.viewport(0, 0, w, h);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  drawScene(cam.eye, b, VP, 1, t, { tanX, tanY, grass: true, px: h / 800, jitter: jitter.offset, avatar });
+  drawScene(cam.eye, b, VP, 1, t, { tanX, tanY, grass: true, px: h / 800, jitter: jitter.offset, avatar, shadow });
   gl.enable(gl.BLEND);
   if (waterInView) {
     copyUnderwater(w, h, waterInView);
@@ -4754,7 +4830,7 @@ function adaptDensity(rawDt) {
     else sceneSamples = preferredSamples;
   }
 }
-let capture;
+let capture, updateFieldHud;
 function frame(now) {
   requestAnimationFrame(frame);
   const elapsed = Math.max(0, (now - last) / 1000);
@@ -4785,6 +4861,10 @@ function frame(now) {
   render(simT, undefined, texGlow, dt);
   capture?.frame(now);
   if (!started) return;
+  if (!GRASS_LAB && !TEST && !menu.open && !gallery.open) {
+    updateFieldHud ??= createFieldHud(H);
+    updateFieldHud({ x: player.x, z: player.z, yaw: player.yaw, animal: fox?.species.label, gait: fox?.gait });
+  }
   if (audio) {
     // what the ears get: the gust where you stand, how far the river and the lake are and which side they are on
     const gust = wind.sample(player.x,player.z);
@@ -5151,7 +5231,7 @@ function scripted(m, frames = 900, view = 'shore') {
       foxPose.yaw = player.yaw; foxPose.reverseYaw = null; foxPose.pitch = foxPose.roll = 0;
       jumpBuffer = pushTime = 0; foxPose.impact = 0; foxPose.landingTime = 1;
       foxPose.height = chase.height = player.swimming ? player.y : terrain;
-      chase.arm = 3.55; swimmerWake.reset(); post.previous = null;
+      chase.arm = 3.55; chase.bankTilt = 0; swimmerWake.reset(); post.previous = null;
     }, soak: (amount) => { groundF.rain(amount); sheet = groundF.sheet; }, strike: (x, z) => { strike(rng(7), [x, z]); flash = 1; boltLight = 1; }, hdr: HDR, get samples() { return sceneSamples; }, scripted, setMode, H, ready: true, engine: engine.kind, state: () => ({ player: { ...player }, pose: { ...foxPose }, camera: playerCamera(0), thirdPerson: Boolean(fox && thirdPerson), animal: fox?.species.id, gait: fox?.gait, started, wildlife: wildlife?.state() ?? [],
     ...(GRASS_LAB && { grassLab: { occupied: contactOn ? contactGrid.occupied : 0, contactMs: bladeContact.stats.cpuMs, activeRoots: bladeContact.stats.roots, uploadBytes: bladeContact.stats.uploadBytes, coupled, markContacts, stillGrass, contactOn, view: labView } }),
     blocks: layers().map((l) => l.stats().blocks), instances: { grass: grass.count, oaks: 0, ridgeTrees:far.trees.count, trees: forest.count, leaves: leaves.count + forest.shoots, plants: plants?.count ?? 0, grassDrawn } }) };

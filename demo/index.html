@@ -43,23 +43,13 @@ body { background: var(--void); color: var(--ink); font-family: var(--body); ove
 #hud .mode.dense + .bar i { background: var(--warn); }
 #hud .note { color: var(--dim); font-family: var(--body); font-size: 11.5px; margin-top: 4px; line-height: 1.4; }
 
-#pad { position: fixed; z-index: 10; right: max(12px, env(safe-area-inset-right, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; max-width: min(30rem, 58vw); }
-#pad button {
-  font-family: var(--display); font-weight: 600; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--ink); background: var(--glass); border: 1px solid var(--edge); border-radius: 999px; padding: 10px 14px; cursor: pointer;
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-}
-#pad button:focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
-#pad button[aria-pressed="true"] { border-color: var(--spore); color: var(--spore); }
-#pad button.throw { border-color: rgba(95, 242, 224, 0.5); color: var(--glow); }
-
 #stick { pointer-events: none; position: fixed; z-index: 9; left: max(18px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); width: 120px; height: 120px; border-radius: 50%; border: 1px solid var(--edge); background: rgba(14, 16, 32, 0.35); display: none; }
 #stick i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(95, 242, 224, 0.25); border: 1px solid rgba(95, 242, 224, 0.5); }
 body.touch #stick { display: block; }
 html.intro #hud, html.intro #pad, html.intro #stick, html.intro #cross { display: none !important; }
 #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(233, 228, 245, 0.55); z-index: 5; pointer-events: none; }
 #err { position: fixed; z-index: 30; inset: auto 16px 16px 16px; font-family: var(--mono); font-size: 12px; color: var(--warn); }
-@media (max-width: 560px) { #hud { font-size: 10.5px; } #hud .note { display: none; } #pad button { padding: 9px 12px; font-size: 11px; } }
+@media (max-width: 560px) { #hud { font-size: 10.5px; } #hud .note { display: none; } }
 @media (prefers-reduced-motion: reduce) { #hud .bar i { transition: none; } }
 #fieldMenu #capture-record[aria-pressed="true"] { color: #ff9d9d; border-color: #ff8d8d; }
 #grassLab {
@@ -103,7 +93,7 @@ html.intro #hud, html.intro #pad, html.intro #stick, html.intro #cross { display
 .capture-date { font-size: 12px; color: var(--dim); }
 #capture-library .capture-delete { color: #ffb5b5; font-size: 12px; padding: 5px 7px; }
 .capture-detail video { display: block; width: 100%; max-height: 60dvh; background: #090c15; margin-bottom: 14px; }
-body:not(.touch) #bJump, body:not(.touch) #bThrow, body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-controller) .controller-guide { display:none; }
+body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-controller) .controller-guide { display:none; }
 </style>
 <link rel="stylesheet" href="field-menu.css">
 
@@ -138,9 +128,47 @@ body:not(.touch) #bJump, body:not(.touch) #bThrow, body:not(.touch) .touch-guide
 </section>
 <div id="stick" aria-hidden="true"><i id="knob"></i></div>
 <div id="pad">
-  <button id="bJump" type="button">Jump</button>
-  <button class="throw" id="bThrow" type="button">Throw</button>
-  <button id="menuOpen" type="button" aria-haspopup="dialog" title="Field menu (Q)">☰ &nbsp; Field menu</button>
+  <svg class="field-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <symbol id="emblem-plume" viewBox="0 0 32 32"><path d="M7 24C2 15 11 5 22 4c-4 3-6 6-8 11 5-6 9-6 13-6-2 9-9 16-18 17 4-2 8-6 9-10-5 2-7 6-8 8Z"/></symbol>
+      <symbol id="emblem-mineral" viewBox="0 0 32 32"><path d="m16 3 8 9-2 10-6 7-6-7-2-10Zm0 0 1 12 7-3m-7 3-1 14-8-17Zm-7 7 8 5 6-8"/></symbol>
+      <symbol id="emblem-heavy" viewBox="0 0 32 32"><path d="m4 23 9-16 3 7 4-9 8 18-12 5Zm5-2 5-7m2 8 5-9m-8 10 7-2"/></symbol>
+      <symbol id="emblem-streamer" viewBox="0 0 32 32"><path d="M4 24c10 2 8-16 23-18-10 6-7 19-20 20m1-7c5 0 6-12 14-15m-6 21c6-2 8-9 12-12"/></symbol>
+      <symbol id="emblem-wild" viewBox="0 0 32 32"><path d="m5 23 4-13 7-7 7 7 4 13-11 6Zm11-12v12m-6-9 6 4 6-4"/></symbol>
+    </defs>
+  </svg>
+  <section id="fieldTask" class="field-instrument" aria-label="Trail destination">
+    <div class="field-wordmark" aria-label="Tarn">T<span>A</span>RN</div>
+    <div class="trail-entry"><span class="trail-diamond" aria-hidden="true"></span><div>
+      <strong id="waypointName"></strong>
+      <div class="trail-caption"><span id="waypointHint"></span><span id="waypointDistance"></span></div>
+    </div></div>
+  </section>
+  <div id="fieldProgress" class="field-instrument" aria-label="Valley survey progress">
+    <div><span>Valley survey</span><span id="surveyCount"></span></div>
+    <div class="survey-track" aria-hidden="true"><i></i><i></i><i></i></div>
+  </div>
+  <figure id="fieldMap" class="field-instrument" aria-label="North-up trail map. The arrow shows your heading and the gold diamond marks your destination.">
+    <canvas id="fieldChart" width="208" height="208" aria-hidden="true"></canvas><span class="map-north" aria-hidden="true">N</span>
+  </figure>
+  <section id="fieldAnimal" class="field-instrument" aria-label="Playable animal">
+    <div class="animal-medallion"><svg viewBox="0 0 32 32" aria-hidden="true"><use id="familyMark" href="#emblem-wild"/></svg></div>
+    <div><strong id="fieldSpecies"></strong><span id="fieldGait"></span></div>
+  </section>
+  <div class="field-actions" role="group" aria-label="Field actions">
+    <button id="bJump" type="button" title="Jump">
+      <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="M3 23C13 2 23 1 38 9 25 5 17 10 9 23Z"/><path d="M4 22C14 5 24 3 36 9m-5-4 7 5-8 2M9 24c4-6 7-9 12-12"/><path class="skill-faint" d="m3 16 5-5m12-6 5-2"/></svg>
+      <span>Jump</span><kbd class="input-key" aria-hidden="true" data-pad="A">Space</kbd>
+    </button>
+    <button id="bThrow" type="button" title="Throw glowstone">
+      <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="m4 24 20-17 10-3 4 6-7 7Z"/><path d="m19 14 5-9 11-2 3 7-8 8-11-4 16-11m-11 2 6 13m-13-7L6 20m15-3L11 24"/><path class="skill-faint" d="m16 6-7 5m17 10-4 3"/></svg>
+      <span>Throw</span><kbd class="input-key" aria-hidden="true" data-pad="X">Click</kbd>
+    </button>
+    <button id="menuOpen" type="button" aria-haspopup="dialog" aria-label="Field menu" title="Field menu">
+      <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="m6 6 10-3 11 4 10-3-1 17-10 3-10-4-11 3Z"/><path d="m6 6 10-3 11 4 10-3-1 17-10 3-10-4-11 3Zm10-3v17m11-13-1 17"/><path class="skill-faint" d="m8 15 4-4m7 2 4 2m7-4 3-3"/></svg>
+      <span>Menu</span><kbd class="input-key" aria-hidden="true" data-pad="Menu">Q</kbd>
+    </button>
+  </div>
 </div>
 <dialog id="fieldMenu" aria-labelledby="fieldTitle">
   <header><div><div class="wordmark" aria-hidden="true">T<span>A</span>RN</div><h2 id="fieldTitle">Field menu</h2></div><button id="menuClose" autofocus>Resume</button></header>
@@ -151,6 +179,7 @@ body:not(.touch) #bJump, body:not(.touch) #bThrow, body:not(.touch) .touch-guide
       <button id="bCamera" type="button" aria-pressed="true">Third person</button>
     </div>
     <div id="animalGestures" hidden><button type="button" id="bTalk" title="Talk (Y)">Talk</button> <button type="button" id="bWag" title="Wag (U)">Wag</button></div>
+    <button id="fieldDisplay" type="button" aria-pressed="true">Field HUD</button>
     <span id="animalStatus" role="status"></span>
   </fieldset>
   <fieldset><legend>Sky & weather</legend>

@@ -5,6 +5,7 @@ const smooth = (a, b, x) => {
 };
 
 export const VALLEY_HALF = 64, WORLD_HALF = 128;
+export const hollowArch = [28, -24];
 export const spring = { x: -18, z: -99, level: 5.5 };
 
 // The last coordinate is the tread elevation. Each route joins the next at
@@ -40,10 +41,14 @@ export const trail = [[-15, -21, 1.65], [-20, -18, 2.6], [-27, -16, 4.1], [-35, 
   [-42, -17, 7.5], [-45, -20, 8.0], [-38, -22, 9.3], [-31, -23, 10.6], [-26, -26, 11.7],
   [-25, -30, 12.0], [-29, -34, 13.4], [-35, -34, 14.9], [-39, -30, 16.0], [-44, -27, 16.8],
   [-48, -29, 17.9], [-49, -35, 19.0], [-46, -38, 19.7], [...summit, 19.9]];
+// This animal trail follows the natural shoreline. Only the uphill walks cut
+// a level tread into the terrain, so their points also carry a height.
+export const shoreWalk = [[2,35], [8,30], [13,28], [19,27], [24,25], [29,23], [31,19],
+  [32.5,13], [33,9], [31.5,5], [28,2], [26,-1], [25,-5], [22,-7], [19,-11]];
 export const valleyWalks = {
   fern: [[-32, 4, 1], [-36, 7, 1.8], [-40, 10, 2.8], [-41, 14, 3.9], [-40, 18, 4.6], [-42, 22, 5.5], [-46, 25, 6.3], rangeWalks.west[0]],
   terrace: [[20, 31, 1.3], [25, 33, 2.8], [28, 37, 4.4], [30, 42, 5.7], rangeWalks.south[0], [40, 43, 7.7], [43, 39, 8.3], [40, 36, 7.6], [35, 35, 6.1], [30, 36, 4.9], [28, 37, 4.4]],
-  shelf: [[19, -11, 0.8], [23, -13, 1.9], [27, -16, 3.3], [29, -20, 4.8], [28, -24, 5.7], [30, -28, 6.3], [34, -30, 7.0], rangeWalks.east[0]],
+  shelf: [[19, -11, 0.8], [23, -13, 1.9], [27, -16, 3.3], [29, -20, 4.8], [...hollowArch, 5.7], [30, -28, 6.3], [34, -30, 7.0], rangeWalks.east[0]],
   springSpur: [[34, -30, 7], [31, -37, 7.2], [24, -39, 6.1], [20, -44, 6.6], [17, -50, 7.6], [12, -51, 8], [11, -44, 8.5]],
   southKnoll: [[-32, 4, 1], [-35, 0, 1.2], [-39, 2, 2.4], [-45, 9, 3.8], [-49, 18, 5.5], [-49, 30, 7.6]],
   heath: [[-49, 30, 7.6], [-44, 36, 7], [-36, 41, 6.5], [-31, 48, 7.1], [-25, 51, 7.7], [-21, 47, 8.0]],
@@ -87,10 +92,10 @@ function restSurface(x, z, base, cover) {
   return base;
 }
 const trailBins = new Map();
-for (const points of [trail, ...Object.values(valleyWalks), ...Object.values(rangeWalks)]) {
+for (const points of [trail, ...Object.values(valleyWalks), ...Object.values(rangeWalks), shoreWalk]) {
   for (let i = 1; i < points.length; i++) {
     const [x, z, y] = points[i - 1], [bx, bz, by] = points[i], dx = bx - x, dz = bz - z;
-    const segment = { x, z, dx, dz, y, dy: by - y, length2: dx * dx + dz * dz };
+    const segment = { x, z, dx, dz, y, dy: y === undefined ? 0 : by - y, length2: dx * dx + dz * dz };
     for (let j = Math.floor((Math.min(z, bz) - reach) / binWidth); j <= Math.floor((Math.max(z, bz) + reach) / binWidth); j++) {
       for (let k = Math.floor((Math.min(x, bx) - reach) / binWidth); k <= Math.floor((Math.max(x, bx) + reach) / binWidth); k++) {
         const key = j * binStride + k;
@@ -136,6 +141,7 @@ function gradeWalks(x, z, base) {
   if (!segments) return base;
   let nearest = reach, total = 0, height = 0;
   for (const s of segments) {
+    if (s.y === undefined) continue;
     const u = alongSegment(s,x,z), dx = x-s.x-s.dx*u, dz = z-s.z-s.dz*u;
     const d2 = dx*dx+dz*dz;
     if (d2 >= reach*reach) continue;

@@ -16,13 +16,21 @@ export function foxController() {
     let devices;
     try { devices = navigator.getGamepads?.(); }
     catch { unavailable = true; return; } // Embedded players may restrict gamepad access.
-    if (!devices?.length) { previous = []; active = -1; return; }
-    const pads = Array.from(devices).filter(p => p?.mapping === 'standard');
+    const pads = devices?.length ? Array.from(devices).filter(p => p?.mapping === 'standard') : [];
     const pad = pads.find(p => p.buttons.some(b => b.pressed) || p.axes.some(a => Math.abs(a) > 0.2))
       || pads.find(p => p.index === active);
-    if (!pad) { previous = []; active = -1; return; }
-    if (pad.index !== active) previous = [];
-    if (pad.index !== active) document.body.classList.add('using-controller');
+    if (!pad) {
+      if (active !== -1) {
+        document.body.classList.remove('using-controller');
+        previous = [];
+        active = -1;
+      }
+      return;
+    }
+    if (pad.index !== active) {
+      previous = [];
+      document.body.classList.add('using-controller');
+    }
     active = pad.index;
     const buttons = pad.buttons.map(b => b.pressed);
     const hit = i => buttons[i] && !previous[i];

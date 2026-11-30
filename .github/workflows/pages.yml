@@ -3,7 +3,7 @@ name: Publish Tarn
 on:
   push:
     branches: [main]
-    paths: ['demo/**', 'src/**', 'ffi/**', 'Cargo.toml', 'Cargo.lock', '.cargo/config.toml', '.github/workflows/pages.yml']
+    paths: ['demo/**', 'src/**', 'ffi/**', 'tools/stage-pages.mjs', 'Cargo.toml', 'Cargo.lock', '.cargo/config.toml', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
           cp target/wasm32-unknown-unknown/release/boxel_ffi.wasm site/demo/boxel.wasm
           cp target/basic/wasm32-unknown-unknown/release/boxel_ffi.wasm site/demo/boxel-basic.wasm
           cp ffi/boxel.js site/ffi/
-          sed -e 's|href="field-menu.css"|href="./demo/field-menu.css"|' -e "s|src=\"game.js\"|src=\"./demo/game.js?v=$GITHUB_SHA\"|" demo/index.html > site/index.html
+          node tools/stage-pages.mjs site "$GITHUB_SHA"
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

@@ -28,6 +28,72 @@ export function softenCoatNormals(positions, normals, colours) {
 // Guard-hair ribbons use the existing three groom bytes for their strand coordinates.
 export const GUARD_HAIR = .78;
 export const UNDERCOAT = .86;
+export const LONG_HAIR = .72;
+export const CORNEA = .30;
+export const PLUME_HAIR = .67;
+export const PLUME_SKIN = .63;
+
+// Four banks of guard hairs share the same texture on every animal. Each
+// texel carries coverage and premultiplied shaft pigment, so the mip chain
+// keeps fine, differently coloured fibres visible at grazing angles.
+const fibreTextures = new WeakMap();
+export function fibreTexture(gl) {
+  if (fibreTextures.has(gl)) return fibreTextures.get(gl);
+  const width=64, height=128, pixels=new Uint8Array(width*height*2*5);
+  let state=0x19c732a1;
+  const random=()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296);
+  for(let bank=0;bank<4;bank++) {
+    for(let strand=0;strand<64;strand++) {
+      const root=(strand+random())/64;
+      const cluster=Math.floor(root*5), mid=(cluster+.5)/5;
+      const bend=(random()-.5)*.10, curl=(random()-.5)*.06;
+      const groupBend=.075*Math.sin(2.45*cluster+1.3*bank);
+      const end=.52+.48*Math.sqrt(random());
+      const radius=.42+.78*random(), tone=.12+.44*random()+.31*(.5+.5*Math.sin(cluster*2+bank));
+      for(let y=0;y<height*end;y++) {
+        const t=y/(height-1), progress=t/end;
+        const x=(root+(mid-root)*.82*Math.sqrt(t)+(bend+groupBend)*Math.sin(Math.PI*t)+curl*Math.sin(6.*t))*width;
+        const w=radius*(1-.66*progress*progress);
+        for(let i=Math.max(0,Math.floor(x-w));i<=Math.min(width-1,Math.ceil(x+w));i++) {
+          const a=Math.max(0,Math.min(1,w+.5-Math.abs(i+.5-x)))*Math.min(1,(1-progress)*18);
+          const at=2*((bank*height+y)*width+i);
+          pixels[at]=Math.round(255*a+(1-a)*pixels[at]);
+          pixels[at+1]=Math.round(255*a*tone+(1-a)*pixels[at+1]);
+        }
+      }
+    }
+  }
+  // A second layer of short, overlapping hairs tiles over the undercoat.
+  // Wrap the strokes at both boundaries so grazing light never exposes a seam.
+  const offset=4*height*width*2;
+  for(let k=offset;k<pixels.length;k+=2) { pixels[k]=255; pixels[k+1]=98; }
+  for(let strand=0;strand<1400;strand++) {
+    const rootX=random()*width, rootY=random()*height;
+    const len=8+31*random(), bend=1.3+2.4*random(), drift=(random()-.42)*4;
+    const tone=32+184*random(), w=.45+.85*random();
+    for(let dy=0;dy<len;dy++) {
+      const t=dy/len, y=(Math.floor(rootY)+dy)%height;
+      const x=rootX+drift*t+bend*Math.sin(Math.PI*t);
+      const radius=w*(1-.53*t);
+      for(let i=Math.floor(x-radius);i<=Math.ceil(x+radius);i++) {
+        const a=.78*Math.max(0,Math.min(1,radius+.5-Math.abs(x-i-.5)))*Math.sin(Math.PI*t)**.45;
+        const at=offset+2*(y*width+(i+width)%width)+1;
+        pixels[at]=Math.round(pixels[at]+(tone-pixels[at])*a);
+      }
+    }
+  }
+  const active=gl.getParameter(gl.ACTIVE_TEXTURE);
+  const target=gl.TEXTURE_2D_ARRAY, texture=gl.createTexture();
+  gl.activeTexture(gl.TEXTURE4);
+  gl.bindTexture(target,texture);
+  gl.texImage3D(target,0,gl.RG8,width,height,5,0,gl.RG,gl.UNSIGNED_BYTE,pixels);
+  gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  gl.generateMipmap(target);
+  if(Number.isInteger(active)) gl.activeTexture(active);
+  fibreTextures.set(gl,texture);
+  return texture;
+}
 
 // Relative shaft length, shoulder ruff and lift for the four groomed coats.
 const coats = {
@@ -37,7 +103,7 @@ const coats = {
   streamer: { length: .68,  ruff: .17, lift: .62, tipping:[.52,.52,.56] }
 };
 
-// Small, opaque guard-hair tufts. Sample the finished skin once, then carry
+// Small, strand-masked guard-hair tufts. Sample the finished skin once, then carry
 // its blended bone weights so the groom follows a stride or a spreading fan.
 export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pandanBackColor=null) {
   const [positions, normals, weights, joints, colours] = values;
@@ -101,7 +167,8 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
           lay=tangents[ring].map((v,k)=>v+(tangents[ring+1][k]-v)*blend);
           if(form==='plume') lay[0]+=.48*normal[0]*(1-rootWeight)**3;
         } else {
-          const fall=1.65*ruff+2.55*lowerLimb+2.8*bib+2.0*leg+.47*neck;
+          const mantleFall=pandanBody?1.05*saturate(.35+.6*normal[0]*Math.sign(x)):0;
+          const fall=mantleFall+1.65*ruff+2.55*lowerLimb+2.8*bib+2.0*leg+.47*neck;
           lay=[x*(face?.40:.037+.11*ruff),1-.64*leg+.68*neck,
             -.25-fall+.32*lockWave];
         }
@@ -119,8 +186,15 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
         const length=(tail?tailLength:bodyLength)*(.68+.59*random()+.10*lockWave);
         const width=length*(tail?.088+.061*random():.061+.042*random())*(1-.24*neck-.16*leg)*(1-.26*bib);
         const variation=random();
-        const pigment=pandanBody && y>-16 && z>18 ? pandanBackColor(x,y,z) : [0,1,2].map(k=>sample(colours,4,k)/65535);
-        const tone=(tail?.75+.49*variation:.82+.37*variation)*(1-.18*eyeMask);
+        let pigment=pandanBody && y>-16 && z>18 ? pandanBackColor(x,y,z) : [0,1,2].map(k=>sample(colours,4,k)/65535);
+        if(pandanBody && face) {
+          const fy=y+22.30+2.30*(dna.build[1]-1);
+          const fz=z-20.76-2.28*(dna.build[0]-1)-.13*fy;
+          const mask=saturate((1.50-Math.hypot(.43*(fy-.20),.82*fz))/.85);
+          pigment=pigment.map((c,k)=>c+([.024,.016,.013][k]-c)*.84*mask);
+        }
+        const lockShade=.89+.15*lockWave;
+        const tone=(tail?.66+.57*variation:.73+.48*variation)*lockShade*(1-.18*eyeMask);
         const color=pigment.map(c=>c*tone);
         // Pale guard tips occur in broken groups across the exposed mantle.
         // The insulating hair beneath them holds the local coat colour.
@@ -139,7 +213,7 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
         const phase=Math.round(255*variation);
         function tuft(d,s,h,u,tint,surfaceNormal=normal) {
           const p=root.map((v,k)=>v+length*(d*direction[k]+h*normal[k])+s*width*side[k]);
-          const id=vertex(p,surfaceNormal,w,j,tint,GUARD_HAIR);
+          const id=vertex(p,surfaceNormal,w,j,tint,tail && form==='plume'?PLUME_HAIR:GUARD_HAIR);
           groom[3*id]=Math.round(255*u);
           groom[3*id+1]=Math.round(255*d);
           groom[3*id+2]=phase;
