@@ -523,6 +523,8 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
     [1, 31, 0.843, 3.4], // the rose crown overhanging the south landing
   ];
   function plant(x, y, z, h, seed, islet = false) {
+    const roseCrown = seed === -1;
+    if (roseCrown) seed = 0.7317;
     const r = random(Math.floor(seed * 1e8) ^ 0x6a73);
     const colour = 0.74 * noise(x * 0.068 + 7, z * 0.068 - 12) + 0.26 * r();
     let hue = 0.12 + 0.6 * r();
@@ -533,6 +535,7 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
       if ((x - cx) ** 2 + (z - cz) ** 2 < radius*radius) hue = pigment + 0.009 * (seed - 0.5);
     }
     if (islet) hue = 0.08;
+    if (roseCrown) hue = 0.875;
     let form = Math.floor(r() * 3);
     if (hue >= 0.85 && hue < 0.91) {
       form = 1;
@@ -546,7 +549,7 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
     const maple = !islet && (h >= (Math.max(Math.abs(x),Math.abs(z))<65 ? 7.5 : 15) ||
       (h>=3.4 && grove<1 && seed<0.80-0.35*grove));
     if (maple) hue=1.1+0.12*seed;
-    const variant = maple ? 6 : islet ? 3 : form + (r() < 0.5 ? 3 : 0);
+    const variant = roseCrown ? 4 : maple ? 6 : islet ? 3 : form + (r() < 0.5 ? 3 : 0);
     const az = islet ? 2.73 : r() * 2 * Math.PI,
       spread = islet ? 1.23 : 0.86 + 0.38 * r();
     const ix = Math.floor(x / width),
