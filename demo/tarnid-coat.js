@@ -1,6 +1,6 @@
 // Small, opaque guard-hair tufts. Sample the finished skin once, then carry
 // its blended bone weights so the groom follows a stride or a spreading fan.
-export function addTarnidCoat(values, indices, patches, seed, vertex) {
+export function addTarnidCoat(values, indices, patches, seed, vertex, maskedFace=false) {
   const [positions, normals, weights, joints, colours] = values;
   let state = (seed ^ 0x7621bcad) >>> 0;
   function random() {
@@ -20,17 +20,18 @@ export function addTarnidCoat(values, indices, patches, seed, vertex) {
         const sample=(array,stride,k)=>ids.reduce((sum,id,i)=>sum+bary[i]*array[id*stride+k],0);
         const root=[0,1,2].map(k=>sample(positions,3,k)*1000);
         const [x,y,z]=root;
-        if (!tail && (z<3 || y < -22 || (y < -17 && z>20.4) || (y>10 && ids.every(id=>joints[id*4]===31)))) continue;
+        const face=maskedFace && !tail && y < -16.5;
+        if (!tail && (z<3 || (face ? y < -23.5 : y < -22 || (y < -17 && z>20.4)) || (y>10 && ids.every(id=>joints[id*4]===31)))) continue;
         const normal=unit([0,1,2].map(k=>sample(normals,3,k)));
         // The ruff falls down from the neck; the saddle lies toward the rump.
         const ruff = Math.exp(-((y+12)**2)/32);
-        const lay=tail ? [x,y-8,z-19.5] : [x*(.035+.12*ruff),1,-.4-1.3*ruff];
+        const lay=face ? [x*.48,1,-.85] : tail ? [x,y-8,z-19.5] : [x*(.035+.12*ruff),1,-.4-1.3*ruff];
         const alongNormal=lay.reduce((sum,x,k)=>sum+x*normal[k],0);
         const direction=unit(lay.map((x,k)=>x-normal[k]*alongNormal));
         const side=unit(cross(normal,direction));
         // Short velvet on the legs grades into a fuller, close-lying chest coat.
         const body=Math.max(0,Math.min(1,(z-4)/8));
-        const coatLength=.82+body*(1.36+.62*ruff);
+        const coatLength=face ? .50+.82*Math.max(0,Math.min(1,(y+22)/3)) : .82+body*(1.36+.62*ruff);
         // Joint 31 carries both the rump and the plume roots. Follow its weight
         // to grade the short dark guard hairs into the fuller tail groom.
         const baseWeight=tail?ids.reduce((sum,id,i)=>sum+bary[i]*weights[id*4],0):0;
