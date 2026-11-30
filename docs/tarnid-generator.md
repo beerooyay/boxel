@@ -15,7 +15,7 @@ Use the class codex as the anatomy reference and the Tarn art guidance as an aut
 | Flicker | Long ears and nine narrow, amber-lit filaments |
 | Snowcap | Dense pale ruff, single brush and frosted paws |
 | Tumbra | Low, broad body with a six-tail stabilizing crown |
-| Ajax | Tucked feline waist, wolf-like legs, swept ears and one long horsehair tail |
+| Ajax | Tucked feline waist, wolf-like legs, swept ears and eight trailing sections of blue-flecked horsehair sharing a common root |
 
 Four and two are explicit codex counts for Rivergale and Bracken. Counts for unspecified fans and strands are prototype art choices.
 
