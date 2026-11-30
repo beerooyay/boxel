@@ -864,9 +864,11 @@ vec3 archMeadow(sampler2D scan, vec3 p, vec3 geom, vec3 dx, vec3 dy, float tread
   // Two oblique planes keep patches irregular even on an end-on cliff.
   vec2 uv=vec2(dot(p,vec3(.79,.41,-.33)),dot(p,vec3(-.19,.63,.74)));
   float clump=.55*fbm3(uv*.64)+.45*fbm3(p.yz*.83+p.x*vec2(.37,-.22));
-  float drift=vnoise(.25*uv+clump);
+  // Distant turf picks up the pigment of the same tufts visible up close.
+  vec3 stand=meadowStand(p.xz).rgb;
+  float rose=smoothstep(.015,.36,stand.r-stand.g)*smoothstep(.08,.60,geom.y);
   vec3 turf=mix(vec3(.055,.11,.029),vec3(.25,.37,.096),smoothstep(.22,.66,clump));
-  turf=mix(turf,vec3(.38,.19,.21),.52*smoothstep(.70,.88,drift));
+  turf=mix(turf,stand*(.70+.40*clump),.77*rose);
   vec3 earth=mix(vec3(.13,.085,.05),vec3(.36,.25,.15),grain);
   return mix(turf,earth,max(tread,.18*(1.-smoothstep(.22,.48,clump))))*(.55+.90*grain);
 }`;
@@ -3364,7 +3366,12 @@ function buildValley() {
       const dx=x-hollowArch[0], dz=z-hollowArch[1];
       const along=dx*archStrike[0]+dz*archStrike[1], across=dz*archStrike[0]-dx*archStrike[1];
       const arch=(1-sm(8,13,Math.abs(across-archCrestOffset(along))))*sm(-25,-20,along)*(1-sm(28,38,along));
-      const blush=sm(.65,.97,Math.sin(.45*across+.16*along+2.4*Math.sin(.18*along)+tuftBed-.5))*arch;
+      const lip=across-archCrestOffset(along);
+      const crestDrift=((along+6)/5.4)**2+((lip-2.4-.55*Math.sin(along*.62))/1.6)**2;
+      const shoulderDrift=((along-13)/4.1)**2+((lip-3.6+.22*(along-13))/2.0)**2;
+      const pocketsOfRose=1-sm(.24,1.18,Math.min(crestDrift,shoulderDrift)+.50*(tuftBed-.5));
+      const scattered=sm(.72,.98,Math.sin(.45*across+.16*along+2.4*Math.sin(.18*along)+tuftBed-.5));
+      const blush=Math.max(.74*scattered,pocketsOfRose)*arch;
       writeMeadowColour(colours,k,0.60*stand+0.40*tuftBed,shade,Math.max(damp,0.76*landing),heath*(1-Math.max(hill,arch)),Math.max(blush,rose*(1-hill)));
       if (GRASS_LAB) {
         data[i] = 1;
