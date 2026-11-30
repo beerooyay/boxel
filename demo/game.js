@@ -1160,6 +1160,22 @@ void main(){
     rough=mix(rough,0.93-0.14*compact-0.16*grit,soilWeight);
     pore=mix(pore,0.16+0.78*(1.-crumb)*(1.-grit),soilWeight);
   }
+  // The approach is terrain. Carry the same soil grain up its talus.
+  vec2 toeDelta=p-vec2(${hollowArch[0]}.,${hollowArch[1]}.);
+  vec2 toeStrike=vec2(${archStrike[0].toFixed(6)},${archStrike[1].toFixed(6)});
+  vec2 toe=vec2(dot(toeDelta,toeStrike)-31.,dot(toeDelta,vec2(-toeStrike.y,toeStrike.x))-4.);
+  float apron=1.-smoothstep(.54,1.,length(toe/vec2(27.,30.)));
+  if(apron>.001){
+    vec2 slopeUV=vec2(dot(p,toeStrike),dot(p,vec2(-toeStrike.y,toeStrike.x))+.57*y)*.36;
+    vec2 crossSlope=vec2(-toeStrike.y,toeStrike.x);
+    vec2 sx=.36*vec2(dot(terrainDx.xz,toeStrike),dot(terrainDx.xz,crossSlope)+.57*terrainDx.y);
+    vec2 sy=.36*vec2(dot(terrainDy.xz,toeStrike),dot(terrainDy.xz,crossSlope)+.57*terrainDy.y);
+    vec4 soil=textureGrad(uFloorScan,slopeUV,sx,sy);
+    float tufts=fbm3(slopeUV*2.);
+    vec3 sod=mix(vec3(.052,.105,.026),vec3(.22,.32,.075),smoothstep(.24,.76,tufts));
+    vec3 dirt=mix(vec3(.13,.086,.05),vec3(.38,.27,.16),soil.b);
+    alb=mix(alb,mix(sod,dirt,pathMask)*(.54+.88*soil.b),apron*.90);
+  }
   float vein = rk * smoothstep(0.74, 0.8, n3) * (1. - smoothstep(12., 28., dist));
   // Pale seams are silica in the bedrock, so they keep a broad dielectric highlight.
   rough = mix(rough, 0.48, vein);
@@ -1263,7 +1279,6 @@ void main(){
 animalShade + `uniform float uClip; uniform sampler2D uRockSurface, uFloorScan;
 flat in vec4 vBed; flat in vec3 vAlong, vUp; in vec3 vWP, vLoc, vNl; in float vH, vToe, vCurv; out vec4 o;
 void main(){
-  vec2 floorDx=.47*dFdx(vWP.xz),floorDy=.47*dFdy(vWP.xz);
   if (vWP.y < uClip) discard;
   vec3 V = normalize(uCam - vWP);
   vec2 uv = fieldUV(vWP.xz); float inf = inField(uv);
@@ -1319,22 +1334,6 @@ void main(){
       vec3 weathered=mix(alb,vec3(.23,.24,.205)*(.47+.82*mineral),.49);
       alb=mix(weathered*(1.-.33*joint),vec3(.085,.145,.047)*(.61+.85*n2),cap);
       if (vBed.w>1.5) {
-        // Mineral bands continue between fins. Oblique fractures disappear
-        // into the less weathered parts of the cliff face.
-        vec2 cliff=vec2(dot(vWP.xz,vec2(.18,.11)),vWP.y*.19);
-        float fault=vnoise(cliff*.91);
-        float dip=dot(vWP,vec3(.095,.50,-.061))+.85*fault
-                 +.33*sin(.57*vWP.y+cliff.x*.4)+.20*mineral;
-        float bedId=floor(dip);
-        float cut=(1.-smoothstep(.015,.10,min(fract(dip),1.-fract(dip))))
-                 *(.26+.74*smoothstep(.21,.76,vnoise(cliff*1.91)));
-        float split=abs(fract(cliff.x*.83-cliff.y*.41+.40*fault+.09*mineral)-.5);
-        float vein=(1.-smoothstep(.008,.047,split))*smoothstep(.41,.78,vnoise(cliff*2.2+5.));
-        float band=vnoise(vec2(bedId,3.7));
-        vec3 strata=mix(vec3(.73,.77,.81),vec3(1.13,1.02,.87),band);
-        alb*=mix(vec3(1.),strata*(1.-.41*cut)*(1.-.42*vein),1.-.8*cap);
-        // On the crown the moss parts along the weathered tread, opening
-        // into a scuffed patch where the trail ends above the lake.
         const vec2 strike=vec2(${archStrike[0].toFixed(6)},${archStrike[1].toFixed(6)});
         float along=dot(vLoc.xz,strike), across=dot(vLoc.xz,vec2(-strike.y,strike.x));
         float spine=1.2*sin(0.155*along+0.4)+0.055*along+0.65;
@@ -1342,24 +1341,25 @@ void main(){
         float turnout=length(vec2((along-(${archLookout.along}))/${archLookout.length},(across-spine-${archLookout.across})/${archLookout.width}));
         float scuffed=max(1.-smoothstep(.36,1.06+.36*(humus-.5),path),1.-smoothstep(.55,1.06+.12*(humus-.5),turnout));
         float wear=scuffed*smoothstep(.67,.91,Nl.y)*smoothstep(14.,16.,vLoc.y);
-        vec3 dust=vec3(.225,.187,.147)*(.65+.59*speck+.19*n2);
-        if(near>0. && wear>.001) {
-          vec4 earth=textureGrad(uFloorScan,vWP.xz*.47,floorDx,floorDy);
-          // Compacted rock flour collects in the hollows. Worn bedrock
-          // still breaks through at the high points of the cap.
-          float pocket=clamp(.84-.47*speck+.24*(n2-.5),0.,1.);
-          dust*=1.+near*pocket*1.55*(earth.b-.50);
-          vec3 grain=vec3(earth.r-.5,0.,earth.g-.5);
-          N=normalize(N+near*wear*pocket*(grain-N*dot(N,grain)));
-        }
-        // Ledges carry turf; trailing grass follows moist seams down the walls.
-        float hanging=smoothstep(.26,.72,humus+.23*fault-.10*cut)*smoothstep(-.57,-.09,Nl.y);
-        float shelf=max(.88*hanging,smoothstep(-.08,.48,Nl.y+.38*(humus-.47)));
-        float wind=sin(.45*across+.16*along+2.4*sin(.18*along)+2.*(humus-.5));
-        float rose=smoothstep(.67,.98,wind)*smoothstep(.30,.70,n2);
-        vec3 meadow=mix(mix(vec3(.056,.15,.030),vec3(.22,.39,.077),humus),vec3(.43,.205,.245),rose);
-        alb=mix(alb,meadow*(.66+.62*speck),shelf*(1.-wear));
-        alb=mix(alb,dust,.89*wear);
+        // Carry the surface up the banks in metres of along-slope travel.
+        // Blending a horizontal and a vertical scan avoids stretched texels.
+        vec2 wallUV=vec2(along+.26*across,vLoc.y+.18*across);
+        vec2 bedUV=.40*vWP.xz;
+        vec4 ground=mix(texture(uFloorScan,.40*wallUV),texture(uFloorScan,bedUV),smoothstep(.30,.85,Nl.y));
+        vec2 bank=vec2(along+.31*across,vLoc.y+.82*across);
+        float tussocks=fbm3(bank*.74);
+        float colony=vnoise(.19*bank+vec2(tussocks,-tussocks));
+        float blades=vnoise(bank*vec2(7.2,3.7)+1.4*tussocks);
+        vec3 turf=mix(vec3(.052,.105,.027),vec3(.26,.39,.095),smoothstep(.24,.75,tussocks));
+        float rose=smoothstep(.68,.84,colony+.10*(tussocks-.5));
+        turf=mix(turf,vec3(.39,.19,.23),rose*.68);
+        vec3 loam=mix(vec3(.13,.086,.048),vec3(.36,.25,.14),ground.b);
+        float sod=smoothstep(-.82,-.54,Nl.y);
+        vec3 surface=mix(turf,loam,max(wear,.24*(1.-smoothstep(.28,.54,tussocks))));
+        alb=mix(alb,surface*(.46+.88*ground.b+.24*blades),sod);
+        vec3 relief=vec3(strike.x*(ground.r-.5),ground.g-.5,strike.y*(ground.r-.5));
+        N=normalize(N+sod*(relief-N*dot(N,relief)));
+
       }
     }
     float shoreWet;

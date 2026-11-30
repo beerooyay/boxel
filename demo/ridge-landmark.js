@@ -38,7 +38,10 @@ export function createRidgeArch(groundAt) {
       // upper beds so the opening and the talus below keep their old shape.
       const apron=offset===0 ? Math.max(0,1-((u-archLookout.along)/7.2)**2) : 0;
       const cap=Math.max(0,(h-.72)/.28)*apron;
-      const d = bend + across*(depth + 0.23*fracture + bedding + cap*(across>0 ? 4.0 : 1.9)) + 0.56*(h-0.45);
+      // Soil fans out below the crest of each solid pier. The suspended
+      // span has a thinner mantle above the channel.
+      const mantle=offset===0 ? (ceiling<0 ? 6.4 : 2.0)*(1-h)*Math.min(1,Math.max(0,(u+19)/5))*Math.max(0,1-Math.abs(u-2)/42) : 0;
+      const d = bend + across*(depth + mantle + 0.23*fracture + bedding + cap*(across>0 ? 4.0 : 1.9)) + 0.56*(h-0.45);
       const x = strikeX*u-strikeZ*d, z = strikeZ*u+strikeX*d;
       // Buried feet reach into the actual hillside, even where the slope
       // falls away into water. Only the arch itself has a suspended soffit.
@@ -147,7 +150,7 @@ export function createRidgeArch(groundAt) {
   function crownGrass(x,z,roll,stand) {
     const dx=x-centerX, dz=z-centerZ;
     const along=dx*strikeX+dz*strikeZ, side=dz*strikeX-dx*strikeZ-archCrestOffset(along);
-    if (along < -24 || along > 36 || Math.abs(side)>12) return false;
+    if (along < -24 || along > 36 || Math.abs(side)>15) return false;
     const turnout=Math.hypot((along-archLookout.along)/archLookout.length,(side-archLookout.across)/archLookout.width);
     const tread=Math.hypot(Math.max(0,archLookout.along-along),side);
     const edge=Math.min(1,(tread-.78)/.55,(turnout-.78)/.33);
@@ -158,9 +161,9 @@ export function createRidgeArch(groundAt) {
     const cover=edge*Math.max(0,Math.min(.94,.50+.65*seam));
     if (roll>=cover) return false;
     const roof=spanAt(x,z);
-    if (!roof || roof.up<.48 || roof.top<groundAt(x,z)+.10 || roll>=cover*Math.min(1,(roof.up-.48)/.22)) return false;
+    if (!roof || roof.up<.22 || roof.top<groundAt(x,z)+.10 || roll>=cover*Math.min(1,(roof.up-.22)/.23)) return false;
     const outward=Math.sign(side)*.43, lip=spanAt(x-strikeZ*outward,z+strikeX*outward);
-    if (!lip || Math.abs(lip.top-roof.top)>.72) return false;
+    if (!lip || Math.abs(lip.top-roof.top)>1.75) return false;
     stand.y=roof.top; stand.blade=.52+.52*cover;
     return true;
   }
