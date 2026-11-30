@@ -3187,10 +3187,10 @@ function buildValley() {
   // crowns rooted in the stone. Leave the south-facing lake view open.
   for (const [along,across,h] of [[39.9,-7.5,4.3],[37.1,-2.1,3.7],[29.9,4.55,2.25],
     [26.55,11,2.9],[21.65,7.1,3.1],[19,23.8,3.6],[20.9,23.3,1.7],[36.8,24.3,4.2],
-    [39.3,24.8,2.3],[42.2,17.7,3.1],[-13.2,-0.35,3.4],[9.3,-0.2,2.55]]) {
+    [39.3,24.8,2.3],[42.2,17.7,3.1],[-13.2,-0.35,3.4],[9.3,1.65,2.55]]) {
     const [x,z]=archPoint(along,across), top=ridgeArch.spanAt(x,z)?.top;
     const y=Math.max(nearH(near,x,z),top ?? -Infinity);
-    canopySites.push(x,y,z,vnoise(x*2.31,z*1.14),h);
+    canopySites.push(x,y,z,along===9.3 ? -1 : vnoise(x*2.31,z*1.14),h);
   }
   const stands = forestStands(canopySites, highSites.instances, [sx,nearH(near,sx,sz)-0.08,sz,5.65,0.7317], vnoise, rng,
     (x,z,plantedY) => {
@@ -3206,10 +3206,14 @@ function buildValley() {
     rosettes.R, i => 2.2*rosettes.D[i*4+3]+0.75, 7, 34, 0.075);
   const shelterAt = bakeCanopy(gl, rosettes, stands, EXTENT);
   const forest = uploadForest(stands);
+  const grassSupport = (x,z) => {
+    const ground=nearH(near,x,z), roof=ridgeArch.spanAt(x,z);
+    return roof ? Math.max(ground,roof.top) : ground;
+  };
   const grass = bakeMeadow({ gl, shader: GRASS, half: WORLD_HALF, density: GRASS_LAB ? (touch ? 85 : 150) : GRASS_DENSITY, heightRange: near.heightRange,
-    heightAt: (x, z) => nearH(near, x, z), outsideView, rng, touch, contact: !TEST, plot: GRASS_LAB ? PLOT : null,
+    heightAt: grassSupport, outsideView, rng, touch, contact: !TEST, plot: GRASS_LAB ? PLOT : null,
     habitatAt(x, z, data, i, colours, k) {
-      const y = nearH(near, x, z), water = waterLevel(x, z);
+      const y = grassSupport(x,z), water = waterLevel(x, z);
       const stand = sm(0.28,0.68,fbm(x*0.035+21,z*0.035-9,3));
       const tuftBed = vnoise(x*0.38,z*0.38);
       const shade = sm(0.10,0.58,shelterAt(x,z));
@@ -3233,6 +3237,13 @@ function buildValley() {
       if (GRASS_LAB) {
         data[i] = 1;
         data[i+1] = 0.68 + 0.48*(1-sm(PLOT.z-2,PLOT.z+4,z)) + 0.17*tuftBed;
+        return;
+      }
+      const roof = ridgeArch.spanAt(x,z);
+      if (roof && roof.top > nearH(near,x,z)+0.15) {
+        const grade = Math.hypot(grassSupport(x+.2,z)-grassSupport(x-.2,z),grassSupport(x,z+.2)-grassSupport(x,z-.2))/.4;
+        data[i]=.45*(1-sm(.35,.95,grade))*(.65+.35*tuftBed);
+        data[i+1]=.48+.22*tuftBed;
         return;
       }
       const tread = trailCover(x,z);
@@ -3517,8 +3528,7 @@ function ensureRefl(w, h) {
 }
 
 // ---------------------------------------------------------------- post: Corey's frame pipeline (ceeboozwah/grass post.js),
-// ported to raw WebGL2: MSAA scene target, dual-filter bloom, ACES, vibrance, vignette, dither; plus crepuscular rays
-// marched toward the star through the sky mask the sky pass leaves in alpha
+// ported to raw WebGL2: MSAA scene target, dual-filter bloom, ACES, vibrance, vignette, dither; world-space atmospheric scattering
 const P_PRE = program(FSQ, `uniform sampler2D tMap; uniform vec2 uTexel; uniform float uThr; in vec2 vUv; out vec4 o;
 vec3 bp(vec2 off){ vec3 c = min(texture(tMap, vUv + off * uTexel).rgb, vec3(24.)); float l = max(c.r, max(c.g, c.b)); return c * smoothstep(uThr * 0.7, uThr * 1.5 + 0.3, l); }
 void main(){ o = vec4((bp(vec2(-1., -1.)) + bp(vec2(1., -1.)) + bp(vec2(-1., 1.)) + bp(vec2(1., 1.))) * 0.25, 1.); }`);
@@ -3530,32 +3540,8 @@ void main(){
   c += (texture(tMap, vUv + uTexel * vec2(1., 0.)).rgb + texture(tMap, vUv + uTexel * vec2(-1., 0.)).rgb + texture(tMap, vUv + uTexel * vec2(0., 1.)).rgb + texture(tMap, vUv + uTexel * vec2(0., -1.)).rgb) * 2.;
   c += texture(tMap, vUv + uTexel * vec2(1., 1.)).rgb + texture(tMap, vUv + uTexel * vec2(-1., 1.)).rgb + texture(tMap, vUv + uTexel * vec2(1., -1.)).rgb + texture(tMap, vUv + uTexel * vec2(-1., -1.)).rgb;
   o = vec4(c / 16. * 0.35, 1.); }`);
-const P_RAYS = program(FSQ, viewRay + `uniform sampler2D tMap; uniform vec2 uSunUV; uniform float uVis; uniform vec3 uRayCol; in vec2 vUv; out vec4 o;
-void main(){
-  const float steps = 24.;
-  vec2 toSun = uSunUV - vUv, stepUV = toSun / steps;
-  float distanceToSun = length(toSun), weight = exp(-5. * distanceToSun);
-  float gain = exp(5. * distanceToSun / steps) * 0.954;
-  vec2 q = vUv + stepUV * 0.5;
-  float scattered = 0., openings = 0., observed = 0.;
-  for (int i = 0; i < 24; i++) {
-    // Clamping an offscreen shaft to the last screen pixel stretches a bright
-    // streak across the land. Integrate only actual openings in the canopy.
-    if (any(lessThan(q, vec2(0.))) || any(greaterThan(q, vec2(1.)))) break;
-    vec4 c = texture(tMap, q);
-    float sunlit = smoothstep(0.34, 1.45, max(c.r, max(c.g, c.b)));
-    scattered += c.a * sunlit * weight;
-    openings += c.a; observed += 1.;
-    weight *= gain; q += stepUV;
-  }
-  float reach = viewDepth(texture(tDepth, vUv).r);
-  float foreground = smoothstep(0.45,8.,reach) * (1. - 0.72 * texture(tMap, vUv).a);
-  // A shaft needs both a gap and an occluder along the sightline.
-  float gap= openings/max(1.,observed);
-  float brokenLight=smoothstep(0.015,0.12,gap)*(1.-smoothstep(0.36,0.76,gap));
-  o=vec4(uRayCol*scattered*(uVis/steps)*foreground*brokenLight,1.); }`);
 const P_TEMPORAL = program(FSQ, temporalFragment), P_MIST = program(FSQ, mistFragment);
-const P_FINAL = program(FSQ, viewRay + historyColor + `uniform sampler2D tScene, tBloom, tRays, tMist; uniform float uBloom, uRays; uniform bool uMistActive; in vec2 vUv; out vec4 o;
+const P_FINAL = program(FSQ, viewRay + historyColor + `uniform sampler2D tScene, tBloom, tMist; uniform float uBloom; uniform bool uMistActive; in vec2 vUv; out vec4 o;
 vec3 acesF(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0., 1.); }
 // Bilateral upsampling keeps air behind a nearby leaf or bank on its own side of the edge.
 vec4 valleyMist(){
@@ -3579,10 +3565,9 @@ vec4 valleyMist(){
 }
 void main(){
   vec3 c = unpackLight(texture(tScene, vUv).rgb), b = texture(tBloom, vUv).rgb;
-  vec3 r = uRays>0. ? texture(tRays,vUv).rgb : vec3(0.);
   vec4 fog = valleyMist();
-  if (uHDR > 0.5) c = pow(acesF((c + b * uBloom + r * uRays) * fog.a + fog.rgb), vec3(1. / 2.2));
-  else c = pow(clamp(pow(clamp(c + b * uBloom * 0.7 + r * uRays * 0.6, 0., 1.), vec3(2.2)) * fog.a + fog.rgb, 0., 1.), vec3(1./2.2));
+  if (uHDR > 0.5) c = pow(acesF((c + b * uBloom) * fog.a + fog.rgb), vec3(1. / 2.2));
+  else c = pow(clamp(pow(clamp(c + b * uBloom * 0.7, 0., 1.), vec3(2.2)) * fog.a + fog.rgb, 0., 1.), vec3(1./2.2));
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   float clear = (1.-uNight)*(1.-uStorm);
   // Keep the quiet coat colours legible among much stronger leaf pigments.
@@ -3618,8 +3603,8 @@ const post = { w: 0, h: 0, ms: null, previous: null, write: 0 };
 function ensurePost(w, h) {
   if (post.w === w && post.h === h && post.samples === sceneSamples) return;
   if (post.res) {
-    for (const f of [post.ms, post.resF, ...post.mips.map((m) => m.f), post.rays.f, post.mist.f, post.under?.f, ...post.history.map(m => m.f)]) if (f) gl.deleteFramebuffer(f);
-    for (const t of [post.res, ...post.mips.map((m) => m.t), post.rays.t, post.depth, post.mist.t, post.under?.t, ...post.history.map(m => m.t)]) if (t) gl.deleteTexture(t);
+    for (const f of [post.ms, post.resF, ...post.mips.map((m) => m.f), post.mist.f, post.under?.f, ...post.history.map(m => m.f)]) if (f) gl.deleteFramebuffer(f);
+    for (const t of [post.res, ...post.mips.map((m) => m.t), post.depth, post.mist.t, post.under?.t, ...post.history.map(m => m.t)]) if (t) gl.deleteTexture(t);
     for (const rb of [post.msC, post.msD]) if (rb) gl.deleteRenderbuffer(rb);
   }
   post.w = w; post.h = h; post.samples = sceneSamples; post.ms = post.msC = post.msD = null;
@@ -3650,8 +3635,6 @@ function ensurePost(w, h) {
   post.mist = { t: mt, f: fboFor(mt), w: mw, h: mh };
   post.mips = [];
   for (let i = 1; i <= 2; i++) { const mw = Math.max(2, w >> i), mh = Math.max(2, h >> i), t = colorTex(mw, mh); post.mips.push({ t, f: fboFor(t), w: mw, h: mh }); }
-  post.rays = { t: colorTex(mw,mh), w:mw, h:mh };
-  post.rays.f=fboFor(post.rays.t);
   post.under = null;
   if (!post.ms) {
     const rw=Math.max(2,w>>1), rh=Math.max(2,h>>1), t=colorTex(rw,rh);
@@ -3689,22 +3672,7 @@ function postProcess(VP, eye, b, w, h, t, tanX, tanY, jitter) {
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
   for (let i = post.mips.length - 1; i > 0; i--) { const s0 = post.mips[i]; pass(P_UP, post.mips[i - 1].f, post.mips[i - 1].w, post.mips[i - 1].h, s0.t); gl.uniform2f(P_UP.u('uTexel'), 1 / s0.w, 1 / s0.h); gl.drawArrays(gl.TRIANGLES, 0, 3); }
   gl.disable(gl.BLEND);
-  // Shafts scatter daylight near the star and fade with it.
-  const rd = lightDirection;
-  const P = [eye[0] + rd[0] * 1000, eye[1] + rd[1] * 1000, eye[2] + rd[2] * 1000, 1];
-  const cx = VP[0] * P[0] + VP[4] * P[1] + VP[8] * P[2] + VP[12], cy = VP[1] * P[0] + VP[5] * P[1] + VP[9] * P[2] + VP[13], cw = VP[3] * P[0] + VP[7] * P[1] + VP[11] * P[2] + VP[15];
-  const facing = b.f[0] * rd[0] + b.f[1] * rd[1] + b.f[2] * rd[2];
-  const sunEdge=cw>0 ? Math.max(Math.abs(cx/cw),Math.abs(cy/cw)) : Infinity;
-  const vis=sm(0.34,0.78,facing)*(1-sm(0.85,1.42,sunEdge));
   gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_2D, post.depth);
-  const rayStrength = vis > 0 ? (HDR ? 0.46 : 0.32) * (1 - night) * (1-.86*storm) : 0;
-  if (rayStrength > 0) {
-    pass(P_RAYS, post.rays.f, post.rays.w, post.rays.h, post.res);
-    gl.uniform1i(P_RAYS.u('tDepth'), 15); gl.uniform2fv(P_RAYS.u('uDepthRange'), depthRange);
-    gl.uniform2f(P_RAYS.u('uSunUV'), cw > 0 ? cx / cw * 0.5 + 0.5 : 0.5, cw > 0 ? cy / cw * 0.5 + 0.5 : 0.5);
-    gl.uniform1f(P_RAYS.u('uVis'), vis); gl.uniform3fv(P_RAYS.u('uRayCol'), [1.0 * starTint[0] * (1 - night) + 0.25 * night, 0.62 * starTint[1] * (1 - night) + 0.38 * night, 0.36 * starTint[2] * (1 - night) + 0.8 * night]);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-  }
   const history = post.history[post.write];
   // If even the closest ray in the frustum misses the shaft cone, clear
   // afternoon air has exactly unit transmission throughout this view.
@@ -3744,10 +3712,9 @@ function postProcess(VP, eye, b, w, h, t, tanX, tanY, jitter) {
   gl.uniform1i(P_FINAL.u('tDepth'), 15); gl.uniform2fv(P_FINAL.u('uDepthRange'), depthRange);
   gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, history.t); gl.uniform1i(P_FINAL.u('tScene'), 4);
   gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, post.mips[0].t); gl.uniform1i(P_FINAL.u('tBloom'), 5);
-  gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, post.rays.t); gl.uniform1i(P_FINAL.u('tRays'), 6);
   gl.uniform1f(P_FINAL.u('uNight'),night); gl.uniform1f(P_FINAL.u('uStorm'),storm);
   gl.uniform1i(P_FINAL.u('uMistActive'),mistActive);
-  gl.uniform1f(P_FINAL.u('uBloom'), 0.085); gl.uniform1f(P_FINAL.u('uRays'), rayStrength); gl.uniform1f(P_FINAL.u('uHDR'), HDR ? 1 : 0);
+  gl.uniform1f(P_FINAL.u('uBloom'), 0.085); gl.uniform1f(P_FINAL.u('uHDR'), HDR ? 1 : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.depthMask(true); gl.enable(gl.DEPTH_TEST);
 }
@@ -5276,17 +5243,17 @@ function scripted(m, frames = 900, view = 'shore') {
 // ---------------------------------------------------------------- boot
 (async () => {
   const picker = document.getElementById('animalChoice');
-  for (const [label,entries] of [['Tarnids',playableAnimals.filter(a=>a.tarnid)],['Animal pack',animals]]) {
+  for (const [label,entries] of [['Tarnids',playableAnimals.filter(a=>a.tarnid)],['Unicorn',playableAnimals.filter(a=>a.id==='Horse_White')]]) {
     const group=document.createElement('optgroup');
     group.label=label;
     for(const species of entries) group.append(new Option(species.label,species.id));
     picker.append(group);
   }
   document.getElementById('playerSettings').hidden = TEST;
-  const saved = animalById(qs.get('animal')) ?? animalById(readPreference('animal')) ?? primaryAnimal;
+  const saved = [animalById(qs.get('animal')), animalById(readPreference('animal'))].find(a=>playableAnimals.includes(a)) ?? primaryAnimal;
   const avatarReady = TEST ? null : chooseAnimal(saved,undefined,false).then(async () => {
     if (!fox && saved !== primaryAnimal) await chooseAnimal(primaryAnimal,undefined,false);
-    if (!fox && saved !== animals[0]) await chooseAnimal(animals[0],undefined,false);
+    if (!fox && saved.id !== 'Horse_White') await chooseAnimal(playableAnimals.find(a=>a.id==='Horse_White'),undefined,false);
   });
   bootStatus('Loading the animal, field engine and forest textures…');
   const [fieldEngine, [rock, bark, barkNormal, floor], sprays] = await Promise.all([loadEngine(), surfacesReady, leafSpraysReady, avatarReady, prepareSky()]);
