@@ -293,7 +293,8 @@ export function terrainHeight(x, z, base, shapedBanks=true) {
   if (x < -49 || x > 13 || z < -122 || z > -4) return base;
   if (z < -77) {
     const r = springRadius(x, z);
-    const basin = spring.level - 1.9 + 2.95 * smooth(0.28, 1.18, r);
+    const basin = spring.level - 1.9 + 2.95 * smooth(0.28, 1.18, r)
+      - (shapedBanks ? 0.75*(1-smooth(.24,.90,r)) : 0);
     base += (basin - base) * (1 - smooth(1.06, 1.62, r));
   }
   const d=riverDistance(x,z), level=(shapedBanks?riverLevel:channelGrade)(Math.max(spring.z,z));
@@ -312,7 +313,10 @@ export function terrainHeight(x, z, base, shapedBanks=true) {
   // waterline and widen on alternate bends, before joining the meadow.
   const side = Math.sign(x-riverX(z));
   const bar = side*(0.33*Math.sin(z*0.19+0.7)+0.15*Math.sin(z*0.46));
-  const bankTop = 5.45+bar, depth = 0.58-0.26*ford+0.53*pool;
+  // A deeper run collects around the outside of the bends. Keep the ford
+  // and the stone lip at their established crossing and spill heights.
+  const scour = (0.26+0.46*smooth(-.6,.8,Math.sin(z*.23)))*(1-ford)*smooth(2,7,Math.abs(z-falls.lip));
+  const bankTop = 5.45+bar, depth = 0.58-0.26*ford+0.96*pool+scour;
   const sill = smooth(0.20+0.10*pool,1.66+0.14*pool+0.90*bar,d);
   let bed = level-depth+(depth-0.24)*sill+1.31*smooth(1.56+bar,bankTop,d);
   const run=z-falls.lip;

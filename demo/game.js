@@ -1,3 +1,4 @@
+import { aquaticMeadow, aquaticVertex, aquaticFragment } from './aquatic-meadow.js';
 import { createWaterfall, crestGLSL, fallsBounds, landingAt, lipZ, plungeGLSL, swimmerWaterlineGLSL } from './waterfall.js';
 import { basinGrid, createWaterSurface, waterTexture, waterSurfaceGLSL } from './water-surface.js';
 import { createSwimWake, swimmerWakeGLSL } from './swim-wake.js';
@@ -118,7 +119,7 @@ function H(x, z, footprint = 0, shapedBanks=true) {
   // Beyond this box even the longest possible lobe lies outside the bank.
   const d = Math.abs(x - LAKE[0]) < 54 && Math.abs(z - LAKE[1]) < 43 ? lakeD(x, z) : 15;
   // a wadeable shelf all round the shore, then a drop into the basin
-  const bowl = shapedBanks ? -0.42*(1-sm(7.5,10.4,d))-4.70*(1-sm(1,8.2,d))-0.23
+  const bowl = shapedBanks ? -0.42*(1-sm(7.5,10.4,d))-6.55*(1-sm(1,8.2,d))-0.23
                            : -0.6*(1-sm(8.5,10.8,d))-4.4*(1-sm(1,8.5,d))-0.35;
   const t = shapedBanks ? sm(9.0,14.2,d) : sm(9.6,14,d);
   let h = bowl * (1 - t) + meadow * t;
@@ -633,6 +634,7 @@ void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)
   vec3 d = uF + (p.x - uJitter.x) * uTan.x * uR + (p.y - uJitter.y) * uTan.y * uU; d.y *= uMirror; vDir = d; gl_Position = vec4(p, 1., 1.); }`,
 `in vec3 vDir; out vec4 o; void main(){ vec3 sky = skyColor(normalize(vDir)); o = vec4(tonemap(sky), starTransmission); }`);
 
+const WATER_GRASS = GRASS_LAB ? null : program(WORLD_VS + aquaticVertex, aquaticFragment);
 const OCEAN_ATLAS = lightMode ? null : program(FSQ,oceanAtlasFragment);
 const BRUSH_VS = `
 uniform sampler2D uBendTex;
@@ -665,7 +667,7 @@ void main(){
   o=vec4(tonemap(lit*vAir.a+vAir.rgb),0.);
 }`);
 const CANOPY = program(WORLD_VS + BRUSH_VS + valleyAir + canopyShelter + `
-uniform int uTreeFields;
+uniform int uTreeFields; uniform bool uNearLeaves;
 in vec3 aPos, aNor, aStalk, aBlade; in float aTissue; in vec4 aSite, aHabit; in float aGraft; in vec2 aSlope;
 centroid out vec2 vBlade; centroid out vec3 vWP, vNormal, vAcross;
 centroid out vec4 vBarkSpace;
@@ -717,6 +719,13 @@ void main(){
       vAcross=rotateFoliage(vAcross,hinge,swivel);
     }
     p+=brushBend(aSite.xyz+stalk*aSite.w)*(aBlade.x*aBlade.x*0.15);
+    // Contract a whole spray around its shared stalk as the lens enters
+    // the crown. All vertices agree, including triangles crossing the near plane.
+    if(uNearLeaves) {
+      vec3 delta=aSite.xyz+stalk*aSite.w-uCam;
+      float inner=.48+.28*aSite.w, outer=inner+.95;
+      p=mix(stalk,p,smoothstep(inner*inner,outer*outer,dot(delta,delta)));
+    }
   } else {
     // Wood shares the attribute layout. Its stalk is the longitudinal tangent,
     // and the third blade channel carries this limb's reference circumference.
@@ -791,15 +800,30 @@ void main(){
     }
     // The trunk and collar share a metre-scaled solid projection. Even across
     // their intersection a pixel at the same position sees the same bark.
+    vec3 p=vBarkSpace.xyz/0.74, dx=dFdx(p), dy=dFdy(p);
     if(vBarkSpace.w>0.001) {
-      vec3 p=vBarkSpace.xyz/0.74;
-      vec3 w=n*n; w/=max(0.0001,w.x+w.y+w.z);
-      vec3 x=texture(uBarkNormal,p.zy).xyz*2.-1.;
-      vec3 y=texture(uBarkNormal,p.xz).xyz*2.-1.;
-      vec3 z=texture(uBarkNormal,p.xy).xyz*2.-1.;
-      vec3 detail=w.x*vec3(0.,x.y,x.x)+w.y*vec3(y.x,0.,y.y)+w.z*vec3(z.x,z.y,0.);
+      vec3 w=n*n;
+      w=max(w*w-0.012,vec3(0.));
+      w/=w.x+w.y+w.z;
+      // Upright bark rarely exposes end grain. Only fetch projections that
+      // contribute, with explicit footprints at the transitions between axes.
+      vec3 detail=vec3(0.),projected=vec3(0.);
+      if(w.x>0.) {
+        vec2 g=textureGrad(uBarkNormal,p.zy,dx.zy,dy.zy).rg*2.-1.;
+        detail+=w.x*vec3(0.,g.y,g.x);
+        projected+=w.x*textureGrad(uBarkColor,p.zy,dx.zy,dy.zy).rgb;
+      }
+      if(w.y>0.) {
+        vec2 g=textureGrad(uBarkNormal,p.xz,dx.xz,dy.xz).rg*2.-1.;
+        detail+=w.y*vec3(g.x,0.,g.y);
+        projected+=w.y*textureGrad(uBarkColor,p.xz,dx.xz,dy.xz).rgb;
+      }
+      if(w.z>0.) {
+        vec2 g=textureGrad(uBarkNormal,p.xy,dx.xy,dy.xy).rg*2.-1.;
+        detail+=w.z*vec3(g.x,g.y,0.);
+        projected+=w.z*textureGrad(uBarkColor,p.xy,dx.xy,dy.xy).rgb;
+      }
       relief=mix(relief,detail-n*dot(n,detail),vBarkSpace.w);
-      vec3 projected=w.x*texture(uBarkColor,p.zy).rgb+w.y*texture(uBarkColor,p.xz).rgb+w.z*texture(uBarkColor,p.xy).rgb;
       bark=mix(bark,projected,vBarkSpace.w);
     }
     // Resolve bark plates in the scan before applying the individual tree's
@@ -836,10 +860,6 @@ animalShade + `uniform sampler2D uTrailMaterial, uRockSurface, uFloorScan; unifo
 // Project the same mineral grain onto the bank, floor and sidewalls.
 vec3 bankWeights(vec3 n){
   vec3 w = abs(n); w *= w; w *= w; return w / (w.x + w.y + w.z);
-}
-vec3 bankRelief(vec3 p, vec3 w){
-  vec2 x = noiseSlope(p.zy).yz, y = noiseSlope(p.xz).yz, z = noiseSlope(p.xy).yz;
-  return vec3(0., x.y, x.x)*w.x + vec3(y.x, 0., y.y)*w.y + vec3(z, 0.)*w.z;
 }
 // Exposed rock, talus and snow on the distant range. One oblique scan carries
 // the bedrock onto vertical walls. A second tile supplies individual angular
@@ -915,10 +935,21 @@ void main(){
   vec3 N = normalize(vN);
   float dn = 1. - smoothstep(8., 45., dist);
   float steep = smoothstep(0.19, 0.53, 1. - N.y);
-  vec3 weights = bankWeights(N);
-  if (dn > 0. && steep > 0.) {
-    vec3 relief = bankRelief(vWP * 2.6, weights) + 0.35 * bankRelief(vWP * 6.2 + 17., weights);
-    N = normalize(N - dn * (1. - 0.6 * moist) * 0.30 * steep * (relief - N * dot(relief, N)));
+  float fine = 1. - smoothstep(30., 90., dist);
+  vec3 terrainDx=dFdx(vWP), terrainDy=dFdy(vWP);
+  vec2 sill=p-vec2(${riverX(falls.lip).toFixed(3)},${falls.lip});
+  bool atSill=abs(sill.y)<4.2 && abs(sill.x)<5.5;
+  float mineral=0.5;
+  if ((fine > 0. && steep > 0.) || atSill) {
+    // The same metre-scale scan supplies cavities, colour and the shape that
+    // catches side light, including vertical faces and the lip of the falls.
+    vec3 w=bankWeights(N), sp=vWP*0.63, dx=terrainDx*0.63, dy=terrainDy*0.63;
+    vec3 sx=textureGrad(uRockSurface,sp.zy,dx.zy,dy.zy).rgb;
+    vec3 sy=textureGrad(uRockSurface,sp.xz,dx.xz,dy.xz).rgb;
+    vec3 sz=textureGrad(uRockSurface,sp.xy,dx.xy,dy.xy).rgb;
+    mineral=dot(w,vec3(sx.b,sy.b,sz.b));
+    vec3 relief=w.x*vec3(0.,sx.g-.5,sx.r-.5)+w.y*vec3(sy.r-.5,0.,sy.g-.5)+w.z*vec3(sz.rg-.5,0.);
+    N=normalize(N+dn*steep*(1.-0.6*moist)*1.28*(relief-N*dot(N,relief)));
   }
   if (dn > 0. && steep < 1.) {
     // Broad hollows only. The mipmapped earth tile supplies the close relief.
@@ -951,7 +982,6 @@ void main(){
     N = normalize(N - far * (grad - N * dot(N, grad)));
   }
   float slope = 1. - N.y, y = vWP.y;
-  vec3 terrainDx=dFdx(vWP), terrainDy=dFdy(vWP);
   float outerRange = smoothstep(122.,206.,max(abs(p.x),abs(p.y)));
   float alpine = smoothstep(30.-11.*outerRange,51.-15.*outerRange,y+(0.5-crag)*8.);
   float snow = 0.;
@@ -968,17 +998,12 @@ void main(){
     return;
   }
   // fine noise only where it can be seen; past that it just shimmers into grain
-  float fine = 1. - smoothstep(30., 90., dist);
   float n1 = mix(crag, seam, 0.35);
   if (far < 1.) n1 = mix(fbm3(p * 0.3), n1, far);
   float n2 = 0.5, n3 = 0.45;
   if (fine > 0.) {
-    vec2 grain = vec2(vnoise(p * 2.7), vnoise(p * 9.));
-    if (steep > 0.) {
-      vec2 side = vec2(vnoise(vWP.zy * 2.7), vnoise(vWP.zy * 9.));
-      vec2 face = vec2(vnoise(vWP.xy * 2.7), vnoise(vWP.xy * 9.));
-      grain = mix(grain, weights.x * side + weights.y * grain + weights.z * face, steep);
-    }
+    vec2 grain = vec2(mineral, smoothstep(.13,.83,mineral));
+    if (steep < 1.) grain = mix(vec2(vnoise(p * 2.7), vnoise(p * 9.)), grain, steep);
     n2 = mix(n2, grain.x, fine); n3 = mix(n3, grain.y, fine * fine);
   }
   float hummocks = smoothstep(0.24, 0.68, n1 + (n2 - 0.5) * 0.36);
@@ -1005,10 +1030,7 @@ void main(){
   alb = mix(alb, mix(heath, litter, 0.5) * (0.68 + 0.55 * hummocks + 0.15 * n3), upland * (1. - shore) * 0.64);
   float rk = max(smoothstep(0.34, 0.58, mix(slopeG, slope, 0.22) + 0.13 * n2), smoothstep(6. + 11. * upland, 12. + 16. * upland, y) * 0.8);
   alb = mix(alb, rock, rk); rough = mix(rough, 0.62, rk);
-  vec2 sill=p-vec2(${riverX(falls.lip).toFixed(3)},${falls.lip});
-  if (abs(sill.y)<4.2 && abs(sill.x)<5.5) {
-    vec3 sp=vWP*0.63;
-    float mineral=dot(weights,vec3(texture(uRockSurface,sp.zy).b, texture(uRockSurface,sp.xz).b, texture(uRockSurface,sp.xy).b));
+  if (atSill) {
     float layer=vnoise(vec2(dot(p,vec2(0.88,-0.38))*0.65,vWP.y*2.4+0.30*vWP.x+1.6*n1));
     float face=smoothstep(0.08,0.39,slopeG)*(1.-smoothstep(1.9,4.2,abs(sill.y)))*(1.-smoothstep(3.5,5.5,abs(sill.x)));
     float drier=smoothstep(-0.03,0.84,bank+0.20*(n2-0.5));
@@ -1088,7 +1110,9 @@ void main(){
     mat2 rot = mat2(0.80,0.60,-0.60,0.80);
     vec2 soilUV = p*0.38+vec2(0.12*n1,0.045*n2);
     vec4 coarse = textureGrad(uTrailMaterial,soilUV,0.38*dx,0.38*dy);
-    vec4 detail = textureGrad(uTrailMaterial,1.21*(rot*p)+vec2(0.19,0.61),1.21*(rot*dx),1.21*(rot*dy));
+    float closeDetail=1.-smoothstep(28.,58.,dist);
+    vec4 detail=vec4(.5,.5,.4,.5);
+    if(closeDetail>0.) detail=mix(detail,textureGrad(uTrailMaterial,1.21*(rot*p)+vec2(.19,.61),1.21*(rot*dx),1.21*(rot*dy)),closeDetail);
     float grains = 0.56*coarse.a + 0.44*detail.a;
     // Signed inclusion around 102/255. Organics and shale filter smoothly
     // into the neutral earth value as the texture recedes.
@@ -1128,7 +1152,8 @@ void main(){
     }
     alb=mix(alb,floorCol,soilWeight);
     float surfaceRelief = mix(1.05,0.55,compact*(1.-grit));
-    N=normalize(N+vec3(relief.x,0.,relief.y)*soilWeight*surfaceRelief);
+    vec3 soilSlope=vec3(relief.x,0.,relief.y);
+    N=normalize(N+(soilSlope-N*dot(N,soilSlope))*soilWeight*surfaceRelief);
     rough=mix(rough,0.93-0.14*compact-0.16*grit,soilWeight);
     pore=mix(pore,0.16+0.78*(1.-crumb)*(1.-grit),soilWeight);
   }
@@ -1248,8 +1273,7 @@ void main(){
     vec3 Nl = normalize(vNl), aw = Nl*Nl; aw *= aw; aw /= aw.x + aw.y + aw.z;
     // Individual fissures widen into visible bands at the far-side scale.
     float broadRock = smoothstep(16., 53., dist);
-    vec3 sp = vLoc * mix(0.56 + 0.17*vH, 0.21 + 0.06*vH, broadRock)
-              + vec3(7.9, 15.1, 8.7)*vH;
+    vec3 sp = vLoc * (0.56 + 0.17*vH) + vec3(7.9, 15.1, 8.7)*vH;
     vec4 sx = texture(uRockSurface, sp.zy), sy = texture(uRockSurface, sp.xz), sz = texture(uRockSurface, sp.xy);
     vec4 surf = sx*aw.x + sy*aw.y + sz*aw.z;
     vec3 grad = aw.x*vec3(0., sx.g-0.5, sx.r-0.5) + aw.y*vec3(sy.r-0.5, 0., sy.g-0.5) + aw.z*vec3(sz.r-0.5, sz.g-0.5, 0.);
@@ -1971,7 +1995,7 @@ void main(){
   float cosWater = sqrt(0.4375 + 0.5625 * NdV * NdV);
   float rayDown = 0.75 * V.y + (cosWater - 0.75 * NdV) * N.y;
   float path = max(0., depth) / max(0.25, rayDown);
-  float through = exp(-path * (mix(0.53, 0.69, stream) - 0.16*clearLake));
+  float through = exp(-path * (mix(0.43, 0.54, stream) - 0.14*clearLake));
   float absorb = 1. - through;
   // Red light dies out fastest. T*(1-loss*(1-T)) blends one and two absorption
   // lengths per channel using one exponential. Scattering takes the complementary share.
@@ -2272,22 +2296,11 @@ function terrainFar() {
 function waterMesh(terrain) {
   const cols = 320, rows = 424, stride = cols + 1, tileCells = 16;
   const x0 = basinGrid.x0, z0 = basinGrid.z0, w = basinGrid.width*basinGrid.step, d = basinGrid.height*basinGrid.step;
-  const xz = new Float32Array(2 * stride * (rows + 1)), water = new Float32Array(4 * stride * (rows + 1));
-  const current=[0,0];
+  const levels = new Float32Array(stride * (rows + 1)), depths = new Float32Array(levels.length);
   for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
     const v = j * stride + i, x = x0 + i * w / cols, z = z0 + j * d / rows, level = waterLevel(x, z);
-    xz[v * 2] = x; xz[v * 2 + 1] = z;
-    riverCurrent(x,z,level,current);
-    water[v*4]=level; water[v*4+1]=level-nearH(terrain,x,z);
-    water[v*4+2]=current[0]; water[v*4+3]=current[1];
-  }
-  // Bake the gradient of still-water depth once. The renderer uses it to
-  // bend waves up a sloping beach without extra terrain reads per pixel.
-  const bedSlope = new Float32Array(xz.length);
-  for (let j=1; j<rows; j++) for (let i=1; i<cols; i++) {
-    const v=j*stride+i, k=4*v+1;
-    bedSlope[2*v]=(water[k+4]-water[k-4])*cols/(2*w);
-    bedSlope[2*v+1]=(water[k+4*stride]-water[k-4*stride])*rows/(2*d);
+    levels[v] = level;
+    depths[v] = level - nearH(terrain,x,z);
   }
   const idx = [], patches = [];
   for (let j0 = 0; j0 < rows; j0 += tileCells) for (let i0 = 0; i0 < cols; i0 += tileCells) {
@@ -2295,10 +2308,10 @@ function waterMesh(terrain) {
     let low = Infinity, high = -Infinity;
     for (let j = j0; j < endZ; j++) for (let i = i0; i < endX; i++) {
       const a = j * stride + i, b = a + 1, c = a + stride, e = c + 1;
-      if (Math.max(water[4 * a + 1], water[4 * b + 1], water[4 * c + 1], water[4 * e + 1]) <= -0.4) continue;
+      if (Math.max(depths[a], depths[b], depths[c], depths[e]) <= -0.4) continue;
       idx.push(a, c, b, b, c, e);
-      low = Math.min(low, water[4 * a], water[4 * b], water[4 * c], water[4 * e]);
-      high = Math.max(high, water[4 * a], water[4 * b], water[4 * c], water[4 * e]);
+      low = Math.min(low, levels[a], levels[b], levels[c], levels[e]);
+      high = Math.max(high, levels[a], levels[b], levels[c], levels[e]);
     }
     // Include wind swell and overlapping impacts at the edges of the view.
     if (first < idx.length) patches.push({ first, end: idx.length, x0: x0 + i0 * w / cols, z0: z0 + j0 * d / rows,
@@ -2314,14 +2327,21 @@ function waterMesh(terrain) {
     idx[i]=remap[v];
   }
   const wetXZ=new Float32Array(2*count), wetWater=new Float32Array(4*count), wetSlope=new Float32Array(2*count);
+  // The two scalar grids suffice for the wet-cell test and neighbouring bed
+  // samples. Only referenced vertices need positions, currents and slopes.
+  const current=[0,0];
   for(let v=0;v<remap.length;v++) {
     const dst=remap[v];
     if(dst<0) continue;
-    for(let k=0;k<2;k++) {
-      wetXZ[2*dst+k]=xz[2*v+k];
-      wetSlope[2*dst+k]=bedSlope[2*v+k];
+    const i=v%stride, j=Math.floor(v/stride), x=x0+i*w/cols, z=z0+j*d/rows;
+    wetXZ[2*dst]=x; wetXZ[2*dst+1]=z;
+    wetWater[4*dst]=levels[v]; wetWater[4*dst+1]=depths[v];
+    riverCurrent(x,z,levels[v],current);
+    wetWater[4*dst+2]=current[0]; wetWater[4*dst+3]=current[1];
+    if(i>0 && i<cols && j>0 && j<rows) {
+      wetSlope[2*dst]=(depths[v+1]-depths[v-1])*cols/(2*w);
+      wetSlope[2*dst+1]=(depths[v+stride]-depths[v-stride])*rows/(2*d);
     }
-    for(let k=0;k<4;k++) wetWater[4*dst+k]=water[4*v+k];
   }
   return { xz: wetXZ, water: wetWater, bedSlope: wetSlope, idx: new Uint32Array(idx), patches };
 }
@@ -2756,21 +2776,25 @@ function scatter(near, fixed, meshes) {
     const x0 = macro(footprint.x0), x1 = macro(footprint.x1), z1 = macro(footprint.z1);
     for (let j = macro(footprint.z0); j <= z1; j++) fixed.fill(1, j*fixedWidth+x0, j*fixedWidth+x1+1);
   }
+  // Point bars leave the swimming lane open. Queue these before seating
+  // the stones, alongside the other boulders and small shingle.
+  const runGravel=rng(812431);
+  for(const reach of lakeOutlets) {
+    for(let s=11;s<reach.length;s+=6) {
+      const side=Math.sin(s*.21)>0?1:-1;
+      for(let j=0;j<9;j++) {
+        const [cx,cz]=outletPoint(reach,s+(runGravel()-.5)*3.8);
+        const offset=side*(.6+1.6*runGravel());
+        const x=cx+(reach.west?0:offset), z=cz+(reach.west?offset:0);
+        const size=j===0?.37+.13*runGravel():.09+.22*runGravel();
+        if(waterLevel(x,z)-groundAt(x,z)>.14+.48*size && trailDistance(x,z)>size+1.6)
+          add(3,x,z,size*1.3,size*.42,size,runGravel);
+      }
+    }
+  }
   boulders.sort((a,b) => Math.max(b[3],b[5])-Math.max(a[3],a[5]));
   boulders.forEach(place);
   gravel.forEach(place);
-  // Water sorts gravel onto alternate bars along Willow Run. The middle
-  // stays open for wading and for the last channel into the plunge basin.
-  const runGravel=rng(812431), westRun=lakeOutlets[0];
-  for(let s=11;s<westRun.length;s+=6) {
-    const side=Math.sin(s*.21)>0?1:-1;
-    for(let j=0;j<12;j++) {
-      const [x,z]=outletPoint(westRun,s+(runGravel()-.5)*3.8);
-      const offset=side*(1.1+1.8*runGravel()), size=j===0?.46:.07+.22*runGravel();
-      if(trailDistance(x,z+offset)>size+1.6)
-        add(j===0?0:3,x,z+offset,size*1.3,size*.50,size,runGravel);
-    }
-  }
   // Exposed flakes along the bed strike sit on the actual crown triangles.
   // The flatter, finer chips drift onto the margin of the worn strip.
   const crownRand=rng(4141), crownHeight=(x,z)=>ridgeArch.spanAt(x,z)?.top ?? -100;
@@ -3182,7 +3206,7 @@ const loc = (p, n) => gl.getAttribLocation(p, n);
 bootStatus('Building the valley terrain and trees…');
 const highSites = highCanopySites(H, vnoise, rng(914), VALLEY_HALF, trailCover, waterLevel);
 const ridgeArch = createRidgeArch(H);
-const { near, wm, surface, boulderCells, sc, rocks, forest, leaves, grass, plants, coilView, lanternView, sailwings, wildlife, heightRange } = buildValley();
+const { near, wm, pondweed, surface, boulderCells, sc, rocks, forest, leaves, grass, plants, coilView, lanternView, sailwings, wildlife, heightRange } = buildValley();
 const far = (() => {
   const mesh=terrainFar(), terrain=uploadTerrain(mesh);
   terrain.trees=uploadRidgeTrees(mesh);
@@ -3367,11 +3391,13 @@ function buildValley() {
   bakeFloraSpill(pl);
   const wildlife = lightMode || TEST || GRASS_LAB ? null : createWildlife(gl, ANIMAL, (x,z) => nearH(near,x,z), outsideView, touch);
   const sailwings = createSailwings({ gl, program, vao, worldVertex: WORLD_VS, groundAt: (x, z) => nearH(near, x, z), waterLevel, riverX, sc, stands, random: rng(971), windAt: (x,z) => wind.sample(x,z)*windStrength(), outsideView });
+  const aquatic = GRASS_LAB ? null : aquaticMeadow((x,z)=>nearH(near,x,z), rng(82471), touch || lightMode);
+  const pondweed = aquatic && new Tiled(WATER_GRASS, aquatic, aquatic.aRoot, 1.55, 9, 12, .012);
   const terrain = uploadTerrain(near), wm = uploadWater(waterMesh(near));
   // Resident animals keep sampling these heights after the mesh is uploaded.
   // Release the staging arrays from the object their sampler holds.
   near.pos = near.nor = near.ground = near.idx = null;
-  return { surface, boulderCells, near: terrain, wm, heightRange, sailwings, wildlife, sc, rocks,
+  return { surface, boulderCells, near: terrain, wm, pondweed, heightRange, sailwings, wildlife, sc, rocks,
     forest, leaves, grass, plants, coilView: plantView(pl, 3), lanternView: plantView(pl, 4) };
 }
 function uploadForest(stands) {
@@ -3415,8 +3441,7 @@ function drawTreeRun(group, firstTile, count, level, shade) {
   gl.drawElementsInstanced(gl.TRIANGLES, group.counts[level], gl.UNSIGNED_SHORT,
     group.offsets[level], count);
 }
-function drawForest(planes, mirror, eye, slice = 0, slices = 1) {
-  const distance = mirror < 0 ? 5 : 13;
+function drawForest(planes, eye, focalPixels, slice = 0, slices = 1) {
   for (let i=slice; i<forest.groups.length; i+=slices) {
     const group=forest.groups[i];
     if (!group.count) continue;
@@ -3431,9 +3456,13 @@ function drawForest(planes, mirror, eye, slice = 0, slices = 1) {
       if (outsideView(planes,tile,tile.width,tile.depth)) continue;
       const dx=Math.max(tile.x0-eye[0],0,eye[0]-tile.x0-tile.width);
       const dz=Math.max(tile.z0-eye[2],0,eye[2]-tile.z0-tile.depth);
-      const detailReach = distance + 0.85*tile.pad;
-      const distance2=dx*dx+dz*dz;
-      const skylineReach=48+3.5*tile.pad;
+      const dy=Math.max(tile.y0-eye[1],0,eye[1]-tile.y1);
+      const distance2=dx*dx+dy*dy+dz*dz;
+      // Match each crown to its size on this render target. Reflected leaves
+      // occupy fewer pixels than the same tree in the main view.
+      const projected=tile.tallest*focalPixels;
+      const detailReach=Math.min(13+0.85*tile.pad, projected/220);
+      const skylineReach=Math.min(48+3.5*tile.pad, projected/78);
       const close = distance2<detailReach*detailReach ? 2 : distance2<skylineReach*skylineReach ? 1 : 0;
       if (first && (first.start+count !== tile.start || close !== detailed)) {
         drawTreeRun(group,first,count,detailed,true);
@@ -3446,6 +3475,7 @@ function drawForest(planes, mirror, eye, slice = 0, slices = 1) {
   }
 }
 function rockBatches(mesh, sites, sizes, beds) {
+  if (!sites.length) return { count:0 };
   const width = 16, cells = new Map();
   let footprint = 0, bottom = Infinity, top = -Infinity;
   for (const shape of mesh.pos) for (let k = 0; k < shape.length; k += 3) {
@@ -3464,9 +3494,14 @@ function rockBatches(mesh, sites, sizes, beds) {
     cell.members.push(k);
   }
   const poses = new Float32Array(sites.length), scales = new Float32Array(sizes.length), contacts = new Float32Array(beds.length);
+  // The arch has one fixed surface. Its three shader inputs can all read
+  // the same buffer; boulders still interpolate their three distinct forms.
+  function shapeAttributes(name, forms) {
+    const buffers = forms.map(data => uploadBuffer(gl.ARRAY_BUFFER, data));
+    return [0,1,2].map(i => ({ loc: loc(ROCK,name+(i || '')), size:3, buffer:buffers[i] ?? buffers[0] }));
+  }
   const attrs = [
-    ...mesh.pos.map((data, i) => ({ loc: loc(ROCK, 'aPos' + (i || '')), size: 3, data })),
-    ...mesh.nor.map((data, i) => ({ loc: loc(ROCK, 'aNor' + (i || '')), size: 3, data })),
+    ...shapeAttributes('aPos',mesh.pos), ...shapeAttributes('aNor',mesh.nor),
     { loc: loc(ROCK, 'aI'), size: 4, data: poses, div: 1 }, { loc: loc(ROCK, 'aS'), size: 4, data: scales, div: 1 },
     { loc: loc(ROCK, 'aBed'), size: 4, data: contacts, div: 1 },
   ];
@@ -3499,7 +3534,8 @@ function drawRocks(VP, mirror = 1, focalPixels, planes) {
     // Shadow maps capture the full set in one call per rock shape.
     if (!VP) {
       gl.bindVertexArray(batch.tiles[0].vao);
-      gl.drawElementsInstanced(gl.TRIANGLES, batch.lods[1].count, gl.UNSIGNED_SHORT, batch.lods[1].offset, batch.count);
+      const lod = batch.lods[1] ?? batch.lods[0];
+      gl.drawElementsInstanced(gl.TRIANGLES, lod.count, gl.UNSIGNED_SHORT, lod.offset, batch.count);
       continue;
     }
     for (const tile of batch.tiles) {
@@ -3510,7 +3546,7 @@ function drawRocks(VP, mirror = 1, focalPixels, planes) {
       const z = VP[11] >= 0 ? tile.z0 - tile.pad : tile.z0 + batch.width + tile.pad;
       const depth = VP[3] * x + VP[7] * mirror * y + VP[11] * z + VP[15];
       const budget = 0.9 * depth / (focalPixels * tile.maxScale);
-      const lod = batch.lods[batch.errors[1] < budget ? 2 : batch.errors[0] < budget ? 1 : 0];
+      const lod = batch.lods[batch.errors[1] < budget ? 2 : batch.errors[0] < budget ? 1 : 0] ?? batch.lods[0];
       gl.bindVertexArray(tile.vao);
       gl.drawElementsInstanced(gl.TRIANGLES, lod.count, gl.UNSIGNED_SHORT, lod.offset, tile.count);
     }
@@ -4457,7 +4493,7 @@ centroid in vec2 vBlade; flat in float vTissue;
 ${sprayGLSL}
 void main(){ if (vTissue>=0. && texture(uLeafSprays,sprayUV(vBlade.x,vBlade.y,0.,vTissue)).a<0.5) discard; }`,
     setup: p => gl.uniform1i(gl.getUniformLocation(p,'uLeafSprays'),20),
-    draw: (i,slices) => drawForest(null,1,null,i,slices) },
+    draw: (i,slices) => drawForest(null,null,0,i,slices) },
   { source: JLEAF, slices: 4, fragmentSource: `#version 300 es
 precision highp float;
 centroid in vec2 vBlade; flat in vec4 vLeaf;
@@ -4753,7 +4789,8 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   if (coverage) { gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true,true,true,false); }
   common(CANOPY, eye, VP, mirror, t);
   gl.uniform1i(CANOPY.u('uCoverage'),coverage);
-  drawForest(planes,mirror,eye);
+  gl.uniform1i(CANOPY.u('uNearLeaves'),mirror>0);
+  drawForest(planes,eye,opts.px * 400 / opts.tanY);
   common(JLEAF, eye, VP, mirror, t);
   gl.uniform1i(JLEAF.u('uCoverage'),coverage);
   leaves.draw(planes, eye, mirror < 0 ? 0.62 : 1);
@@ -4898,6 +4935,12 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, post.ms || post.resF); gl.viewport(0, 0, w, h);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   drawScene(cam.eye, b, VP, 1, t, { tanX, tanY, grass: true, px: h / 800, jitter: jitter.offset, avatar, shadow });
+  // Draw the wet bed into the existing refraction source. It never enters
+  // the reflected scene or the shadow atlas.
+  if (pondweed && waterInView) {
+    common(WATER_GRASS, cam.eye, VP, 1, t);
+    pondweed.draw(waterPlanes, cam.eye);
+  }
   gl.enable(gl.BLEND);
   if (waterInView) {
     copyUnderwater(w, h, waterInView);

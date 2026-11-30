@@ -54,10 +54,10 @@ export function createRidgeArch(groundAt) {
         const tread=16.55+0.152*(26-Math.max(0,u+4))+0.08*Math.sin(u*.49)+0.035*d;
         y+=(tread-y)*weight;
       }
-      // The western toe and its companion fin weather into the meadow above
+      // The western toe weathers into the meadow above
       // the bank. Bury the end ring so the player sees a taper at ground level.
       if (u < -22) {
-        const taper=Math.min(1,(-22-u)/(offset===0?3.4:2.6));
+        const taper=Math.min(1,(-22-u)/3.4);
         const grade=groundAt(centerX+x,centerZ+z)-base-0.45;
         y+=(Math.min(y,grade)-y)*taper*taper*(3-2*taper);
       }
@@ -83,10 +83,7 @@ export function createRidgeArch(groundAt) {
     }
   }
   sheet(sections);
-  // Remnant fins and talus benches at the two ends expose the same dipping beds.
-  sheet([[-24.6,-2,-9,.6],[-23.8,2.1,-8,1.35],[-23,6.2,-8,2.4],
-    [-22.2,17.1,-8,1.8],[-20.7,18.6,-8,1.9],[-20,12.1,-8,2.6],
-    [-17.6,11.7,-8,2.8],[-16.3,7.3,-8,2.5],[-13.1,4.9,-8,1.6],[-12,-1,-8,1.1]],5.6);
+  // A low buttress and talus benches support the eastern approach.
   sheet([[16,-1,-8,1.1],[18.5,4.7,-8,2.7],[20.5,7.6,-8,3.0],
     [24,8.3,-8,3.4],[25.6,6.4,-8,3.6],[29.5,5.9,-8,3.2],
     [31.6,4.0,-8,2.4],[35,3.5,-8,1.8],[37,-1,-8,1.1]],5.3);
@@ -175,6 +172,6 @@ export function createRidgeArch(groundAt) {
   const pos = Float32Array.from(positions), idx = Uint16Array.from(faces);
   return {
     spanAt, crownGrassTile, site:Float32Array.of(centerX,base,centerZ,0),
-    mesh:{pos:[pos,pos,pos],nor:[normals,normals,normals],levels:[idx,idx,idx],errors:[0,0]},
+    mesh:{pos:[pos],nor:[normals],levels:[idx],errors:[0,0]},
   };
 }

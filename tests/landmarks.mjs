@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { approachWalks, crestWalk, groundTrails, hollowArch, inRestArea, overlooks, rangeWalks, riverFlow, riverX, shoreWalk, spring, terrainHeight, trail, trailCover, trailDistance, valleyWalks, waterLevel } from '../demo/landmarks.js';
+import { approachWalks, archCrestOffset, archPoint, crestWalk, groundTrails, hollowArch, inRestArea, overlooks, rangeWalks, riverFlow, riverX, shoreWalk, spring, terrainHeight, trail, trailCover, trailDistance, valleyWalks, waterLevel } from '../demo/landmarks.js';
 import { createRidgeArch } from '../demo/ridge-landmark.js';
 
 test('the full tread of every valley walk survives spatial bin boundaries', () => {
@@ -52,6 +52,8 @@ test('the shore track follows the bank and joins the shelf beneath the arch', ()
 
 test('the arch leaves the falls channel and both gravel banks clear', () => {
   const arch = createRidgeArch((x,z) => terrainHeight(x,z,6));
+  const oldSpur = archPoint(-20.7, archCrestOffset(-20.7)+5.6);
+  assert.equal(arch.spanAt(...oldSpur), null, 'the isolated western fin should leave clear ground');
   // The shaped channel extends 5.45 m from its centre. Keep another metre
   // clear so an animal walking the bank cannot catch the toes of the arch.
   for (let z=-49; z<=-22; z+=0.25) {

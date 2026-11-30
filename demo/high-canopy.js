@@ -10,7 +10,7 @@ const habits = [
 const bankHabit = { fork: 0.34, spread: 0.58, lift: 0.40, lean: 0.64, taper: 0.73, shoulder: 0.21 };
 const mapleHabit = { fork:0.23, spread:0.71, lift:0.42, lean:0.27, taper:0.63, shoulder:0.19 };
 const rootSides = 12;
-export const matureHeight=5, matureTrunkScale=0.95;
+export const matureHeight=5, matureTrunkScale=0.90;
 const treeSeeds = [9942, 2113, 8605, 981, 7139, 3029, 4171];
 
 export function highCanopyMesh(random, variant = 0) {
@@ -564,6 +564,7 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
         y0: Infinity,
         y1: -Infinity,
         pad: 0,
+        tallest: 0,
         minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity,
         sites: [],
         styles: [],
@@ -588,6 +589,7 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
       }
       y-=0.045;
     }
+    tile.tallest = Math.max(tile.tallest, h * mesh.top);
     tile.sites.push(x,y,z,h);
     tile.styles.push(c,s,spread,hue);
     tile.slopes.push(gx,gz);
@@ -616,7 +618,7 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
     // rendering nor the close mesh. Keep the full wind envelope around the roots.
     const { sites: local, styles: style, slopes: grade, minX, maxX, minZ, maxZ } = tile;
     tiles.push({ variant: tile.variant, start: sites.length / 4, count: local.length / 4,
-      x0: minX, width: maxX-minX, z0: minZ, depth: maxZ-minZ, y0: tile.y0, y1: tile.y1, pad: tile.pad });
+      x0: minX, width: maxX-minX, z0: minZ, depth: maxZ-minZ, y0: tile.y0, y1: tile.y1, pad: tile.pad, tallest: tile.tallest });
     sites.push(...local);
     styles.push(...style);
     slopes.push(...grade);

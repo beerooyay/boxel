@@ -28,3 +28,27 @@ for(const reach of lakeOutlets) {
     assert.ok(waterLevel(x,z)-terrainHeight(x,z,5)>1.1);
   });
 }
+
+test('submerged crowns stay below the trough and use the flow of their own reach',async()=>{
+  const {aquaticMeadow}=await import('../demo/aquatic-meadow.js');
+  const ground=(x,z)=>waterLevel(x,z)-(.75+.61*Math.sin(.39*x+.13*z));
+  const current=[0,0], counts=[];
+  for(const sparse of [false,true]) {
+    let seed=75434;
+    const random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+    const {aRoot,aLeaf}=aquaticMeadow(ground,random,sparse);
+    assert.equal(aRoot.length,aLeaf.length);
+    let still=0,flowing=0;
+    for(let i=0;i<aRoot.length;i+=4) {
+      const [x,y,z,height]=aRoot.subarray(i,i+4), level=waterLevel(x,z);
+      assert.ok(Math.abs(y-ground(x,z)+.025)<1e-5);
+      assert.ok(y+height<level-.13);
+      riverCurrent(x,z,level,current);
+      assert.ok(Math.hypot(aLeaf[i+1]-current[0],aLeaf[i+2]-current[1])<.0001);
+      if(Math.hypot(...current)>.5) flowing++; else still++;
+    }
+    assert.ok(still>0 && flowing>0);
+    counts.push(aRoot.length);
+  }
+  assert.ok(counts[1]<counts[0]);
+});

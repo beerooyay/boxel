@@ -29,7 +29,7 @@ for (const r of lakeOutlets) {
     const speed=(r.west?.81:.62)*smooth(1,10,s)*(1-.94*pool)/Math.hypot(dx,dz);
     r.sections.push({x,z,dx:dx*speed,dz:dz*speed,level:-r.fall*smooth(3,r.length-6,s),
       width:(r.west?2.25:2.95)+.53*bar+(r.west?2.0:3.15)*pool,
-      depth:(r.west?.46+.20*bar:1.14+.26*bar)+(r.west?.72:.78)*pool});
+      depth:(r.west?.46+.20*bar:1.24+.60*bar)+(r.west?1.36:1.48)*pool});
   }
 }
 
