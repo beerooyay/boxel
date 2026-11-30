@@ -12,7 +12,7 @@ const families = [
   ['Flicker', .25, [.79,.79,1.47,.86], '333e55','7f889b','ffd474','filament',9,['runner','wedge','lance/swept','track']],
   ['Snowcap', .26, [1.16,.77,.79,1.23], 'd2dbe0','faf4e8','a4e6fa','brush',1,['digger','wedge','point','pad']],
   ['Tumbra', .24, [1.38,.54,.55,1.45], '877467','bfa88c','cab18e','brace',6,['burrower','spade','button/shell','rake']],
-  ['Reedwake', .33, [.84,.84,.57,1.14], '374c50','939d92','66e9dd','streamer',5,['swimmer','tapered','button/shell','paddle']],
+  ['Ajax', .43, [.96,.81,1.32,1.20], '736e71','c2b7ad','91e6d7','streamer',1,['stalker','tapered','swept','track']],
 ];
 export const tarnids = families.map(([id,scale,build,coat,bib,lumen,form,tails,parts]) => ({
   id,label:id,scale,build,coat,bib,lumen,form,tails,parts,tarnid:true,url:new URL('./fox.glb',import.meta.url)
@@ -91,7 +91,8 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
   }
   const rivergale=dna.form==='plume', bracken=dna.form==='mineral';
   const pandan=dna.form==='heavy';
-  const furred=rivergale||bracken||pandan;
+  const ajax=dna.form==='streamer';
+  const furred=rivergale||bracken||pandan||ajax;
   const browGold=[.81,.65,.43];
   const lightFur=rivergale?mix(dna.bib,browGold,.44):dna.bib;
   // Thicken around each limb's own axis. The ankle rolls into a broad
@@ -137,6 +138,12 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         p[0]*=1-.17*throat+.13*shoulder;
         p[2]+=1.3*throat*clamp((20-z)/4)+1.8*shoulder;
       }
+      if(ajax) {
+        // Round the thigh and the forearm about their local leg axes.
+        const limb=Math.exp(-((z-8)**2)/19)*Math.exp(-((y-(y<0?-10:9))**2)/12);
+        p[0]+=(x-3.3*Math.sign(x))*.44*limb;
+        if(shape.ears==='swept') p[1]+=.68*earTip*(z-22);
+      }
       if(pandan && z<12) {
         const leg=pandanLeg(x,y,z), blend=clamp((12-z)/3);
         for(let k=0;k<3;k++) p[k]+=(leg[k]-p[k])*blend;
@@ -168,9 +175,13 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         const mantle=Math.exp(-((y+5)**2)/100)*clamp((z-7)/8);
         color=mix(color,dna.bib,.32*mantle);
       }
-      if(dna.form==='streamer') finish=.22;
       if(material==='Grey') color=mix(dna.coat,dark,.64);
       if(material==='Black') {color=dark; finish=0;}
+      if(ajax && y>-17) {
+        const saddle=clamp((z-11)/10);
+        color=mix(dna.bib,dna.coat,.36+.60*saddle+.20*clamp((4-z)/4));
+        finish=1;
+      }
       if(dna.form==='brush' && z<1.35) {color=mix(dna.bib,dna.lumen,.67);finish=.5;}
       if(pandan && y>-18) {
         color=mix(pandanBackColor(...p),dark,.24*clamp((5-z)/4));
@@ -373,7 +384,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     // length, lateral fan, lift, thickness
     plume:[24,17,9,3.35],mineral:[31,22,21,2.1],heavy:[21,0,3,3.5],
     sail:[21,5,4,2.4],filament:[21,12,17,.57],brush:[20,0,3,4.1],
-    brace:[17,12,6,2.1],streamer:[26,8,-2,.84]
+    brace:[17,12,6,2.1],streamer:[34,0,-13,2.20]
   };
   const [length,fan,lift,thickness]=shapes[dna.form];
   for(let tail=0;tail<dna.tails;tail++) {
@@ -399,6 +410,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         return [Math.sign(side)*(1.35+width*dna.spread*spread),
           reach+(outer?0:-3)*spread,19.5+(outer?8:9)*arch+(outer?14:20)*spread];
       }
+      if(ajax) return [0,reach,19.5+lift*t*t*(3-2*t)];
       if(pandan) return [0,reach,19.5-4.4*arch+lift*t*t];
       if(bracken) {
         const sweep=Math.sin(.5*Math.PI*t);
@@ -433,7 +445,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         const axis=radial.map((v,k)=>v*x+upAxis[k]*up);
         const n=axis.map((v,k)=>(v-slope*tangent[k])/Math.hypot(1,slope));
         const veinAngle=angle-crownAngle-Math.sign(side)*.30*Math.sin(4*t);
-        const streak=bracken ? clamp(1-Math.abs(t-.885)*10)*Math.abs(up)**3 : dna.form==='plume'
+        const streak=ajax?0:bracken ? clamp(1-Math.abs(t-.885)*10)*Math.abs(up)**3 : dna.form==='plume'
           ? Math.sin(Math.PI*clamp((t-.22)/.78))**.88*Math.exp(-12*(1-Math.cos(veinAngle)))
           : clamp(1-Math.abs(t-.77)*6.2)*
           (dna.form==='filament'?1:Math.max(0,x*side+.38*up)**3);
@@ -452,6 +464,34 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     }
     // Bracken's soft shaft ends where the first scales cover the skin.
     coatPatches.push({start:coatStart,end:bracken?coatStart+21*sides*6:indices.length,tail:true});
+    if(ajax) {
+      // Overlapping tapered locks share one dock and its skin weights.
+      // Length and curvature vary around the bundle to break up the hem.
+      for(let lock=0;lock<34;lock++) {
+        const angle=lock*2.39996+dna.phase, offset=.5+.5*Math.sin(lock*4.17);
+        const base=values[0].length/3, segments=12;
+        for(let k=0;k<=segments;k++) {
+          const t=k/segments, sweep=Math.sin(Math.PI*t);
+          const u=t*(.88+.12*offset), axis=center(u);
+          const drift=Math.sin(angle+t*.82);
+          const x=axis[0]+drift*(.95+2.2*sweep+1.55*t);
+          const y=axis[1]+t*t*(3+4*offset);
+          const z=axis[2]+Math.cos(angle+t*.82)*(1.1+2*sweep)-t*t*(1+2*offset);
+          const width=(.21+.50*sweep+.54*t)*(1-t**4);
+          const w=u*u*(3-2*u), tipLight=.11+.20*offset;
+          for(const side of [-1,0,1]) {
+            const glow=k===8 && lock%6===0 && side===0;
+            const c=glow?dna.lumen:mix(dna.coat,dna.bib,tipLight*(side===0?1.3:.64)+.11*t);
+            vertex([x+side*width,y,z+width*(1-Math.abs(side))*.65],[side*.52,0,.85],
+              [1-w,w,0,0],[31,32,0,0],c,glow?.5:1);
+          }
+          if(k) for(let e=0;e<2;e++) {
+            const i=base+3*k+e;
+            indices.push(i-3,i,i-2,i-2,i,i+1);
+          }
+        }
+      }
+    }
     if(bracken) {
       // Build staggered shields on the curved pod itself. Each point borrows
       // the underlying ring's skin weights, including through a tail beat.
@@ -525,7 +565,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     const orbit=pandan?skullSurface(orbitY,orbitZ):0;
     const eyeBase=values[0].length/3, facets=14;
     if(furred) eye[1]-=.48;
-    const iris=furred?dna.lumen:mix(dna.bib,dna.lumen,.34);
+    const iris=ajax?[.75,.39,.055]:furred?dna.lumen:mix(dna.bib,dna.lumen,.34);
     const layers=[[1,.012,mix(dna.coat,dark,.66)],[.82,.12,iris],[.47,.21,dark],[0,.23,dark]];
     for(let layer=0;layer<layers.length;layer++) {
       const [radius,rise,pigment]=layers[layer];
@@ -549,7 +589,14 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         }
       }
     }
-    if(furred && !pandan) {
+    if(ajax) {
+      for(let i=0;i<5;i++) {
+        const y=eye[1]+.45+.38*i,z=eye[2]+.27+.10*i;
+        const x=side*(skullSurface(y,z)+.10);
+        lock([x,y,z],[x+side*.07,y+.21,z+.06],.10,.12,8,dna.lumen,.5);
+      }
+    }
+    if(furred && !pandan && !ajax) {
       // A tapered sweep of guard hairs follows the skull above each lid.
       for(let i=0;i<11;i++) {
         const t=i/10, y=eye[1]-.79+1.55*t;
@@ -648,7 +695,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     }
     contactIndices.push(...indices.slice(start));
   }
-  if(furred) addTarnidCoat(values,indices,coatPatches,dna.seed,vertex,pandan?pandanBackColor:null);
+  if(furred) addTarnidCoat(values,indices,coatPatches,dna.seed,vertex,pandan?pandanBackColor:null,ajax?.68:1);
   return {arrays:[...typed(values),Uint8Array.from(groom)],indices,contactIndices,jawHinge:hinge.map(v=>v*.001)};
 }
 
@@ -657,7 +704,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
 export function poseFan(matrices,dna,time,base,gesture,swim) {
   base.set(matrices[31]);
   const stream=dna.form==='plume'?swim:0;
-  const pitch=-.66*stream, cp=Math.cos(pitch),sp=Math.sin(pitch);
+  const pitch=dna.form==='streamer'?.30*swim:-.66*stream, cp=Math.cos(pitch),sp=Math.sin(pitch);
   for(let i=0;i<dna.tails;i++) {
     const wave=gesture.voice.swing*gesture.wagWeight*Math.sin(gesture.wagPhase-i*gesture.voice.lag);
     const angle=.105*Math.sin(time*2.3+i*1.7+dna.phase)+wave, c=Math.cos(angle),s=Math.sin(angle);

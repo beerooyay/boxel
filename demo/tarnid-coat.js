@@ -1,6 +1,6 @@
 // Small, opaque guard-hair tufts. Sample the finished skin once, then carry
 // its blended bone weights so the groom follows a stride or a spreading fan.
-export function addTarnidCoat(values, indices, patches, seed, vertex, pandanBackColor=null) {
+export function addTarnidCoat(values, indices, patches, seed, vertex, pandanBackColor=null, bodyLengthScale=1) {
   const [positions, normals, weights, joints, colours] = values;
   let state = (seed ^ 0x7621bcad) >>> 0;
   function random() {
@@ -53,7 +53,7 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, pandanBack
         // to grade the short dark guard hairs into the fuller tail groom.
         const baseWeight=tail?ids.reduce((sum,id,i)=>sum+bary[i]*weights[id*4],0):0;
         const rootMix=baseWeight**5;
-        const length=(tail ? 2.8-.95*rootMix : coatLength+(.45+.85*saturate((z-3)/6))*leg+1.20*neck)*(.62+random()*.72);
+        const length=(tail ? 2.8-.95*rootMix : bodyLengthScale*coatLength+(.45+.85*saturate((z-3)/6))*leg+1.20*neck)*(.62+random()*.72);
         const width=length*(tail?.11+.07*random():.046+.040*random())*(1-.30*neck-.15*leg);
         const tone=tail?.90+random()*(1.12-.68*rootMix):.76+random()*.77;
         const pigment=pandanBody && y>-16 && z>18 ? pandanBackColor(x,y,z) : [0,1,2].map(k=>sample(colours,4,k)/65535);

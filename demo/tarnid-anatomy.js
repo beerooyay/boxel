@@ -6,7 +6,7 @@ const trunks = {
   burrower:  { shoulder:.30, haunch:.42, withers:.6, belly:1.65, tuck:.03, rump:3.8, neckSet:1.8 },
   furnace:   { shoulder:.51, haunch:.22, withers:2.4, belly:2.25, tuck:.12, stance:1.35 },
   glider:    { shoulder:.02, haunch:.19, withers:.05, belly:.52, tuck:.35 },
-  swimmer:   { shoulder:.03, haunch:.04, withers:-.65, belly:.72, tuck:.12 },
+  stalker:   { shoulder:.21, haunch:.34, withers:.78, belly:.40, tuck:2.35 },
 };
 const skulls = {
   wedge: { cheek:.11, bridge:.04, crown:.35, drop:.1 },

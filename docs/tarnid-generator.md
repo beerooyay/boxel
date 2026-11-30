@@ -15,7 +15,7 @@ Use the class codex as the anatomy reference and the Tarn art guidance as an aut
 | Flicker | Long ears and nine narrow, amber-lit filaments |
 | Snowcap | Dense pale ruff, single brush and frosted paws |
 | Tumbra | Low, broad body with a six-tail stabilizing crown |
-| Reedwake | Smooth dark coat, short ears and five trailing strands |
+| Ajax | Tucked feline waist, wolf-like legs, swept ears and one long horsehair tail |
 
 Four and two are explicit codex counts for Rivergale and Bracken. Counts for unspecified fans and strands are prototype art choices.
 
@@ -33,7 +33,7 @@ For another member of an existing body type, add its family record to `demo/tarn
 
 Use Talk (Y) or Wag (U) while playing, or tap either action in the field menu. Both are short visual gestures that layer over the current gait. The generated lower jaw has its own skin slot and the upper muzzle stays attached to the head. Each family has a syllable cadence, head lift, tail beat and wave delay. These are authored interpretations of the codex organs. Talk has no audio or dialogue.
 
-The eight share the fox asset’s Idle, Walk, Gallop and Gallop_Jump clips. The stock animal models also contain Eating. The tails, jaw and social motion are generated locally. Bracken’s weighted tips arch and drop, Flicker and Tumbra fold forward, and Reedwake carries its body higher on its legs.
+The eight share the fox asset’s Idle, Walk, Gallop and Gallop_Jump clips. The stock animal models also contain Eating. The tails, jaw and social motion are generated locally. Bracken’s weighted tips arch and drop, Flicker and Tumbra fold forward, and Ajax carries its body higher on its legs.
 
 ## Shape and coat
 

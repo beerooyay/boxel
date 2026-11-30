@@ -3793,7 +3793,10 @@ function strike(r = stormRng, at = null) {
 const player = { x: START[0], z: START[1], y: 0, yaw: GRASS_LAB ? 0.05 : -0.27, pitch: GRASS_LAB ? 0.06 : 0.18, vx: 0, vz: 0, vy: 0, grounded: true, onStone: false, swimming: false, scrambling: false, stroke: 0, flight: 0, stride: 0, bob: 0, foot: 1, wet: 0 };
 player.y = H(player.x, player.z);
 function readPreference(key) {
-  try { return localStorage.getItem('tarn.' + key); } catch { return null; }
+  try {
+    const value=localStorage.getItem('tarn.' + key);
+    return value===null && key==='individual.Ajax' ? localStorage.getItem('tarn.individual.Reedwake') : value;
+  } catch { return null; }
 }
 function savePreference(key, value) {
   try { localStorage.setItem('tarn.' + key, value); } catch { /* Play for this session. */ }

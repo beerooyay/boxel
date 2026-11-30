@@ -11,7 +11,8 @@ export const animals = [
 export const playableAnimals = [...tarnids,...animals];
 
 export function animalById(id) {
-  return playableAnimals.find(animal => animal.id === id);
+  const currentId=id==='Reedwake'?'Ajax':id;
+  return playableAnimals.find(animal => animal.id === currentId);
 }
 
 export const primaryAnimal = animalById('Rivergale');
