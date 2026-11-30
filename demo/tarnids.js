@@ -38,7 +38,7 @@ export function individual(family,seed=0) {
 }
 
 const surfaces = {
-  plume: {ruff:1,claw:.72,height:1}, mineral:{ruff:.8,claw:.85,height:1.10}, heavy:{ruff:.65,claw:1.25,height:1.00},
+  plume: {ruff:1,claw:.72,height:1.03}, mineral:{ruff:.8,claw:.85,height:1.10}, heavy:{ruff:.65,claw:1.25,height:1.00},
   sail:{ruff:.36,claw:.56,height:.88}, filament:{ruff:.24,claw:.64,height:1.04}, brush:{ruff:1.12,claw:.72,height:.89},
   brace:{ruff:.28,claw:1.32,height:.76}, streamer:{ruff:0,claw:.82,height:1.06}
 };
@@ -785,11 +785,14 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
           : [side*(skullSurface(y,z)+rise*(furred?.57:1)+.035),y,z];
         // The clear dome bulges towards the viewer, independently of the
         // pigment plane below. U runs from the nose towards the outer corner.
+        // These four portraits carry the soft pupil boundary in the dome's rings.
+        const portraitColor=layer===0?mix(dna.coat,dark,.66):
+          layer===1?mix(iris,dark,.18+.72*clamp(up/.82)):dark;
         const id=vertex(p,[side*(.86+.39*along),-.62+.64*along,.09+1.06*up],
-          [1,0,0,0],[8,0,0,0],iris,CORNEA);
+          [1,0,0,0],[8,0,0,0],furred?portraitColor:iris,CORNEA);
         groom[3*id]=Math.round(127.5*(1+along*span));
         groom[3*id+1]=Math.round(127.5*(1+up));
-        groom[3*id+2]=Math.round(255*(ajax?.48:rivergale?.67:pandan?.95:.85));
+        groom[3*id+2]=furred?0:217;
         if(!radius) {
           const rim=id-facets;
           for(let a=0;a<facets;a++) indices.push(rim+a,rim+(a+1)%facets,id);
@@ -801,7 +804,8 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     }
     if(ajax) {
       for(let i=0;i<5;i++) {
-        const y=eye[1]+.45+.38*i,z=eye[2]+.27+.10*i;
+        const t=i/4, y=eye[1]-.15+2.15*t;
+        const z=eye[2]+.10+.40*t+.38*Math.sin(Math.PI*t);
         const x=side*(skullSurface(y,z)+.10);
         lock([x,y,z],[x+side*.07,y+.21,z+.06],.10,.12,8,dna.lumen,.5);
       }

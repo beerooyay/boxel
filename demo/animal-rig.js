@@ -196,6 +196,9 @@ void main() {
     // The long horsehair locks have continuous shafts with distinct loose ends.
     vec2 fibre=coatFibre(vHair,true);
     pigment*=.65+.79*fibre.g/max(.15,fibre.r);
+  } else if (eye && vHair.z<.01) {
+    float tissue=texture(uFibreAtlas,vec3(vHair.xy,4.)).r;
+    pigment*=.84+.32*tissue;
   } else if (eye) {
     vec2 uv=2.*vHair.xy-1.;
     float radius=length(uv), aa=clamp(fwidth(radius),.018,.20);
