@@ -13,7 +13,7 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, maskedFace
   const saturate=x=>Math.max(0,Math.min(1,x));
   function pandanRegions(y,z) {
     const leg=saturate((13-z)/4)*saturate((z-1.25)/2);
-    const neck=Math.exp(-((y+15.6)**2)/14)*saturate((z-10)/4);
+    const neck=Math.exp(-((y+17.1)**2)/19)*saturate((z-10)/4);
     return [leg,neck];
   }
   for (const {start,end,tail} of patches) {
@@ -25,7 +25,7 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, maskedFace
       let density=tail ? .61 : .76;
       if(pandanBody) {
         const [leg,neck]=pandanRegions(pts.reduce((s,p)=>s+p[1],0)/3,pts.reduce((s,p)=>s+p[2],0)/3);
-        density+=1.35*leg+1.1*neck;
+        density+=1.35*leg+2.0*neck;
       }
       const count=Math.hypot(...cross(...edges))*density;
       for (let n=Math.floor(count+random()); n>0; n--) {
@@ -41,7 +41,8 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, maskedFace
         const lay=face ? [x*.48,1,-.85] : tail ? [x,y-8,z-19.5] : [x*(.035+.12*ruff),1,-.4-1.3*ruff];
         const [leg,neck]=pandanBody?pandanRegions(y,z):[0,0];
         lay[1]*=1-.64*leg;
-        lay[2]-=2.7*leg+1.15*neck;
+        lay[1]+=.82*neck;
+        lay[2]-=2.7*leg+.52*neck;
         const alongNormal=lay.reduce((sum,x,k)=>sum+x*normal[k],0);
         const direction=unit(lay.map((x,k)=>x-normal[k]*alongNormal));
         const side=unit(cross(normal,direction));
@@ -52,8 +53,8 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, maskedFace
         // to grade the short dark guard hairs into the fuller tail groom.
         const baseWeight=tail?ids.reduce((sum,id,i)=>sum+bary[i]*weights[id*4],0):0;
         const rootMix=baseWeight**5;
-        const length=(tail ? 2.8-.95*rootMix : coatLength+1.35*leg+1.65*neck)*(.62+random()*.72);
-        const width=length*(tail?.11+.07*random():.046+.040*random());
+        const length=(tail ? 2.8-.95*rootMix : coatLength+(.45+.85*saturate((z-3)/6))*leg+1.20*neck)*(.62+random()*.72);
+        const width=length*(tail?.11+.07*random():.046+.040*random())*(1-.30*neck-.15*leg);
         const tone=tail?.90+random()*(1.12-.68*rootMix):.76+random()*.77;
         const color=[0,1,2].map(k=>sample(colours,4,k)/65535*tone);
         // Neighboring guard hairs catch a narrow, warm highlight along each lock.

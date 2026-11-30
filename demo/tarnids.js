@@ -100,9 +100,11 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     const side=Math.sign(x), front=y<0;
     const bulk=clamp((11-z)/4), foot=clamp((3-z)/2);
     const axisX=side*(front?3.16:3.38);
+    // Leave a visible wrist between the forearm muscle and the pad.
+    const muscle=Math.exp(-((z-(front?7.1:8.4))**2)/(front?12:18));
     const ankleY=front?-11+clamp(z/7)*1.8:9.7+clamp(z/5)*1.25;
-    return [axisX+side*1.16*bulk+(x-axisX)*(1+1.00*bulk+.27*foot),
-      ankleY+(y-ankleY)*(1+.37*bulk),z*(1+.16*foot)];
+    return [axisX+side*1.16*bulk+(x-axisX)*(1+bulk+.27*foot+.83*muscle),
+      ankleY+(y-ankleY)*(1+.37*bulk+.52*muscle),z*(1+.16*foot)];
   }
   const neckRim=new Map();
   for(const {primitive} of parts) {
@@ -122,8 +124,15 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       // mandible begins. The closed mouth retains its tapered silhouette.
       p[2]+=clamp((-y-21)/3)*Math.max(0,19.15-z)*.76;
       sculpt(p,[x,y,z],shape);
-      if(pandan && z<11) {
-        const leg=pandanLeg(x,y,z), blend=clamp((11-z)/3);
+      if(pandan) {
+        // Ease the throat into the ribcage and raise the shoulder crest.
+        const throat=Math.exp(-((y+15.4)**2)/11)*clamp((z-10)/4);
+        const shoulder=Math.exp(-((y+9.9)**2)/13)*clamp((z-14)/6);
+        p[0]*=1-.17*throat+.13*shoulder;
+        p[2]+=1.3*throat*clamp((20-z)/4)+1.8*shoulder;
+      }
+      if(pandan && z<12) {
+        const leg=pandanLeg(x,y,z), blend=clamp((12-z)/3);
         for(let k=0;k<3;k++) p[k]+=(leg[k]-p[k])*blend;
       }
       if(roundEars && z>22 && head>.9) {
