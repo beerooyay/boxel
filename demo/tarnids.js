@@ -756,7 +756,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     }
     contactIndices.push(...indices.slice(start));
   }
-  if(furred) addTarnidCoat(values,indices,coatPatches,dna.seed,vertex,pandan?pandanBackColor:null,ajax?.68:1);
+  if(furred) addTarnidCoat(values,indices,coatPatches,dna.seed,vertex,dna.form,pandan?pandanBackColor:null);
   if(ajax) {
     // Add length between the girdles. Carry the entire hindquarter, groom
     // and tail with the pelvis, keeping the head and jaw hinge together.
