@@ -1,3 +1,4 @@
+import { outletAt, outletBed } from './lake-outlets.js';
 // Shared by terrain generation, water rendering, placement and wading. All distances are metres.
 const smooth = (a, b, x) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -72,6 +73,22 @@ export const valleyWalks = {
     [23.6,6.2,22.1], [22,3.4,22.25], [22,archCrestOffset(22),22.25],
   ].map(([along, across, y])=>[...archPoint(along,across),y])],
 };
+// Survey the low routes along the existing ground. The crossing uses the
+// gravel ford, so cutting a flat tread here would dam the original river.
+export const falls = { lip: -46.6, reach: 1.55, halfWidth: 1.76 };
+const poolZ = falls.lip+3.45;
+const fallsBank = [riverX(poolZ)+3.45, poolZ];
+const fordBank = [riverX(-25)+4.4, -25];
+export const approachWalks = {
+  terrace: [shoreWalk[3], [19.3,29], valleyWalks.terrace[0].slice(0,2)],
+  ford: [shoreWalk.at(-1), [17,-15], [13,-18], [7,-22], [2,-24.5], fordBank,
+    [riverX(-25),-25], [-8.8,-25], [-11,-24], trail[0].slice(0,2)],
+  falls: [fordBank, ...[-28,-31,-34,-37].map(z=>[riverX(z)+4.4,z]),
+    [riverX(-40)+3.65,-40], fallsBank],
+  westBank: [trail[0].slice(0,2), [-13,-27], [-12,-31], [-11,-38],
+    [-13,-45], rangeWalks.headwaters[0].slice(0,2)],
+};
+
 // Low, clear pockets beside the tread. The last two values describe a seat's
 // long and short axes of its level centre and gently blended shoulders.
 export const overlooks = [
@@ -111,7 +128,8 @@ function restSurface(x, z, base, cover) {
   return base;
 }
 const trailBins = new Map();
-for (const points of [trail, ...Object.values(valleyWalks), ...Object.values(rangeWalks), shoreWalk]) {
+export const groundTrails = [trail, ...Object.values(valleyWalks), ...Object.values(rangeWalks), shoreWalk, ...Object.values(approachWalks)];
+for (const points of groundTrails) {
   for (let i = 1; i < points.length; i++) {
     const [x, z, y] = points[i - 1], [bx, bz, by] = points[i], dx = bx - x, dz = bz - z;
     const segment = { x, z, dx, dz, y, dy: y === undefined ? 0 : by - y, length2: dx * dx + dz * dz };
@@ -186,8 +204,6 @@ export function riverX(z) {
 function riverDistance(x, z) {
   return Math.hypot(x - riverX(Math.max(spring.z, Math.min(-8, z))), Math.max(0, spring.z - z, z + 8));
 }
-// At the bedrock lip the upper channel spills forward of the cut face.
-export const falls = { lip: -46.6, reach: 1.55, halfWidth: 1.76 };
 function channelGrade(z) {
   return Math.min(spring.level, Math.max(0,-z-12)*0.055 + 1.15*(1-smooth(-49,-44,z)) + 0.65*smooth(65,82,-z));
 }
@@ -203,7 +219,24 @@ export function riverLevel(z) {
 export function riverFlow(z, level) {
   return smooth(0.02, 0.65, level) * smooth(spring.z + 10, spring.z + 20, z);
 }
+// Scaled downstream direction used by the wet grid, visible ripples and swimmers.
+export function riverCurrent(x,z,level,out) {
+  const outlet=outletAt(x,z);
+  if(outlet) {
+    out[0]=outlet.dx; out[1]=outlet.dz;
+  } else {
+    const speed=riverFlow(z,level);
+    out[0]=out[1]=0;
+    if(speed>0) {
+      const dx=(riverX(z+.12)-riverX(z-.12))/.24;
+      out[1]=speed/Math.hypot(1,dx); out[0]=dx*out[1];
+    }
+  }
+  return out;
+}
 export function waterLevel(x, z, shapedBanks=true) {
+  const outlet=shapedBanks && outletAt(x,z);
+  if(outlet) return outlet.level*(1-smooth(outlet.width+1,outlet.width+7,outlet.d));
   if (z < -80 && z > -120 && x > -45 && x < 10 && springRadius(x, z) < 1.40) return spring.level;
   if (x < -26 || x > 8 || z < spring.z || z > -8) return 0;
   if (riverDistance(x,z) >= (shapedBanks ? 5.45 : 3.6)) return 0;
@@ -253,6 +286,8 @@ export function terrainHeight(x, z, base, shapedBanks=true) {
     // clearing is the destination and gets the final, level cut.
     if (edge > 56) base = restSurface(x,z,base,false);
     base = gradeWalks(x,z,base);
+    const outlet=shapedBanks && outletAt(x,z);
+    if(outlet) base=outletBed(outlet,base,trailDistance(x,z));
     if (edge <= 56) base = restSurface(x,z,base,false);
   }
   if (x < -49 || x > 13 || z < -122 || z > -4) return base;

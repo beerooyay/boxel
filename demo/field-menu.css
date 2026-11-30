@@ -102,7 +102,7 @@
 #fieldMenu .weather-settings { grid-template-columns: repeat(3,minmax(0,1fr)); }
 #fieldMenu .display-settings { grid-template-columns: minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr); }
 #fieldMenu legend { padding: 0 10px 0 0; color: var(--glow); font: 650 .72rem/1.4 var(--body); letter-spacing: .13em; text-transform: uppercase; }
-#fieldMenu button, #animalChoice, #capture-library button, #capture-library a {
+#fieldMenu button, :is(#animalChoice,#fieldDestination), #capture-library button, #capture-library a {
   background: var(--slate); color: var(--ink); border: 1px solid var(--line); min-width: 0; border-radius: 2px 2px 6px 2px;
   padding: 7px 11px; font: 550 .88rem/1.15 var(--body); cursor: pointer;
 }
@@ -111,13 +111,13 @@
 #fieldMenu button:not(:disabled):hover, #capture-library :is(button:not(:disabled),a):hover { border-color: var(--glow); }
 #fieldMenu button:disabled, #capture-library button:disabled { color: var(--dim); border-color: #3a4755; cursor: default; }
 #fieldMenu button { min-height: 38px; font-variant-numeric: tabular-nums; }
-#fieldMenu button, #animalChoice, #fieldMenu summary { scroll-margin-block: 84px 8px; }
+#fieldMenu button, :is(#animalChoice,#fieldDestination), #fieldMenu summary { scroll-margin-block: 84px 8px; }
 .settings-row { min-width: 0; display: grid; grid-template-columns: 4.1rem minmax(0,1fr); align-items: center; gap: 6px; }
 .animal-row { grid-template-columns: 4.1rem minmax(0,1fr) 5rem; }
 #animalGestures[hidden] { display: grid !important; visibility: hidden; }
 .camera-options, #animalGestures > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; }
 .settings-row > label, .settings-row > span { color: var(--dim); font-size: .86rem; }
-#animalChoice {
+:is(#animalChoice,#fieldDestination) {
   width: 100%; box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 38px; font-size: 1rem; appearance: none;
   padding-right: 28px;
   background-image: linear-gradient(45deg,transparent 50%,var(--glow) 50%),linear-gradient(135deg,var(--glow) 50%,transparent 50%);
@@ -165,7 +165,7 @@
   .departure { margin-top: 16px; }
 }
 @media (pointer: coarse) {
-  #fieldMenu button, #fieldMenu #menuClose, #animalChoice, #capture-library button, #capture-library a { min-height: 44px; }
+  #fieldMenu button, #fieldMenu #menuClose, :is(#animalChoice,#fieldDestination), #capture-library button, #capture-library a { min-height: 44px; }
 }
 @media (max-height: 480px) and (orientation: landscape) {
   #intro { padding: max(21px,env(safe-area-inset-top)) max(26px,env(safe-area-inset-right)) max(22px,env(safe-area-inset-bottom)) max(26px,env(safe-area-inset-left)); }
@@ -220,7 +220,6 @@ body:has(#fieldMenu[open]) #pad, body:has(#hud:not([hidden])) #fieldTask { displ
 .survey-track .visited { background: var(--glow); }
 #fieldMap { right: var(--field-right); top: var(--field-top); width: clamp(80px,8.8vw,124px); height: clamp(80px,8.8vw,124px); margin: 0; border-radius: 50%; border: 1px solid #a8dce9bd; background: #1b222be8; box-shadow: 0 1px 6px #101318b3, inset 0 0 0 3px var(--void); }
 #fieldChart { display: block; width: 100%; height: 100%; border-radius: inherit; }
-.map-north { position: absolute; top: -6px; left: 50%; transform: translateX(-50%); padding: 0 2px; color: var(--ink); font: 700 9px/1 var(--mono); }
 #fieldAnimal { bottom: var(--field-bottom); left: var(--field-x); width: 9.6rem; box-sizing: border-box; display: flex; gap: 11px; align-items: center; padding: 3px 6px 3px 3px; background: #101318b5; }
 .animal-medallion { width: 32px; height: 32px; margin: 4px; transform: rotate(45deg); border: 1px solid var(--field-mark); box-shadow: inset 0 0 0 2px #1b222b, inset 0 0 0 3px #a8dce94d,0 1px 4px #10131899; background: #1b222bd4; display: grid; place-items: center; }
 .animal-medallion svg { width: 25px; height: 25px; transform: rotate(-45deg); fill: none; stroke: var(--field-mark); stroke-width: 1.35; stroke-linejoin: round; }
@@ -264,3 +263,5 @@ body:has(#fieldMenu[open]) #pad, body:has(#hud:not([hidden])) #fieldTask { displ
 @media (max-height: 480px) and (orientation: landscape) {
   .touch #fieldAnimal { bottom: var(--field-bottom); left: calc(var(--field-x) + 134px); }
 }
+
+.destination-row { grid-column: 1/-1; }

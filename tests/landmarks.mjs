@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { crestWalk, hollowArch, inRestArea, overlooks, rangeWalks, riverFlow, riverX, shoreWalk, spring, terrainHeight, trail, trailCover, trailDistance, valleyWalks, waterLevel } from '../demo/landmarks.js';
+import { approachWalks, crestWalk, groundTrails, hollowArch, inRestArea, overlooks, rangeWalks, riverFlow, riverX, shoreWalk, spring, terrainHeight, trail, trailCover, trailDistance, valleyWalks, waterLevel } from '../demo/landmarks.js';
 import { createRidgeArch } from '../demo/ridge-landmark.js';
 
 test('the full tread of every valley walk survives spatial bin boundaries', () => {
-  for (const route of [trail, ...Object.values(valleyWalks), ...Object.values(rangeWalks), shoreWalk]) {
+  for (const route of groundTrails) {
     for (let i = 1; i < route.length; i++) {
       const [x, z] = route[i - 1], dx = route[i][0] - x, dz = route[i][1] - z;
       const length = Math.hypot(dx, dz), steps = Math.ceil(length / 0.25);
@@ -15,6 +15,24 @@ test('the full tread of every valley walk survives spatial bin boundaries', () =
       }
     }
   }
+});
+
+test('all marked walks connect to the shore at shared junctions', () => {
+  const key=([x,z]) => [x,z].join(',');
+  const walks=[...groundTrails,crestWalk], visited=new Set([key(shoreWalk[1])]);
+  const pending=new Set(walks);
+  for (let size=-1; pending.size && size!==pending.size;) {
+    size=pending.size;
+    for (const walk of pending) {
+      if (!walk.some(p=>visited.has(key(p)))) continue;
+      for (const p of walk) visited.add(key(p));
+      pending.delete(walk);
+    }
+  }
+  assert.equal(pending.size,0,'an inked trail is disconnected from the trail network');
+  const ford=approachWalks.ford.find(([x,z])=>z===-25 && x===riverX(z));
+  assert.ok(ford);
+  assert.ok(waterLevel(...ford)-terrainHeight(...ford,2)<.4);
 });
 
 test('the shore track follows the bank and joins the shelf beneath the arch', () => {
@@ -29,6 +47,17 @@ test('the shore track follows the bank and joins the shelf beneath the arch', ()
     const span = arch.spanAt(cx,cz+offset);
     assert.ok(span.bottom > ground(cx,cz+offset)+4);
     assert.ok(span.top > span.bottom);
+  }
+});
+
+test('the arch leaves the falls channel and both gravel banks clear', () => {
+  const arch = createRidgeArch((x,z) => terrainHeight(x,z,6));
+  // The shaped channel extends 5.45 m from its centre. Keep another metre
+  // clear so an animal walking the bank cannot catch the toes of the arch.
+  for (let z=-49; z<=-22; z+=0.25) {
+    for (let lane=-6.5; lane<=6.5; lane+=0.25) {
+      assert.equal(arch.spanAt(riverX(z)+lane,z),null,`rock in the river corridor at ${lane}, ${z}`);
+    }
   }
 });
 

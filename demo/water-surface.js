@@ -3,7 +3,7 @@
 const TILE = 16;
 const DT = 1 / 30;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-export const basinGrid = { x0: -58, z0: -122, step: 0.24, width: 432, height: 736 };
+export const basinGrid = { x0: -84, z0: -122, step: 0.24, width: 544, height: 880 };
 
 export function createWaterSurface(grid, bedAt) {
   const { x0, z0, width, height, step } = grid;

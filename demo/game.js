@@ -3,6 +3,7 @@ import { basinGrid, createWaterSurface, waterTexture, waterSurfaceGLSL } from '.
 import { createSwimWake, swimmerWakeGLSL } from './swim-wake.js';
 import { advanceFlight, jumpDuration, requestJump, steerFox } from './fox-motion.js';
 import { foxController } from './gamepad.js';
+import { amberStones, clearingAt, fieldActivities, fieldSpecimens } from './field-sites.js';
 import { createFieldHud } from './field-hud.js';
 import { bladeStateGLSL, solveGLSL, stampGLSL, knotsFragment, stampFragment, createBladeContact } from './blade-contact.js';
 import { contactVolume, contactGLSL } from './fox-contact.js';
@@ -42,7 +43,8 @@ import { animalShade, createAnimalShadow, createShadows } from './shadows.js';
 // that can still matter exist. The renderer sees the map through one R8 texture per field and
 // re-uploads exactly the blocks the engine holds, clearing the ones it lets go.
 
-import { WORLD_HALF, VALLEY_HALF, archCrestOffset, archLookout, archPoint, archStrike, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverFlow, waterLevel } from './landmarks.js';
+import { lakeOutlets, outletAt, outletPoint } from './lake-outlets.js';
+import { WORLD_HALF, VALLEY_HALF, archCrestOffset, archLookout, archPoint, archStrike, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverCurrent, waterLevel } from './landmarks.js';
 import { createRidgeArch } from './ridge-landmark.js';
 import { companionWorlds, oceanAtlasFragment, skyBodies } from './worlds.js';
 import { load } from '../ffi/boxel.js';
@@ -341,6 +343,12 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3. - 2.
   return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y); }
 `;
 const COMMON = WAVES + valleyAir + valueNoiseGLSL + `
+uniform vec4 uPracticeWave;
+vec3 practiceLight(vec2 point){
+  if(uPracticeWave.w<=0.) return vec3(0.);
+  float delta=abs(length(point-uPracticeWave.xy)-uPracticeWave.z);
+  return vec3(1.8,.58,.12)*(1.-smoothstep(.05,.31,delta))*uPracticeWave.w;
+}
 uniform vec3 uSunDir, uSunCol, uCloudTint;
 uniform mat3 uSky;
 uniform samplerCube uMilky;
@@ -1201,7 +1209,7 @@ void main(){
     }
     col*=(1.-belly)*(1.-.63*contact*uFoxShadow.w);
   }
-  o = vec4(tonemap(col * vAir.a + vAir.rgb), 0.);
+  o = vec4(tonemap((col+practiceLight(vWP.xz))*vAir.a + vAir.rgb), 0.);
 }`);
 
 const ROCK = program(WORLD_VS + `
@@ -1692,6 +1700,7 @@ void main(){
   }
   // Sky reflection on the exposed blade faces follows the crest across the stand.
   lit += tip * ambient(normalize(vN)) * (0.72 * max(vGA.w, 0.) * y * (1. - uNight));
+  lit+=practiceLight(vWP.xz);
 #ifdef GRASS_LAB
   lit = mix(lit, vec3(0.14, 0.92, 0.72), max(0.,vContact));
   lit = mix(lit, vec3(1., 0.55, 0.10), max(0.,-vContact));
@@ -1841,15 +1850,15 @@ void main(){
 const cascade = createWaterfall(gl,program,WORLD_VS,vao);
 const waterVertex = WORLD_VS + `
 layout(location=0) in vec2 aXZ;
-layout(location=1) in vec3 aWater;
-layout(location=2) in vec2 aBedSlope; out vec3 vWP; out float vDepth, vWave, vFlow, vGust; out vec2 vBedSlope;
+layout(location=1) in vec4 aWater;
+layout(location=2) in vec2 aBedSlope; out vec3 vWP; out float vDepth, vWave, vGust; out vec2 vCurrent; out vec2 vBedSlope;
 void main(){
   vGust=max(0.,windWave(aXZ)*uWind); vBedSlope=aBedSlope;
   vWave = waterWave(aXZ, uTime).x + waterCrests(aXZ, aWater.y, aBedSlope, uTime, vGust).x + surfaceAt(aXZ).x;
-  vWP = vec3(aXZ.x, aWater.x + vWave, aXZ.y); vDepth = aWater.y; vFlow = aWater.z; gl_Position = project(vWP);
+  vWP = vec3(aXZ.x, aWater.x + vWave, aXZ.y); vDepth = aWater.y; vCurrent = aWater.zw; gl_Position = project(vWP);
 }`;
 const waterFragment = plungeGLSL + `uniform sampler2D uRefl, uUnder; uniform vec2 uRes, uRightXZ; uniform float uMirrorLevel;
-in vec3 vWP; in float vDepth, vWave, vFlow, vGust; in vec2 vBedSlope; out vec4 o;
+in vec3 vWP; in float vDepth, vWave, vGust; in vec2 vCurrent; in vec2 vBedSlope; out vec4 o;
 // A cell schedules impacts. A new event can land anywhere in it, and its wave
 // crosses the boundary. The largest wave travels less than half a cell, so only
 // the current cell and the three neighbours in the nearest quadrant can reach p.
@@ -1916,7 +1925,7 @@ void main(){
   float level = vWP.y - vWave;
   if (p.y > ${falls.lip-0.5} && p.y < ${falls.lip+0.95}
       && level > ${(riverLevel(falls.lip+falls.reach)+0.03).toFixed(3)} && level < ${(riverLevel(falls.lip)-0.035).toFixed(3)}) discard;
-  float stream = vFlow;
+  float stream = length(vCurrent);
   float pixelMetres = max(length(dFdx(p)), length(dFdy(p)));
   vec2 rain = vec2(0.);
   if (uStorm > 0.005 && pixelMetres < 0.065)
@@ -1925,13 +1934,11 @@ void main(){
   vec4 front=waterCrests(p,vDepth,vBedSlope,uTime,vGust);
   float clearLake = (1.-uNight)*(1.-uStorm)*(1.-stream);
   vec2 g = waveGrad(p, pixelMetres, clearLake) + rain + disturbance.yz + front.yz;
-  // This cross-stream coordinate follows the same bends as the wet grid.
-  vec2 downstream = normalize(vec2(0.442*cos(p.y*0.13)+0.406*cos(p.y*0.29+0.8),1.));
+  vec2 downstream = stream>0.0001 ? vCurrent/stream : vec2(0.,1.);
   float currentCap=0.;
   if (stream>0.) {
-    float bendX=-5.+3.4*sin(p.y*0.13)+1.4*sin(p.y*0.29+0.8);
-    float lane=p.x-mix(bendX,-18.,smoothstep(66.,100.,-p.y));
-    float flow=p.y*3.3-uTime*2.2+vnoise(vec2(lane*1.3,p.y*1.3-uTime*0.78))*3.8;
+    // Both the southern channels and the west outlet advance along z-x.
+    float flow=(p.y-p.x)*3.0-uTime*2.2+vnoise(p*1.3-downstream*uTime*0.78)*3.8;
     g+=stream*(downstream*0.028*cos(flow)+vec2(downstream.y,-downstream.x)*0.012*sin(flow*0.71));
     currentCap=0.065*stream*smoothstep(0.84,1.,sin(flow));
   }
@@ -2056,6 +2063,32 @@ void main(){
 const WATERP = program(waterVertex, waterFragment);
 const WAKE_WATER = program(waterVertex, '#define SWIM_WAKE\n' + swimmerWakeGLSL + waterFragment);
 
+const SPECIMEN = GRASS_LAB || TEST ? null : program(WORLD_VS + `
+in vec3 aPos; in vec2 aMaterial; uniform int uPicked;
+out vec3 vWP; out float vTissue; flat out int vItem;
+void main(){
+  vWP=aPos; vItem=int(aMaterial.x); vTissue=aMaterial.y;
+  bool picked=vItem>=3 && (uPicked & (1<<max(0,vItem-3)))!=0;
+  gl_Position=picked ? vec4(2.,2.,2.,1.) : project(aPos);
+}`, `in vec3 vWP; in float vTissue; flat in int vItem; uniform int uHits; uniform float uClip; out vec4 o;
+void main(){
+  if(vWP.y<uClip) discard;
+  vec3 n=normalize(cross(dFdx(vWP),dFdy(vWP)));
+  if(dot(n,uCam-vWP)<0.) n=-n;
+  bool cap=vItem>=3, spent=!cap && (uHits & (1<<vItem))!=0;
+  vec3 pigment=cap ? vec3(.13,.71,.78) : vec3(.95,.43,.09);
+  if(spent) pigment=vec3(.19,.14,.095);
+  vec2 grainUV=vec2(dot(vWP.xz,vec2(.78,.63)),vWP.y);
+  float grain=vnoise(grainUV*8.)+.38*vnoise(grainUV*27.);
+  float veins=smoothstep(.83,.98,sin(vWP.y*31.+vWP.z*4.+5.*grain));
+  float colour=clamp(vTissue+.21*(grain-.69),0.,1.);
+  vec3 albedo=mix(vec3(.16,.145,.13),pigment,colour)*(.72+.30*grain);
+  albedo*=1.-(cap?.11:.28)*veins;
+  vec3 c=albedo*(ambient(n)*1.8+uSunCol*directLight(vWP)*max(dot(n,uSunDir),0.));
+  if(!spent) c+=pigment*colour*(.12+.56*uNight)*(.60+.40*veins);
+  c+=practiceLight(vWP.xz)*colour;
+  o=vec4(tonemap(c),1.);
+}`);
 const POINTS = program(WORLD_VS + `
 in vec4 aP; uniform float uScale, uNight; uniform vec3 uCam; uniform int uRain; out float vA; out vec3 vC;
 void main(){
@@ -2237,21 +2270,24 @@ function terrainFar() {
   return { pos, packedNormals, sectors, ...terrainPatches(pos, sectors, rings, true) };
 }
 function waterMesh(terrain) {
-  const cols = 256, rows = 352, stride = cols + 1, tileCells = 16;
-  const x0 = LAKE[0] - 52, z0 = spring.z - 23, w = 101, d = LAKE[1] + 44 - z0;
-  const xz = new Float32Array(2 * stride * (rows + 1)), water = new Float32Array(3 * stride * (rows + 1));
+  const cols = 320, rows = 424, stride = cols + 1, tileCells = 16;
+  const x0 = basinGrid.x0, z0 = basinGrid.z0, w = basinGrid.width*basinGrid.step, d = basinGrid.height*basinGrid.step;
+  const xz = new Float32Array(2 * stride * (rows + 1)), water = new Float32Array(4 * stride * (rows + 1));
+  const current=[0,0];
   for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
     const v = j * stride + i, x = x0 + i * w / cols, z = z0 + j * d / rows, level = waterLevel(x, z);
     xz[v * 2] = x; xz[v * 2 + 1] = z;
-    water[v * 3] = level; water[v * 3 + 1] = level - nearH(terrain, x, z); water[v * 3 + 2] = riverFlow(z, level);
+    riverCurrent(x,z,level,current);
+    water[v*4]=level; water[v*4+1]=level-nearH(terrain,x,z);
+    water[v*4+2]=current[0]; water[v*4+3]=current[1];
   }
   // Bake the gradient of still-water depth once. The renderer uses it to
   // bend waves up a sloping beach without extra terrain reads per pixel.
   const bedSlope = new Float32Array(xz.length);
   for (let j=1; j<rows; j++) for (let i=1; i<cols; i++) {
-    const v=j*stride+i, k=3*v+1;
-    bedSlope[2*v]=(water[k+3]-water[k-3])*cols/(2*w);
-    bedSlope[2*v+1]=(water[k+3*stride]-water[k-3*stride])*rows/(2*d);
+    const v=j*stride+i, k=4*v+1;
+    bedSlope[2*v]=(water[k+4]-water[k-4])*cols/(2*w);
+    bedSlope[2*v+1]=(water[k+4*stride]-water[k-4*stride])*rows/(2*d);
   }
   const idx = [], patches = [];
   for (let j0 = 0; j0 < rows; j0 += tileCells) for (let i0 = 0; i0 < cols; i0 += tileCells) {
@@ -2259,16 +2295,35 @@ function waterMesh(terrain) {
     let low = Infinity, high = -Infinity;
     for (let j = j0; j < endZ; j++) for (let i = i0; i < endX; i++) {
       const a = j * stride + i, b = a + 1, c = a + stride, e = c + 1;
-      if (Math.max(water[3 * a + 1], water[3 * b + 1], water[3 * c + 1], water[3 * e + 1]) <= -0.4) continue;
+      if (Math.max(water[4 * a + 1], water[4 * b + 1], water[4 * c + 1], water[4 * e + 1]) <= -0.4) continue;
       idx.push(a, c, b, b, c, e);
-      low = Math.min(low, water[3 * a], water[3 * b], water[3 * c], water[3 * e]);
-      high = Math.max(high, water[3 * a], water[3 * b], water[3 * c], water[3 * e]);
+      low = Math.min(low, water[4 * a], water[4 * b], water[4 * c], water[4 * e]);
+      high = Math.max(high, water[4 * a], water[4 * b], water[4 * c], water[4 * e]);
     }
     // Include wind swell and overlapping impacts at the edges of the view.
     if (first < idx.length) patches.push({ first, end: idx.length, x0: x0 + i0 * w / cols, z0: z0 + j0 * d / rows,
       width: (endX - i0) * w / cols, depth: (endZ - j0) * d / rows, y0: low - 0.5, y1: high + 0.5, pad: 0 });
   }
-  return { xz, water, bedSlope, idx: new Uint32Array(idx), patches };
+  // The bounding rectangle grows much faster than these narrow waterways.
+  // Upload only vertices referenced by wet patches, preserving patch offsets.
+  const remap = new Int32Array(stride*(rows+1)).fill(-1);
+  let count=0;
+  for(let i=0;i<idx.length;i++) {
+    const v=idx[i];
+    if(remap[v]<0) remap[v]=count++;
+    idx[i]=remap[v];
+  }
+  const wetXZ=new Float32Array(2*count), wetWater=new Float32Array(4*count), wetSlope=new Float32Array(2*count);
+  for(let v=0;v<remap.length;v++) {
+    const dst=remap[v];
+    if(dst<0) continue;
+    for(let k=0;k<2;k++) {
+      wetXZ[2*dst+k]=xz[2*v+k];
+      wetSlope[2*dst+k]=bedSlope[2*v+k];
+    }
+    for(let k=0;k<4;k++) wetWater[4*dst+k]=water[4*v+k];
+  }
+  return { xz: wetXZ, water: wetWater, bedSlope: wetSlope, idx: new Uint32Array(idx), patches };
 }
 // Each family shares its topology. A stone's seed interpolates two different
 // silhouettes before the rigid pose is applied, including in the shadow pass.
@@ -2435,7 +2490,9 @@ function scatter(near, fixed, meshes) {
     const reach = Math.max(sx, sz);
     // Keep the sightline from the rose meadow to the golden crown open.
     if (v === 2 && Math.hypot(x - 26, z - 44) < 3) return;
-    if (v !== 3 && (trailDistance(x,z) < 0.85+1.2*reach || inRestArea(x,z,reach))) return;
+    if (v !== 3 && (clearingAt(x,z,reach) || trailDistance(x,z) < 0.85+1.2*reach || inRestArea(x,z,reach))) return;
+    // A worn tread carries embedded grit. Leave ankle-high gravel in the verge.
+    if (v===3 && sy>.065 && trailDistance(x,z)<.80+reach) return;
     const iz = z - ISLET[1], ix = x - ISLET[0] + 0.21*iz;
     if (Math.hypot(ix/ISLET_WIDTH, iz/ISLET_DEPTH) < 1.28 + reach/ISLET_DEPTH) return;
     const seat = stoneBed(groundAt, x, z, sx, sy, sz, yaw, v);
@@ -2658,7 +2715,7 @@ function scatter(near, fixed, meshes) {
   for (let i=trees.length-5;i>=0;i-=5) {
     const x=trees[i], z=trees[i+2];
     const ground = nearH(near,x,z), roof = ridgeArch.spanAt(x,z);
-    if (ground<waterLevel(x,z)+0.09 || (roof && ground+trees[i+4]>=roof.bottom && ground<=roof.top)) trees.splice(i,5);
+    if (clearingAt(x,z,trees[i+4]*.18) || ground<waterLevel(x,z)+0.09 || (roof && ground+trees[i+4]>=roof.bottom && ground<=roof.top)) trees.splice(i,5);
   }
   // Roots keep their space. Reserve the larger stone landmarks before scattering
   // extra desktop gravel, so quality settings agree on where the boulders sit.
@@ -2702,6 +2759,18 @@ function scatter(near, fixed, meshes) {
   boulders.sort((a,b) => Math.max(b[3],b[5])-Math.max(a[3],a[5]));
   boulders.forEach(place);
   gravel.forEach(place);
+  // Water sorts gravel onto alternate bars along Willow Run. The middle
+  // stays open for wading and for the last channel into the plunge basin.
+  const runGravel=rng(812431), westRun=lakeOutlets[0];
+  for(let s=11;s<westRun.length;s+=6) {
+    const side=Math.sin(s*.21)>0?1:-1;
+    for(let j=0;j<12;j++) {
+      const [x,z]=outletPoint(westRun,s+(runGravel()-.5)*3.8);
+      const offset=side*(1.1+1.8*runGravel()), size=j===0?.46:.07+.22*runGravel();
+      if(trailDistance(x,z+offset)>size+1.6)
+        add(j===0?0:3,x,z+offset,size*1.3,size*.50,size,runGravel);
+    }
+  }
   // Exposed flakes along the bed strike sit on the actual crown triangles.
   // The flatter, finer chips drift onto the margin of the worn strip.
   const crownRand=rng(4141), crownHeight=(x,z)=>ridgeArch.spanAt(x,z)?.top ?? -100;
@@ -2735,6 +2804,12 @@ function growRosettes(sc, near, leaves) {
     const sites = sc.rv[g], sizes = sc.rs[g];
     for (let i = 0; i < sites.length; i += 4)
       obstacles.push([sites[i], sites[i + 2], Math.max(sizes[i], sizes[i + 2])]);
+  }
+  // Reedwater has patches of spiral foliage along its deep southern pools.
+  const reedRun=lakeOutlets[1];
+  for(let s=11;s<=reedRun.length;s+=3.8) {
+    const [x,z]=outletPoint(reedRun,s), site=outletAt(x,z);
+    pockets.push([x+Math.sign(Math.cos(s*.19))*(site.width+1.4),z]);
   }
   for (const [cx, cz] of pockets) {
     const nearby = obstacles.filter(([x, z, radius]) => Math.abs(cx - x) < 7 + radius && Math.abs(cz - z) < 7 + radius);
@@ -2895,6 +2970,7 @@ function plantScatter(sc, near, shelterAt) {
   }
   // Short spiral fronds live in sheltered seams. Only a few wind-pruned
   // clumps reach above the skyline at the edge of the shelf.
+  const groundParts=P.length;
   const crestRand=rng(34182);
   for (const [station,side] of [[-8.6,1],[-7,-1],[-4.6,-1],[-1,1],[4.2,-1],[8.5,-1],[14,1],[18.7,-1]]) {
     for (let i=0;i<9;i++) {
@@ -2910,7 +2986,17 @@ function plantScatter(sc, near, shelterAt) {
   }
   // Established colonies here hug the exposed bank, including the waxy cups
   // and their filaments. The same size reaches their shadows and light bake.
-  for (let i=0; i<P.length; i+=4) P[i+3] *= 1-0.47*southLanding(P[i],P[i+2]);
+  let rootScale=1;
+  for (let i=0; i<P.length; i+=4) {
+    // Leaves share a root. Shorten the whole rosette near the tread so its
+    // outer leaves stop hiding the edge, and keep full height in the meadow.
+    if (i===0 || P[i]!==P[i-4] || P[i+2]!==P[i-2] || i===groundParts) {
+      const x=P[i], z=P[i+2];
+      const verge=i<groundParts ? .48+.52*sm(.85,2.35,trailDistance(x,z)) : 1;
+      rootScale=verge*(1-.47*southLanding(x,z));
+    }
+    P[i+3]*=rootScale;
+  }
   return { P: new Float32Array(P), F: new Float32Array(F), S2: new Float32Array(S2) };
 }
 const VALLEY_MOTES = touch ? 520 : 840, MOTE_N = VALLEY_MOTES * 3;
@@ -3145,7 +3231,7 @@ function uploadTerrain(mesh) {
   return { vao: vao(attrs, mesh.idx), count: mesh.fullCount, patches: mesh.patches, drawCounts: mesh.drawCounts, byteOffsets: mesh.byteOffsets };
 }
 function uploadWater(mesh) {
-  const attrs = [{ loc: 0, size: 2, data: mesh.xz }, { loc: 1, size: 3, data: mesh.water },
+  const attrs = [{ loc: 0, size: 2, data: mesh.xz }, { loc: 1, size: 4, data: mesh.water },
     { loc: 2, size: 2, data: mesh.bedSlope }];
   return { vao: vao(attrs, mesh.idx), patches: mesh.patches,
     drawCounts: new Int32Array(mesh.patches.length), byteOffsets: new Int32Array(mesh.patches.length) };
@@ -3163,13 +3249,14 @@ function buildValley() {
   ];
   const sc = scatter(near, fixed, stoneMeshes);
   const boulderCells = indexBoulders(sc);
+  const current=[0,0];
   const surface = createWaterSurface(basinGrid, (x,z,bed) => {
     const level=waterLevel(x,z), depth=level-nearH(near,x,z);
     bed.depth=depth;
     if (depth<=0.013 || rockAt(x,level,z,0,boulderCells)) { bed.depth=0; return; }
-    const speed=riverFlow(z,level)*(0.24+0.64*sm(0.02,0.57,depth));
-    const tangent=(riverX(z+0.12)-riverX(z-0.12))/0.24;
-    bed.level=level; bed.vz=speed/Math.hypot(1,tangent); bed.vx=tangent*bed.vz;
+    riverCurrent(x,z,level,current);
+    const speed=.24+.64*sm(.02,.57,depth);
+    bed.level=level; bed.vx=speed*current[0]; bed.vz=speed*current[1];
   });
   const rocks = stoneMeshes.map((mesh, k) => rockBatches(mesh, sc.rv[k], sc.rs[k], sc.beds[k]));
   rocks.push(rockBatches(ridgeArch.mesh, ridgeArch.site, Float32Array.of(1,1,1,0.31), Float32Array.of(0,0,-2,0)));
@@ -3270,7 +3357,7 @@ function buildValley() {
       const short = 0.72 + 0.16*tuftBed;
       const tall = 1.18 + 0.22*tuftBed + 0.11*stand;
       const meadow = Math.max(rose*0.95,opening*(0.46+0.54*stand));
-      data[i+1] = (short+(tall-short)*meadow)*(1-0.17*tread)*(1-0.20*heath)*(1-0.58*landing+0.12*pockets);
+      data[i+1] = (clearingAt(x,z) ? .45 : 1)*(short+(tall-short)*meadow)*(1-0.17*tread)*(1-0.20*heath)*(1-0.58*landing+0.12*pockets);
     },
   });
   const pl = plantScatter(sc, near, shelterAt);
@@ -3892,22 +3979,25 @@ let contactOn = true, coupled = true, markContacts = false, stillGrass = true, l
 const foxPose = { yaw: player.yaw + (GRASS_LAB ? 0 : 0.65), turn: 0, bend: 0, backing: false, reverseYaw: null, pitch: 0, roll: 0, height: player.y, impact: 0, landingTime: 1 };
 function indexBoulders(sc) {
   const cells = new Map();
-  for (let group = 0; group < 3; group++) {
-    for (let i = 0; i < sc.rv[group].length; i += 4) {
-      const [x, y, z, yaw] = sc.rv[group].subarray(i, i+4);
-      const [sx, sy, sz] = sc.rs[group].subarray(i, i+3);
-      if (sy < 0.38) continue;
-      const r = Math.max(sx, sz) + 0.3;
-      const stone = { x, y, z, sx, sy, sz, c: Math.cos(yaw), s: Math.sin(yaw) };
-      for (let cz = Math.floor((z-r)/4); cz <= Math.floor((z+r)/4); cz++) {
-        for (let cx = Math.floor((x-r)/4); cx <= Math.floor((x+r)/4); cx++) {
-          const key = cx + 4096*cz;
-          if (!cells.has(key)) cells.set(key, []);
-          cells.get(key).push(stone);
-        }
+  function insert(x,y,z,sx,sy,sz,yaw) {
+    const r = Math.max(sx, sz) + 0.3;
+    const stone = { x,y,z,sx,sy,sz,c:Math.cos(yaw),s:Math.sin(yaw) };
+    for (let cz=Math.floor((z-r)/4);cz<=Math.floor((z+r)/4);cz++) {
+      for(let cx=Math.floor((x-r)/4);cx<=Math.floor((x+r)/4);cx++) {
+        const key=cx+4096*cz;
+        if(!cells.has(key)) cells.set(key,[]);
+        cells.get(key).push(stone);
       }
     }
   }
+  for (let group=0;group<3;group++) {
+    for(let i=0;i<sc.rv[group].length;i+=4) {
+      const [x,y,z,yaw]=sc.rv[group].subarray(i,i+4);
+      const [sx,sy,sz]=sc.rs[group].subarray(i,i+3);
+      if(sy>=.38) insert(x,y,z,sx,sy,sz,yaw);
+    }
+  }
+  if(SPECIMEN) for(const [x,z] of amberStones) insert(x+.07,H(x,z)+.76,z,.65,.99,.54,0);
   return cells;
 }
 
@@ -4106,6 +4196,12 @@ const controller = foxController();
 const menu = document.getElementById("fieldMenu"), gallery = document.getElementById("capture-library");
 let rain = false, hudOn = false, started = false;
 const stones = [];
+const activities = SPECIMEN && fieldActivities(H,readPreference('lantern-caps'),mask=>savePreference('lantern-caps',mask));
+const specimens = activities && fieldSpecimens(activities.items);
+const specimenVao = specimens && vao([
+  {loc:loc(SPECIMEN,'aPos'),size:3,data:specimens.pos},
+  {loc:loc(SPECIMEN,'aMaterial'),size:2,data:specimens.material},
+]);
 let stick = { x: 0, y: 0, id: null }, lookId = null, lookLast = null;
 
 function camBasis(yaw, pitch) {
@@ -4186,10 +4282,8 @@ function stepPlayer(dt) {
     vx = (sy*mz+cy*mx)*scale; vz = (-cy*mz+sy*mx)*scale;
   }
   if (player.swimming) {
-    const current=0.34*riverFlow(player.z,level);
-    const bend=(riverX(player.z+0.12)-riverX(player.z-0.12))/0.24;
-    const downstream=current/Math.hypot(1,bend);
-    vx+=bend*downstream; vz+=downstream;
+    const [cx,cz]=riverCurrent(player.x,player.z,level,[0,0]);
+    vx+=.34*cx; vz+=.34*cz;
   }
   const rate = player.swimming ? 3.5 : !player.grounded ? 2.4 : len > 0.05 ? 10 : 17, blend = -Math.expm1(-rate * dt);
   const dx = vx * dt + (player.vx - vx) * blend / rate, dz = vz * dt + (player.vz - vz) * blend / rate;
@@ -4285,7 +4379,11 @@ function stepStones(dt) {
     s.p[0] += dx; s.p[1] += dy; s.p[2] += dz; s.v[1] -= 9.8 * dt;
     if (s.t > 6) { stones.splice(i, 1); continue; }
     const solidAt=(sx,sy,sz)=>sy<=Math.max(H(sx,sz),waterLevel(sx,sz)) || !!rockAt(sx,sy,sz,0.025);
-    if (!solidAt(...s.p)) continue;
+    const solid=solidAt(...s.p);
+    if (!solid) {
+      if (activities?.hit(x,y,z,dx,dy,dz)) stones.splice(i,1);
+      continue;
+    }
     // Locate the first contact within this step, including the elevated river.
     let lo = 0, hi = 1;
     for (let j = 0; j < 8; j++) {
@@ -4293,6 +4391,7 @@ function stepStones(dt) {
       if (solidAt(px,y+dy*u,pz)) hi=u; else lo=u;
     }
     const px = x + dx * hi, pz = z + dz * hi;
+    activities?.hit(x,y,z,dx*hi,dy*hi,dz*hi);
     const remaining = (1 - hi) * dt, impactY = s.v[1] + 9.8 * remaining;
     const strength = Math.min(1.65, 0.5 + 0.085 * Math.hypot(impactY, 0.5 * s.v[0], 0.5 * s.v[2]));
     const hitsRock=rockAt(px,y+dy*hi,pz,0.025), wet=!hitsRock && H(px,pz)<waterLevel(px,pz);
@@ -4551,6 +4650,10 @@ function common(p, eye, VP, mirror, t) {
     gl.uniform2i(p.u('uSunLayers'), shadowKeys.layers[0], shadowKeys.layers[1]); gl.uniform1f(p.u('uSunBlend'), shadowKeys.blend);
     gl.uniform2f(p.u('uWindFrame'),wind.travel,wind.mix);
     gl.uniform1f(p.u('uNight'), night);
+    if(p===TERRAIN || p===GRASS || p===SPECIMEN) {
+      const echo=activities?.wave;
+      gl.uniform4f(p.u('uPracticeWave'),echo?.x??0,echo?.z??0,echo?.radius??0,echo ? Math.min(1,echo.age*3) : 0);
+    }
     if (p === ANIMAL && night > 0. && player.wet > 0.) {
       gl.uniform1f(p.u('uAnimalWaterLevel'), waterLevel(player.x,player.z));
     }
@@ -4633,6 +4736,13 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   gl.disable(gl.CULL_FACE);
   if (!outsideView(planes,fallsBounds,7.8,4.2)) {
     common(cascade.curtain,eye,VP,mirror,t); cascade.sheet();
+  }
+  if (activities && activities.items.some(item=>Math.hypot(item.x-eye[0],item.z-eye[2])<42)) {
+    common(SPECIMEN,eye,VP,mirror,t);
+    gl.uniform1i(SPECIMEN.u('uPicked'),activities.picked);
+    gl.uniform1i(SPECIMEN.u('uHits'),activities.hits);
+    gl.bindVertexArray(specimenVao);
+    gl.drawArrays(gl.TRIANGLES,0,specimens.pos.length/3);
   }
   if (opts.avatar) drawFox(eye, VP, mirror, t);
   wildlife?.draw(planes, eye, t, p => common(p, eye, VP, mirror, t));
@@ -4771,6 +4881,8 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
     const basinDistance = Math.hypot((cam.eye[0] - spring.x) / 18, (cam.eye[2] - spring.z) / 12);
     reflectionLevel = Math.max(spring.level * (1 - sm(1.5, 2.4, basinDistance)),
       channelLevel * (1 - sm(5, 14, Math.abs(cam.eye[0] - channelX))));
+    const outlet=outletAt(cam.eye[0],cam.eye[2]);
+    if(outlet) reflectionLevel=outlet.level*(1-sm(outlet.width,outlet.width+8,outlet.d));
     reflectionVP.set(VP);
     for (let i = 0; i < 4; i++) reflectionVP[12 + i] += 2 * reflectionLevel * VP[4 + i];
     const rw = Math.max(1, w >> 1), rh = Math.max(1, h >> 1);
@@ -4851,7 +4963,9 @@ const layers = () => [glowF, groundF, wearF];
 
 function advanceWorld(dt) {
   simT += dt;
-  stepPlayer(dt); stepStones(dt); riverEvents(simT, dt); advanceWater(dt); stepStorm(dt);
+  stepPlayer(dt); stepStones(dt);
+  if(!menu.open && !gallery.open) activities?.advance(dt,player);
+  riverEvents(simT, dt); advanceWater(dt); stepStorm(dt);
   if (rain) { sporeAcc += dt * 30; while (sporeAcc >= 1) { spore(sporeR, player.x, player.z); sporeAcc -= 1; } if (groundF.sheet < 0.45) groundF.rain(dt * 0.025); }
   const t0 = performance.now();
   for (const f of layers()) f.advance(dt);
@@ -4920,17 +5034,17 @@ function frame(now) {
   capture?.frame(now);
   if (!started) return;
   if (!GRASS_LAB && !TEST && !menu.open && !gallery.open) {
-    updateFieldHud ??= createFieldHud(H);
-    updateFieldHud({ x: player.x, y:player.y, z: player.z, yaw: player.yaw, animal: fox?.species.label, gait: fox?.gait });
+    updateFieldHud({ activity:activities?.visit(player.x,player.y,player.z), x: player.x, y:player.y, z: player.z, yaw: player.yaw, animal: fox?.species.label, gait: fox?.gait });
   }
   if (audio) {
     // what the ears get: the gust where you stand, how far the river and the lake are and which side they are on
     const gust = wind.sample(player.x,player.z);
     const rz = Math.max(spring.z, Math.min(-8, player.z)), rx = riverX(rz);
-    const riverDistance = Math.hypot(player.x - rx, Math.max(0, spring.z - player.z, player.z + 8));
+    const outlet=outletAt(player.x,player.z);
+    const riverDistance = outlet?.d ?? Math.hypot(player.x - rx, Math.max(0, spring.z - player.z, player.z + 8));
     audio.update({ wind: windStrength(), gust, height: player.y, night, storm,
       falls: [Math.hypot(player.x-riverX(falls.lip),player.z-falls.lip),bearing(riverX(falls.lip),falls.lip)],
-      river: [riverDistance, bearing(rx, rz)], lake: [Math.max(0, (lakeD(player.x, player.z) - 10.5) * 2.2), bearing(LAKE[0], LAKE[1])] });
+      river: [riverDistance, bearing(outlet?.x ?? rx, outlet?.z ?? rz)], lake: [Math.max(0, (lakeD(player.x, player.z) - 10.5) * 2.2), bearing(LAKE[0], LAKE[1])] });
   }
   acc.t += dt;
   if (!wall) wall = now - elapsed * 1000;
@@ -4989,6 +5103,7 @@ function toggleMenu() {
   }
 }
 function bindInput() {
+  if (!GRASS_LAB && !TEST) updateFieldHud = createFieldHud(H, (x,z) => ridgeArch.spanAt(x,z)?.top);
   document.getElementById('menuOpen').onclick = toggleMenu;
   document.getElementById('menuClose').onclick = toggleMenu;
   menu.addEventListener('focusin', resetMovement);
@@ -5094,7 +5209,18 @@ function bindInput() {
     let dx = (t.clientX - stick.cx) / 50, dy = (t.clientY - stick.cy) / 50; const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
     stick.x = dx; stick.y = dy; knob.style.transform = `translate(${dx * 38}px, ${dy * 38}px)`;
   }
-  document.getElementById('bJump').onclick = jump;
+  // Mobile browsers can suppress compatibility clicks while another finger
+  // owns the stick. Handle the action contact on arrival and cancel only its
+  // synthetic mouse event. Mouse, keyboard and assistive clicks still work.
+  function bindFieldAction(id, action) {
+    const button = document.getElementById(id);
+    button.addEventListener('touchstart', e => {
+      e.preventDefault();
+      action();
+    }, { passive: false });
+    button.onclick = action;
+  }
+  bindFieldAction('bJump', jump);
   for(const [id,action] of [['bTalk','talk'],['bWag','wag']]) {
     document.getElementById(id).onclick=()=>{
       if(!started || !fox?.species.tarnid) return;
@@ -5102,7 +5228,7 @@ function bindInput() {
       fox.emote(action);
     };
   }
-  document.getElementById('bThrow').onclick = () => started && throwStone();
+  bindFieldAction('bThrow', () => started && throwStone());
   document.getElementById('bRain').onclick = () => started && toggleRain();
   document.getElementById('bStorm').onclick = () => started && toggleStorm();
   document.getElementById('bMode').onclick = () => started && cycleMode();

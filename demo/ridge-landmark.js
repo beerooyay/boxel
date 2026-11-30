@@ -3,7 +3,7 @@ import { archCrestOffset, archLookout, archStrike, hollowArch } from './landmark
 // A remnant of tilted beds on the eastern shelf. Each station is a cut across
 // the strike: distance, crest, ceiling of the eroded opening, half thickness.
 const sections = [
-  [-33,-2,-9,1.3], [-30,3,-9,3.4], [-26,5.1,-8,4.4], [-25,9.2,-8,4.9],
+  [-25.4,-2,-8,.55], [-24.6,1.5,-8,1.4], [-23.5,4.2,-8,2.8], [-22.4,7.5,-8,4.2],
   [-21,10.3,-8,5.0], [-19.4,14.5,-8,5.7], [-17.2,15.3,-8,6.1],
   [-16.3,22.5,-7,5.6], [-13.5,22,-6,5.1], [-12.2,21.9,-3,4.7],
   [-11.8,21.4,5.5,4.1], [-11.0,20.9,11.5,3.9], [-10.1,20.7,13.4,3.8],
@@ -54,6 +54,13 @@ export function createRidgeArch(groundAt) {
         const tread=16.55+0.152*(26-Math.max(0,u+4))+0.08*Math.sin(u*.49)+0.035*d;
         y+=(tread-y)*weight;
       }
+      // The western toe and its companion fin weather into the meadow above
+      // the bank. Bury the end ring so the player sees a taper at ground level.
+      if (u < -22) {
+        const taper=Math.min(1,(-22-u)/(offset===0?3.4:2.6));
+        const grade=groundAt(centerX+x,centerZ+z)-base-0.45;
+        y+=(Math.min(y,grade)-y)*taper*taper*(3-2*taper);
+      }
       positions.push(x,y,z);
     }
   }
@@ -77,7 +84,7 @@ export function createRidgeArch(groundAt) {
   }
   sheet(sections);
   // Remnant fins and talus benches at the two ends expose the same dipping beds.
-  sheet([[-28,-2,-9,1.0],[-25,4.9,-8,2.1],[-23,6.2,-8,2.4],
+  sheet([[-24.6,-2,-9,.6],[-23.8,2.1,-8,1.35],[-23,6.2,-8,2.4],
     [-22.2,17.1,-8,1.8],[-20.7,18.6,-8,1.9],[-20,12.1,-8,2.6],
     [-17.6,11.7,-8,2.8],[-16.3,7.3,-8,2.5],[-13.1,4.9,-8,1.6],[-12,-1,-8,1.1]],5.6);
   sheet([[16,-1,-8,1.1],[18.5,4.7,-8,2.7],[20.5,7.6,-8,3.0],
