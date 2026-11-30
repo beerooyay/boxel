@@ -30,6 +30,7 @@ export const GUARD_HAIR = .78;
 export const UNDERCOAT = .86;
 export const LONG_HAIR = .72;
 export const CORNEA = .30;
+export const NOSE_LEATHER = .24;
 export const PLUME_HAIR = .67;
 export const PLUME_SKIN = .63;
 
@@ -45,17 +46,19 @@ export function fibreTexture(gl) {
   for(let bank=0;bank<4;bank++) {
     for(let strand=0;strand<64;strand++) {
       const root=(strand+random())/64;
-      const cluster=Math.floor(root*5), mid=(cluster+.5)/5;
+      const locks=4+bank%3, cluster=Math.floor(root*locks);
+      const mid=(cluster+.50+.10*Math.sin(3*cluster+bank))/locks;
+      const flyaway=strand%9===2;
       const bend=(random()-.5)*.10, curl=(random()-.5)*.06;
       const groupBend=.075*Math.sin(2.45*cluster+1.3*bank);
-      const end=.52+.48*Math.sqrt(random());
+      const end=flyaway?.94+.06*random():.46+.52*Math.sqrt(random());
       const radius=.42+.78*random(), tone=.12+.44*random()+.31*(.5+.5*Math.sin(cluster*2+bank));
       for(let y=0;y<height*end;y++) {
         const t=y/(height-1), progress=t/end;
-        const x=(root+(mid-root)*.82*Math.sqrt(t)+(bend+groupBend)*Math.sin(Math.PI*t)+curl*Math.sin(6.*t))*width;
-        const w=radius*(1-.66*progress*progress);
+        const x=(root+(mid-root)*(flyaway?.24:.84)*Math.sqrt(t)+(bend+groupBend)*Math.sin(Math.PI*t)+curl*Math.sin(6.*t))*width;
+        const w=radius*(1-.78*progress*progress);
         for(let i=Math.max(0,Math.floor(x-w));i<=Math.min(width-1,Math.ceil(x+w));i++) {
-          const a=Math.max(0,Math.min(1,w+.5-Math.abs(i+.5-x)))*Math.min(1,(1-progress)*18);
+          const a=Math.max(0,Math.min(1,w+.5-Math.abs(i+.5-x)))*Math.min(1,(1-progress)*12);
           const at=2*((bank*height+y)*width+i);
           pixels[at]=Math.round(255*a+(1-a)*pixels[at]);
           pixels[at+1]=Math.round(255*a*tone+(1-a)*pixels[at+1]);
@@ -66,7 +69,18 @@ export function fibreTexture(gl) {
   // A second layer of short, overlapping hairs tiles over the undercoat.
   // Wrap the strokes at both boundaries so grazing light never exposes a seam.
   const offset=4*height*width*2;
-  for(let k=offset;k<pixels.length;k+=2) { pixels[k]=255; pixels[k+1]=98; }
+  // This tile's coverage channel is free on opaque skin. Bake the orbital
+  // folds into it once; colour and eye shape are supplied by the family.
+  for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
+    const u=(x+.5)/width, v=(y+.5)/height;
+    const a=Math.atan2(2*v-1,2*u-1), r=Math.hypot(2*u-1,2*v-1);
+    const fold=Math.sin(29*a+.88*Math.sin(7*a)+1.95*r);
+    const fleck=Math.cos(53*a-3.2*r+.85*fold);
+    const collar=Math.exp(-((r-.57-.034*fold)**2)/.0032);
+    const at=offset+2*(y*width+x);
+    pixels[at]=Math.round(132+37*fold+27*fleck+30*collar);
+    pixels[at+1]=99;
+  }
   for(let strand=0;strand<1400;strand++) {
     const rootX=random()*width, rootY=random()*height;
     const len=8+31*random(), bend=1.3+2.4*random(), drift=(random()-.42)*4;
@@ -81,6 +95,14 @@ export function fibreTexture(gl) {
         pixels[at]=Math.round(pixels[at]+(tone-pixels[at])*a);
       }
     }
+  }
+  // Longer changes in the lay sit under the fine shafts. Both repeat across
+  // the tile and enter the same mip chain, including on lower-res displays.
+  for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
+    const u=2*Math.PI*(x+.5)/width, v=2*Math.PI*(y+.5)/height;
+    const lay=Math.cos(3*u+v+.62*Math.sin(v-2*u));
+    const at=offset+2*(y*width+x)+1;
+    pixels[at]=Math.round(Math.max(0,Math.min(255,pixels[at]+5*lay+3*Math.cos(5*u-2*v))));
   }
   const active=gl.getParameter(gl.ACTIVE_TEXTURE);
   const target=gl.TEXTURE_2D_ARRAY, texture=gl.createTexture();
@@ -131,7 +153,7 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
       const ids=indices.slice(tri,tri+3);
       const pts=ids.map(i=>positions.slice(i*3,i*3+3).map(x=>1000*x));
       const edges=pts.slice(1).map(p=>p.map((x,k)=>x-pts[0][k]));
-      if(!tail && ids.every(id=>!colours[4*id+3])) continue;
+      if(!tail && ids.every(id=>!colours[4*id+3] || colours[4*id+3]===Math.round(NOSE_LEATHER*65535))) continue;
       const ring=tail?Math.floor((tri-start)/(sides*6)):0;
       let density=tail ? .61 : .76;
       if(pandanBody) {
