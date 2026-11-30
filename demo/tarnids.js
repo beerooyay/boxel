@@ -384,7 +384,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     // length, lateral fan, lift, thickness
     plume:[24,17,9,3.35],mineral:[31,22,21,2.1],heavy:[21,0,3,3.5],
     sail:[21,5,4,2.4],filament:[21,12,17,.57],brush:[20,0,3,4.1],
-    brace:[17,12,6,2.1],streamer:[34,0,-13,2.20]
+    brace:[17,12,6,2.1],streamer:[39,0,-14,1.9]
   };
   const [length,fan,lift,thickness]=shapes[dna.form];
   for(let tail=0;tail<dna.tails;tail++) {
@@ -428,6 +428,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       const upAxis=[0,-dz/yz,dy/yz];
       const plume=dna.form==='plume'||dna.form==='brush';
       const profile=u=>{
+        if(ajax) return thickness*(1-u)**1.65;
         if(dna.form==='brace') return thickness*(.92-.78*u)*Math.min(1,Math.sqrt((1-u)*24));
         let radius=thickness*(.58*(1-u)+Math.sin(Math.PI*u)**.85);
         if(bracken) radius+=2.1*Math.exp(-((u-.84)**2)/.009)*Math.min(1,(1-u)*14);
@@ -463,30 +464,38 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       }
     }
     // Bracken's soft shaft ends where the first scales cover the skin.
-    coatPatches.push({start:coatStart,end:bracken?coatStart+21*sides*6:indices.length,tail:true});
+    coatPatches.push({start:coatStart,end:bracken?coatStart+21*sides*6:ajax?coatStart+4*sides*6:indices.length,tail:true});
     if(ajax) {
       // Overlapping tapered locks share one dock and its skin weights.
       // Length and curvature vary around the bundle to break up the hem.
-      for(let lock=0;lock<34;lock++) {
+      for(let lock=0;lock<52;lock++) {
         const angle=lock*2.39996+dna.phase, offset=.5+.5*Math.sin(lock*4.17);
-        const base=values[0].length/3, segments=12;
+        const start=values[0].length/3, segments=18;
         for(let k=0;k<=segments;k++) {
           const t=k/segments, sweep=Math.sin(Math.PI*t);
-          const u=t*(.88+.12*offset), axis=center(u);
-          const drift=Math.sin(angle+t*.82);
-          const x=axis[0]+drift*(.95+2.2*sweep+1.55*t);
-          const y=axis[1]+t*t*(3+4*offset);
-          const z=axis[2]+Math.cos(angle+t*.82)*(1.1+2*sweep)-t*t*(1+2*offset);
-          const width=(.21+.50*sweep+.54*t)*(1-t**4);
-          const w=u*u*(3-2*u), tipLight=.11+.20*offset;
-          for(const side of [-1,0,1]) {
-            const glow=k===8 && lock%6===0 && side===0;
-            const c=glow?dna.lumen:mix(dna.coat,dna.bib,tipLight*(side===0?1.3:.64)+.11*t);
-            vertex([x+side*width,y,z+width*(1-Math.abs(side))*.65],[side*.52,0,.85],
-              [1-w,w,0,0],[31,32,0,0],c,glow?.5:1);
+          const u=t*(.76+.24*offset), axis=center(u);
+          // The locks twist around a fine core and open into sweeping
+          // points. Turn each ribbon with the bundle so it reads in profile.
+          const twist=angle+.72*Math.sin(3.6*t)+.48*t;
+          const nx=Math.sin(twist), nz=Math.cos(twist);
+          const spread=.92+1.18*sweep+1.52*t;
+          const x=axis[0]+nx*spread;
+          const y=axis[1]+t*t*(1.8+6.2*offset);
+          const z=axis[2]+nz*(spread+.83*sweep)+1.25*Math.sin(6*t+angle)*t;
+          const width=(.23+.46*sweep+.29*t)*(1-t**2.3);
+          const w=u*u*(3-2*u);
+          for(const edge of [-1,0,1]) {
+            const keel=(1-Math.abs(edge))*width*.31;
+            const glow=k===12+(lock%3) && lock%7===0 && edge===0;
+            const c=glow?dna.lumen:mix(dna.coat,dna.bib,.04+.27*offset+.19*(1-Math.abs(edge))+.12*t);
+            const id=vertex([x+edge*width*nz+keel*nx,y,z-edge*width*nx+keel*nz],
+              [nx,-.12,nz],[1-w,w,0,0],[31,32,0,0],c,glow?.5:1);
+            groom[3*id]=Math.round(127+120*nx+5*edge);
+            groom[3*id+1]=Math.round(127+120*nz);
+            groom[3*id+2]=Math.round(255*u);
           }
           if(k) for(let e=0;e<2;e++) {
-            const i=base+3*k+e;
+            const i=start+3*k+e;
             indices.push(i-3,i,i-2,i-2,i,i+1);
           }
         }
