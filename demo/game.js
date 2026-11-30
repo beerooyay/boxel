@@ -2074,7 +2074,11 @@ void main(){
     // Lit plankton remain visible in a trough. Their wave's signed height
     // (metres) and moon-facing slope change the colour and intensity smoothly.
     float charge = disturbance.a;
-    float light = planktonLight(charge);
+    // Fresh contact flashes inside the moving plankton patch. The short-lived
+    // local field stays at the impact while the charged particles drift away.
+    float contact=textureLod(uGlow,fieldUV(p),0.).r;
+    float flash=contact/(.085+contact);
+    float light = planktonLight(charge)*(1.+.90*flash);
     float lift = 9.*disturbance.x + 0.65*tilt;
     float ridge = 0.5 + 0.5*lift/(0.38+abs(lift));
     vec3 plankton = mix(vec3(0.065,0.30,0.21),vec3(0.20,0.59,0.35),ridge);
@@ -5338,7 +5342,7 @@ const VIEWS = {
   trail: { eye: [trail[0][0], H(...trail[0]) + 1.65, trail[0][1]], yaw: Math.atan2(trail[1][0] - trail[0][0], trail[0][1] - trail[1][1]), pitch: 0.02 },
   falls: { eye: [-3.20,H(-3.20,-40.0)+1.65,-40.0],
     yaw: Math.atan2(riverX(falls.lip+0.75)+3.20,-40.0-falls.lip-0.75), pitch: 0.15 },
-  river: { eye: [riverX(-40) + 2.6, H(riverX(-40) + 2.6, -40) + 2.4, -40], yaw: -0.25, pitch: -0.32 },
+  river: { eye: [riverX(-40) + 2.6, H(riverX(-40) + 2.6, -40) + 2.4, -40], yaw: -0.66, pitch: -0.54 },
   stones: { eye: [OUTCROP[0] - 7, H(OUTCROP[0] - 7, OUTCROP[1] + 6) + 1.7, OUTCROP[1] + 6], yaw: Math.atan2(7, 6), pitch: -0.3 },
   boulder: { eye: [OUTCROP[0] - 7, H(OUTCROP[0] - 7, OUTCROP[1] + 6) + 1.7, OUTCROP[1] + 6], yaw: Math.atan2(7, 6) - 0.62, pitch: -0.52 },
   verge: { eye: [trail[3][0] + 0.6, H(trail[3][0] + 0.6, trail[3][1]) + 1.65, trail[3][1]], yaw: Math.atan2(trail[4][0] - trail[3][0], trail[3][1] - trail[4][1]) + 0.35, pitch: -0.5 },
@@ -5385,11 +5389,12 @@ function scripted(m, frames = 900, view = 'shore') {
     if (f === 850) splash(10.4, 21.2, false);
     if (f === 210) splash(spring.x - 4, spring.z + 1, true);
     if (f === 865) splash(112, -5, false);
-    // The river view includes a wet paw leaving the pool onto moss. This keeps
-    // a visible Boxel contact in the control exposure as the plankton drifts away.
-    if (f === 868 || f === 888) {
-      const z = f === 868 ? -42.8 : -43.25, x = riverX(z) + 2.9;
-      footstep(x, z, false, 1, false);
+    // Cross the clear inner gravel bar below the falls. The waterline
+    // determines which contacts excite the water and which leave wet prints.
+    if (f>=850 && f<=898 && (f-850)%12===0) {
+      const step=(f-850)/12, z=-42.25+.15*step, x=riverX(z)+1.0+.41*step;
+      const depth=waterLevel(x,z)-H(x,z);
+      footstep(x,z,depth>.035,1,false,depth);
     }
     if (f > 300 && f < 600) { if (r() < 0.5) spore(r, px, pz); groundF.rain(0.0004); }
     advanceWater(dt);
