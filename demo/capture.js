@@ -188,13 +188,16 @@ export function bindCapture(canvas, { audio, pause, resume }) {
   }
 
   function releasePreview() {
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
+    detail.hidden = true;
+    video.controls = false;
+    if (video.hasAttribute('src')) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
     if (mediaURL) URL.revokeObjectURL(mediaURL);
     mediaURL = null;
     download.removeAttribute('href');
-    detail.hidden = true;
   }
 
   async function showList() {
@@ -239,6 +242,7 @@ export function bindCapture(canvas, { audio, pause, resume }) {
           const blob = media.blob ?? new Blob([media.bytes], { type: media.mime });
           mediaURL = URL.createObjectURL(blob);
           video.src = mediaURL;
+          video.controls = true;
           hint.textContent = date;
           download.href = mediaURL;
           download.download = 'tarn-' + new Date(clip.created).toISOString().replace(/[:.]/g, '-') +

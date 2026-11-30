@@ -1,36 +1,33 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
+<meta name="theme-color" content="#162021">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tarn</title>
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAATklEQVR42mPkF1ZmIAWwYAp1zNgBZ1dkeKDJMjGQCGivgZEcT4vlxcD5ryYtSXmzC86dI+ImmugP576ev3G4eBoNKMfEw9l3lywchjENAB8bEDdwzcfsAAAAAElFTkSuQmCC">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Syne:wght@600;800&family=IBM+Plex+Mono:wght@400;500&family=Figtree:wght@400;500;600&display=swap">
 <style>
-/* One full-bleed canvas; a quiet instrument strip top-left reads the field engine; controls ride the bottom corners. A single dark world by choice. */
 :root {
-  --void: #070912;        /* night under the ringed planet */
-  --ink: #e9e4f5;         /* pale lavender text */
-  --dim: #9a93b4;         /* secondary text */
-  --glow: #5ff2e0;        /* bioluminescent cyan: the field itself */
-  --spore: #b98cff;       /* violet spore light */
-  --warn: #ffb27a;        /* dense-mode warning, the warm sun */
-  --glass: rgba(14, 16, 32, 0.62);
-  --edge: rgba(185, 140, 255, 0.22);
+  --void: #10191c;
+  --ink: #f4efe4;
+  --dim: #bdc9c3;
+  --glow: #a9dfe0;
+  --warn: #ffbd87;
+  --glass: #152222d9;
+  --edge: #b7b8996b;
   --display: "Syne", "Avenir Next", "Segoe UI", sans-serif;
   --body: "Figtree", "Segoe UI", system-ui, sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: dark;
 }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
-body { background: var(--void); color: var(--ink); font-family: var(--body); overflow: hidden; -webkit-user-select: none; user-select: none; }
+body { margin: 0; background: var(--void); color: var(--ink); font-family: var(--body); overflow: hidden; -webkit-user-select: none; user-select: none; }
 #gl { position: fixed; touch-action: none; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; background: var(--void); }
 
 #hud {
   box-sizing: border-box;
   position: fixed; z-index: 10; top: calc(env(safe-area-inset-top, 0px) + 12px); left: max(12px, env(safe-area-inset-left, 0px));
-  width: min(22rem, calc(100vw - 24px)); padding: 10px 12px; border-radius: 10px;
+  width: min(22rem, calc(100vw - 24px)); padding: 10px 12px; border-radius: 2px 2px 10px 2px;
   background: var(--glass); border: 1px solid var(--edge); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   font-family: var(--mono); font-size: 11.5px; line-height: 1.5; font-variant-numeric: tabular-nums; pointer-events: none;
 }
@@ -43,11 +40,11 @@ body { background: var(--void); color: var(--ink); font-family: var(--body); ove
 #hud .mode.dense + .bar i { background: var(--warn); }
 #hud .note { color: var(--dim); font-family: var(--body); font-size: 11.5px; margin-top: 4px; line-height: 1.4; }
 
-#stick { pointer-events: none; position: fixed; z-index: 9; left: max(18px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); width: 120px; height: 120px; border-radius: 50%; border: 1px solid var(--edge); background: rgba(14, 16, 32, 0.35); display: none; }
-#stick i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(95, 242, 224, 0.25); border: 1px solid rgba(95, 242, 224, 0.5); }
+#stick { pointer-events: none; position: fixed; z-index: 9; left: max(18px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); width: 120px; height: 120px; border-radius: 50%; border: 1px solid var(--edge); background: #17272966; display: none; }
+#stick i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: #b3dcd633; border: 1px solid #bfdfd682; }
 body.touch #stick { display: block; }
 html.intro #hud, html.intro #pad, html.intro #stick, html.intro #cross { display: none !important; }
-#cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(233, 228, 245, 0.55); z-index: 5; pointer-events: none; }
+#cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #e7eee99c; z-index: 5; pointer-events: none; }
 #err { position: fixed; z-index: 30; inset: auto 16px 16px 16px; font-family: var(--mono); font-size: 12px; color: var(--warn); }
 @media (max-width: 560px) { #hud { font-size: 10.5px; } #hud .note { display: none; } }
 @media (prefers-reduced-motion: reduce) { #hud .bar i { transition: none; } }
@@ -67,32 +64,6 @@ html.intro #hud, html.intro #pad, html.intro #stick, html.intro #cross { display
 #labLegend span:first-child { color: #70efd0; }
 #labLegend span:last-child { color: #ffb660; }
 .grass-lab #hud, .grass-lab #bHud, html.intro #grassLab { display: none !important; }
-#capture-status { position: fixed; z-index: 15; top: max(12px, env(safe-area-inset-top)); left: 50%;
-  translate: -50%; max-width: 86vw; padding: 9px 14px; border-radius: 12px;
-  background: #151727; color: var(--ink); font: 13px var(--body); pointer-events: none; }
-#capture-status:empty { padding: 0; }
-#capture-library { color: var(--ink); background: #171a2a; border: 1px solid var(--edge); border-radius: 18px;
-  padding: clamp(12px, 3vw, 24px); width: min(760px, 92vw); max-height: 90dvh; box-sizing: border-box;
-  font: 15px var(--body); touch-action: pan-y; overscroll-behavior: contain; }
-#capture-library::backdrop { background: #090a14bd; }
-#capture-library header, .capture-actions, .capture-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-#capture-library h2 { margin: 0; font: 700 clamp(19px, 4vw, 25px) var(--display); }
-.capture-hint { color: var(--dim); margin: 12px 0 18px; }
-.capture-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 12px; }
-.capture-list[hidden], .capture-detail[hidden] { display: none; }
-.capture-card { min-width: 0; padding: 8px; background: #101320; border-radius: 12px; }
-#capture-library button, #capture-library a { font: inherit; color: var(--ink); background: #252a40;
-  border: 1px solid var(--edge); border-radius: 9px; padding: 8px 11px; text-decoration: none; cursor: pointer; }
-#capture-library :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
-#capture-library .capture-open { width: 100%; padding: 0; position: relative; overflow: hidden;
-  display: block; aspect-ratio: 16 / 9; background: #090c15; }
-.capture-open img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.capture-open time { position: absolute; right: 7px; bottom: 7px; background: #090a14e6;
-  padding: 3px 6px; border-radius: 4px; font: 12px var(--mono); }
-.capture-meta { align-items: start; margin-top: 8px; }
-.capture-date { font-size: 12px; color: var(--dim); }
-#capture-library .capture-delete { color: #ffb5b5; font-size: 12px; padding: 5px 7px; }
-.capture-detail video { display: block; width: 100%; max-height: 60dvh; background: #090c15; margin-bottom: 14px; }
 body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-controller) .controller-guide { display:none; }
 </style>
 <link rel="stylesheet" href="field-menu.css">
@@ -146,7 +117,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
   </section>
   <div id="fieldProgress" class="field-instrument" aria-label="Valley survey progress">
     <div><span>Valley survey</span><span id="surveyCount"></span></div>
-    <div class="survey-track" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="survey-track" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
   </div>
   <figure id="fieldMap" class="field-instrument" aria-label="North-up trail map. The arrow shows your heading and the gold diamond marks your destination.">
     <canvas id="fieldChart" width="208" height="208" aria-hidden="true"></canvas><span class="map-north" aria-hidden="true">N</span>
@@ -172,33 +143,40 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
 </div>
 <dialog id="fieldMenu" aria-labelledby="fieldTitle">
   <header><div><div class="wordmark" aria-hidden="true">T<span>A</span>RN</div><h2 id="fieldTitle">Field menu</h2></div><button id="menuClose" autofocus>Resume</button></header>
-  <fieldset id="playerSettings"><legend>Player settings</legend>
-    <label for="animalChoice">Play as</label><select id="animalChoice"></select> <button id="newIndividual" type="button" hidden>New individual</button>
-    <div class="camera-options" role="group" aria-label="Camera view">
-      <button id="bFirstPerson" type="button" aria-pressed="false">First person</button>
-      <button id="bCamera" type="button" aria-pressed="true">Third person</button>
+  <fieldset id="playerSettings"><legend>Traveler</legend>
+    <div class="settings-row animal-row">
+      <label for="animalChoice">Play as</label><select id="animalChoice"></select><button id="newIndividual" type="button" hidden>New individual</button>
     </div>
-    <div id="animalGestures" hidden><button type="button" id="bTalk" title="Talk (Y)">Talk</button> <button type="button" id="bWag" title="Wag (U)">Wag</button></div>
-    <button id="fieldDisplay" type="button" aria-pressed="true">Field HUD</button>
+    <div class="settings-row"><span id="cameraLabel">Camera</span>
+      <div class="camera-options" role="group" aria-labelledby="cameraLabel">
+        <button id="bFirstPerson" type="button" aria-pressed="false">First person</button><button id="bCamera" type="button" aria-pressed="true">Third person</button>
+      </div>
+    </div>
+    <div class="settings-row" id="animalGestures" hidden><span>Gestures</span><div><button type="button" id="bTalk" title="Talk (Y)">Talk</button> <button type="button" id="bWag" title="Wag (U)">Wag</button></div></div>
     <span id="animalStatus" role="status"></span>
   </fieldset>
-  <fieldset><legend>Sky & weather</legend>
-  <button id="bRain" type="button" aria-pressed="false">Spore rain</button>
-  <button id="bStorm" type="button" aria-pressed="false">Storm</button>
-  <button id="bNight" type="button" aria-pressed="false">Night</button>
-  <button id="bDay" type="button" aria-pressed="false">Day cycle</button>
-  <button id="bTimelapse" type="button" aria-pressed="false" title="Watch a full Tarn day in 28 seconds (L)">Timelapse</button>
-</fieldset><fieldset><legend>Engine</legend>
-  <button id="bMode" type="button" title="Switch the surface field engine">boxel</button>
-  <button id="bHud" type="button" aria-pressed="false">Readout</button>
-</fieldset><fieldset><legend>Clips</legend>
-  <button id="capture-record" type="button" aria-pressed="false" title="Start or stop recording (backtick)">Record</button>
-  <button id="capture-gallery" type="button" title="Open clip gallery (G)">Gallery</button>
-</fieldset>
-  <p class="desktop-guide">Walk with WASD · S to back up · Shift + S to turn around<br>Shift to run · Space to jump · Click to throw<br>Drag or scroll with two fingers to look · Q for menu<br>Right-click for free look · Esc to release</p>
-  <p class="touch-guide">Left thumb to walk · Push farther to run<br>Drag the right side to look · Tap Jump to leap or Throw for a glowstone</p>
-  <p>Move into deep water to swim. Keep moving up a steep slope to scramble.</p>
-  <p class="controller-guide">Controller · Left stick to move · Right stick to look<br>Right trigger to run · A to jump · X to throw · Y for camera · Menu to open<br>D-pad to browse · A to select · B to return</p>
+  <fieldset><legend>Sky &amp; weather</legend>
+    <button id="bNight" type="button" aria-pressed="false">Night</button>
+    <button id="bDay" type="button" aria-pressed="false">Day cycle</button>
+    <button id="bTimelapse" type="button" aria-pressed="false" title="Watch a full Tarn day in 28 seconds (L)">Timelapse</button>
+    <button id="bRain" type="button" aria-pressed="false">Spore rain</button>
+    <button id="bStorm" type="button" aria-pressed="false">Storm</button>
+  </fieldset>
+  <fieldset><legend>Display</legend>
+    <button id="fieldDisplay" type="button" aria-pressed="true">Field HUD</button>
+    <button id="bMode" type="button" title="Switch the surface field engine">boxel</button>
+    <button id="bHud" type="button" aria-pressed="false">Readout</button>
+  </fieldset>
+  <fieldset><legend>Clips</legend>
+    <button id="capture-record" type="button" aria-pressed="false" title="Start or stop recording (backtick)">Record</button>
+    <button id="capture-gallery" type="button" title="Open clip gallery (G)">Gallery</button>
+  </fieldset>
+  <details class="controls"><summary>Controls</summary>
+    <p class="desktop-guide">WASD to walk · Shift to run · Space to jump<br>S to back up · Shift + S to turn around<br>Drag or two-finger scroll to look · Click to throw<br>Right-click for free look · Esc to release · Q for menu</p>
+    <p class="touch-guide">Move with your left thumb. Push farther to run. Drag the right side to look. Tap Jump to leap or Throw for a glowstone.</p>
+    <p class="controller-guide">Left stick to move · Right stick to look · RT to run<br>A to jump · X to throw · Y for camera · Menu to open<br>D-pad to browse · A to select · B to return</p>
+    <p>Move into deep water to swim. Keep moving up a steep slope to scramble.</p>
+  </details>
 </dialog>
 
 <div id="capture-status" role="status"></div>
@@ -210,7 +188,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
   <p class="capture-hint" role="status"></p>
   <div class="capture-list"></div>
   <div class="capture-detail" hidden>
-    <video aria-label="Recorded gameplay" controls playsinline preload="metadata"></video>
+    <video aria-label="Recorded gameplay" playsinline preload="metadata"></video>
     <div class="capture-actions"><button type="button">Back to clips</button><a>Download clip</a></div>
   </div>
 </dialog>
@@ -222,19 +200,25 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
 </template>
 
 <div id="intro">
-  <div class="card">
-    <h1 class="wordmark" aria-label="Tarn">T<span>A</span>RN</h1>
-    <p>Follow the river to the falls, swim across the lake, or climb the eastern rock shelf.</p>
-    <details class="controls"><summary>Controls</summary>
-    <div class="keys" id="keys">
-      <b>keyboard</b><span>WASD to move · Shift to run · Space to jump</span>
-      <b>mouse / pad</b><span>drag or two-finger scroll to look · click to throw</span>
-      <b>controller</b><span>A to enter · sticks to move and look · RT to run · A to jump</span>
+  <div class="cover-spread">
+    <div class="card">
+      <h1 class="wordmark" aria-label="Tarn">T<span>A</span>RN</h1>
+      <h2>Lakeshore valley</h2>
+      <p>Follow the shore trail to Hollow Arch. Take the switchbacks up for a view across the lake.</p>
+      <div class="departure">
+        <button class="go" id="go" type="button" disabled>Preparing the valley…</button>
+        <a class="go" id="bootRetry" href="?light" hidden>Try lighter graphics</a>
+        <div class="status" role="status" id="status">Downloading the game…</div>
+      </div>
+      <details class="controls"><summary>Controls</summary>
+        <div class="keys" id="keys">
+          <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump</span>
+          <b>Mouse / pad</b><span>Drag or two-finger scroll to look · Click to throw</span>
+          <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump</span>
+        </div>
+      </details>
     </div>
-    </details>
-    <button class="go" id="go" type="button" disabled>Preparing the valley…</button>
-    <a class="go" id="bootRetry" href="?light" hidden>Try lighter graphics</a>
-    <div class="status" role="status" id="status">Downloading the game…</div>
+    <figure class="cover-plate"><div class="cover-art" role="img" aria-label="Rivergale on a rocky shore beneath snowcapped peaks"></div><figcaption>Rivergale</figcaption></figure>
   </div>
 </div>
 <div id="err" hidden></div>
@@ -248,6 +232,13 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
   retry.href = light.href;
   if (location.search.indexOf('light') >= 0) retry.textContent = 'Retry lighter graphics';
   function failed(message) {
+    if (/failed to fetch|failed to load module|error loading dynamically imported module|load failed|networkerror/i.test(message)) {
+      message = 'The game files could not be downloaded. Check your connection and try again.';
+      retry.href = location.href;
+      retry.textContent = 'Retry download';
+    }
+    document.documentElement.classList.add('intro');
+    document.getElementById('err').hidden = true;
     document.getElementById('go').disabled = true;
     document.getElementById('status').textContent = message;
     document.getElementById('go').textContent = 'Couldn’t open the valley';

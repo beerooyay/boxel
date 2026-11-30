@@ -1,4 +1,4 @@
-import { hollowArch } from './landmarks.js';
+import { archCrestOffset, archStrike, hollowArch } from './landmarks.js';
 
 // A remnant of tilted beds on the eastern shelf. Each station is a cut across
 // the strike: distance, crest, ceiling of the eroded opening, half thickness.
@@ -19,12 +19,12 @@ const sections = [
 // face fractures differently. The two walls do not mirror each other.
 const contour = [
   [0.49,0.00], [0.83,0.07], [0.97,0.26], [0.89,0.46], [1.09,0.50],
-  [0.99,0.63], [0.90,0.79], [0.98,0.82], [0.68,0.96], [0.26,1.00],
+  [0.99,0.63], [0.90,0.79], [0.98,0.82], [0.68,0.96], [0.26,1.00], [0,0.996],
   [-0.35,0.97], [-0.70,0.92], [-0.99,0.75], [-0.91,0.53],
   [-1.02,0.46], [-0.99,0.26], [-0.76,0.12], [-0.39,0.045], [0,-0.02],
 ];
 const [centerX,centerZ] = hollowArch;
-const strikeX = Math.cos(0.32), strikeZ = Math.sin(0.32);
+const [strikeX,strikeZ] = archStrike;
 
 export function createRidgeArch(groundAt) {
   const base = groundAt(centerX,centerZ);
@@ -39,8 +39,18 @@ export function createRidgeArch(groundAt) {
       // Buried feet reach into the actual hillside, even where the slope
       // falls away into water. Only the arch itself has a suspended soffit.
       const bottom = ceiling < -1 ? Math.min(ceiling,groundAt(centerX+x,centerZ+z)-base-1.4) : ceiling;
-      const y = bottom+(crest-bottom)*h + fracture*0.23 + 0.27*across
+      let y = bottom+(crest-bottom)*h + fracture*0.23 + 0.27*across
               + 0.18*Math.sin(2.3*u-3.1*h+across);
+      // Weathering cut a continuous bench near the upper edge of the main
+      // bed. The edges and overhangs retain their fractured cross-section.
+      if (offset===0 && h>0.90 && u>-11 && u<26) {
+        const crown=Math.hypot((u+6)*0.72,d-archCrestOffset(u));
+        const width=2.85+Math.max(0,1-crown/4);
+        const lateral=Math.max(0,Math.min(1,(width-Math.abs(d-archCrestOffset(u)))/1.1));
+        const weight=lateral*Math.min(1,(u+11)/3,(26-u)/3);
+        const tread=16.55+0.152*(26-Math.max(0,u+4))+0.08*Math.sin(u*.49)+0.035*d;
+        y+=(tread-y)*weight;
+      }
       positions.push(x,y,z);
     }
   }
@@ -70,6 +80,20 @@ export function createRidgeArch(groundAt) {
   sheet([[16,-1,-8,1.1],[18.5,4.7,-8,2.7],[20.5,7.6,-8,3.0],
     [24,8.3,-8,3.4],[25.6,6.4,-8,3.6],[29.5,5.9,-8,3.2],
     [31.6,4.0,-8,2.4],[35,3.5,-8,1.8],[37,-1,-8,1.1]],5.3);
+  // The cap breaks back into the scree as discontinuous bedding ribs. Each
+  // end dips below the slope; only the scarp and part of its lip are exposed.
+  for (const [start,end,offset,relief] of [[19.5,27.4,14.3,2.3],[28.9,36.3,14.6,1.8],
+    [25.5,33.8,19.2,2.5],[33.1,40.6,21.1,1.7],[22,27.2,23.6,1.5]]) {
+    const stations=[];
+    for (let i=0;i<=6;i++) {
+      const t=i/6, u=start+(end-start)*t, d=archCrestOffset(u)-0.65+offset;
+      const x=centerX+strikeX*u-strikeZ*d, z=centerZ+strikeZ*u+strikeX*d;
+      const lip=Math.min(1,3.9*t,3.4*(1-t));
+      const crest=groundAt(x,z)-base-0.75+(relief+0.75)*lip;
+      stations.push([u,crest,-8,.55+lip*.95]);
+    }
+    sheet(stations,offset);
+  }
   const normals = new Float32Array(positions.length), bins = new Map();
   const binKey = (x,z) => Math.floor(x/2)+1024*Math.floor(z/2);
   for (let i=0; i<faces.length; i+=3) {
@@ -97,7 +121,7 @@ export function createRidgeArch(groundAt) {
   // the sloping ends can be scrambled over. Farther locations cost one AABB.
   function spanAt(x,z) {
     x-=centerX; z-=centerZ;
-    if (Math.abs(x)>46 || Math.abs(z)>24) return null;
+    if (Math.abs(x)>46 || z< -24 || z>40) return null;
     const candidates=bins.get(binKey(x,z));
     if (!candidates) return null;
     let bottom=Infinity, top=-Infinity;

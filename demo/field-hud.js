@@ -1,10 +1,20 @@
 // North is -z in the valley. The chart uses the same height and water surfaces as the player.
-import { WORLD_HALF, trail, valleyWalks, rangeWalks, shoreWalk, waterLevel, riverX, falls, summit, hollowArch } from './landmarks.js';
+import { WORLD_HALF, trail, valleyWalks, rangeWalks, shoreWalk, crestWalk, waterLevel, riverX, falls, summit, hollowArch } from './landmarks.js';
 
+const switchbacks = valleyWalks.archAscent;
+const crown = { name:'Crown Lookout', cue:'Cross the stone crown', point:crestWalk.at(-1) };
 const route = [
   { name: 'Hollow Arch', cue: 'Follow the shore trail', point: hollowArch },
+  crown,
   { name: 'River Falls', cue: 'Find the eastern bank', point: [riverX(falls.lip) + 3.2, falls.lip + 1.8] },
   { name: 'Summit Lookout', cue: 'Climb the switchbacks', point: summit },
+];
+// The lookout sits over its own approach. Guide by elevation so the marker
+// leads around the bluff and up each traverse before pointing across the cap.
+const ascentMarkers = [
+  [9.15,switchbacks[0],'Follow the eastern shelf'], [13.3,switchbacks[4],'Climb the first switchback'],
+  [16.9,switchbacks[8],'Turn back toward the bluff'], [19.1,switchbacks[11],'Follow the lake-side bend'],
+  [21.9,switchbacks.at(-1),'Take the upper traverse'],
 ];
 const crests = {
   rivergale: ['plume', '#a5e8eb'], bracken: ['mineral', '#f3ca87'],
@@ -46,11 +56,12 @@ function surveyChart(heightAt, ready) {
     pen.scale(size / span, size / span);
     pen.translate(WORLD_HALF, WORLD_HALF);
     pen.lineJoin = 'round'; pen.lineCap = 'round';
-    for (const walk of [trail, ...Object.values(valleyWalks), ...Object.values(rangeWalks), shoreWalk]) {
+    for (const walk of [trail, ...Object.values(valleyWalks), ...Object.values(rangeWalks), shoreWalk, crestWalk]) {
       pen.beginPath();
       for (const [x, z] of walk) pen.lineTo(x, z);
-      pen.lineWidth = walk === shoreWalk ? 1.7 : 1;
-      pen.strokeStyle = walk === shoreWalk ? '#d8c291' : '#a29f83';
+      const marked = walk === shoreWalk || walk === switchbacks || walk === crestWalk;
+      pen.lineWidth = marked ? 1.7 : 1;
+      pen.strokeStyle = marked ? '#d8c291' : '#a29f83';
       pen.stroke();
     }
     ready(atlas);
@@ -98,7 +109,8 @@ export function createFieldHud(heightAt) {
   const crest = el('familyMark'), title = el('waypointName'), hint = el('waypointHint'), distance = el('waypointDistance');
   const survey = el('surveyCount'), segments = [...pad.querySelectorAll('.survey-track i')];
   const chart = createChart(el('fieldChart'), heightAt);
-  let visited = 0, lastVisit = -1, lastMetres = -1, lastAnimal, lastGait;
+  let visited = 0, lastVisit = -1, lastMetres = -1, lastAnimal, lastGait, lastCue;
+  const crownFloor = heightAt(...hollowArch) + 18;
   let enabled = true;
   try { enabled = localStorage.getItem('tarn.field-instruments') !== 'off'; } catch {}
   const apply = () => {
@@ -110,22 +122,23 @@ export function createFieldHud(heightAt) {
     enabled = !enabled; apply();
     try { localStorage.setItem('tarn.field-instruments', enabled ? 'on' : 'off'); } catch {}
   });
-  return ({x, z, yaw, animal = 'Explorer', gait = 'Idle'}) => {
+  return ({x, y, z, yaw, animal = 'Explorer', gait = 'Idle'}) => {
     let target = route[visited];
-    let metres = target ? Math.hypot(x - target.point[0], z - target.point[1]) : 0;
-    if (target && metres <= 3.2) {
+    if (target && (target !== crown || y >= crownFloor) && Math.hypot(x-target.point[0],z-target.point[1]) <= 3.2) {
       target = route[++visited];
-      metres = target ? Math.hypot(x - target.point[0], z - target.point[1]) : 0;
     }
     if (!enabled || pad.hidden) return;
+    const marker = target === crown && ascentMarkers.find(([ceiling])=>y<ceiling);
+    const point = marker ? marker[1] : target?.point;
+    const cue = marker ? marker[2] : target?.cue ?? 'All landmarks reached';
+    if (cue !== lastCue) { hint.textContent = cue; lastCue = cue; }
     if (lastVisit !== visited) {
       title.textContent = target?.name ?? 'Valley surveyed';
-      hint.textContent = target?.cue ?? 'All landmarks reached';
       survey.textContent = visited + ' / ' + route.length;
       segments.forEach((segment, i) => segment.classList.toggle('visited', i < visited));
       lastVisit = visited; lastMetres = -1;
     }
-    const rounded = Math.round(metres);
+    const rounded = point ? Math.round(Math.hypot(x-point[0],z-point[1])) : 0;
     if (rounded !== lastMetres) {
       distance.textContent = target ? rounded + ' m' : '';
       lastMetres = rounded;
@@ -138,6 +151,6 @@ export function createFieldHud(heightAt) {
     if (gait !== lastGait) {
       motion.textContent = gaitNames[gait] || gait || 'At rest'; lastGait = gait;
     }
-    chart(x, z, yaw, target?.point);
+    chart(x, z, yaw, point);
   };
 }

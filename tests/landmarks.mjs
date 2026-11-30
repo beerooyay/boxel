@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hollowArch, inRestArea, overlooks, rangeWalks, riverFlow, riverX, shoreWalk, spring, terrainHeight, trail, trailCover, trailDistance, valleyWalks, waterLevel } from '../demo/landmarks.js';
+import { crestWalk, hollowArch, inRestArea, overlooks, rangeWalks, riverFlow, riverX, shoreWalk, spring, terrainHeight, trail, trailCover, trailDistance, valleyWalks, waterLevel } from '../demo/landmarks.js';
 import { createRidgeArch } from '../demo/ridge-landmark.js';
 
 test('the full tread of every valley walk survives spatial bin boundaries', () => {
@@ -42,6 +42,28 @@ test('both banks of the shallow ford stay below the uphill walking limit', () =>
     assert.ok(Math.abs(next - previous) / 0.1 < 0.65);
     previous = next;
   }
+});
+
+test('the eastern switchbacks meet a continuous paw-width tread on the actual arch roof', () => {
+  const ground = (x,z) => terrainHeight(x,z,8), arch = createRidgeArch(ground);
+  assert.deepEqual(valleyWalks.archAscent[0],rangeWalks.east[2]);
+  assert.deepEqual(valleyWalks.archAscent.at(-1).slice(0,2),crestWalk[0]);
+  const walk=[...valleyWalks.archAscent,...crestWalk.slice(1)];
+  for (let i=1; i<walk.length; i++) {
+    const [x,z]=walk[i-1], dx=walk[i][0]-x, dz=walk[i][1]-z;
+    const length=Math.hypot(dx,dz), steps=Math.ceil(length*10);
+    for (const side of [-0.55,0,0.55]) {
+      let last;
+      for (let j=0; j<=steps; j++) {
+        const px=x+dx*j/steps-side*dz/length, pz=z+dz*j/steps+side*dx/length;
+        const y=Math.max(ground(px,pz),arch.spanAt(px,pz)?.top ?? -Infinity);
+        if (j) assert.ok(Math.abs(y-last)*steps/length < 0.7, `excessive grade along arch segment ${i}`);
+        last=y;
+      }
+    }
+  }
+  const [x,z]=crestWalk.at(-1), span=arch.spanAt(x,z);
+  assert.ok(span.top > ground(x,z)+17 && span.bottom > ground(x,z)+7);
 });
 
 test('outer treads stay below walking grade and meet at the same elevation', () => {

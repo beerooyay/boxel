@@ -29,9 +29,9 @@ import { createSailwings } from './fauna.js';
 import { cloudSky, createClouds } from './clouds.js?tablet=2';
 import { bakeCanopy, valleyAir, canopyShelter } from './atmosphere.js';
 import { createAudio } from './audio.js';
-import { bakeGroundLight, groundLight, mistFragment, viewRay } from './valley-light.js';
+import { bakeGroundLight, groundLight, mistFragment, shaftAngle, viewRay } from './valley-light.js';
 import { cameraJitter, depthRange, historyColor, temporalFragment } from './temporal.js';
-import { createShadows } from './shadows.js';
+import { animalShade, createAnimalShadow, createShadows } from './shadows.js';
 // Tarn: sixteen acres of lake shore and highlands on Tarn, under a ringed giant.
 //
 // The world remembers you through three boxel fields on the unbounded plane of 12.5 cm cells:
@@ -42,7 +42,7 @@ import { createShadows } from './shadows.js';
 // that can still matter exist. The renderer sees the map through one R8 texture per field and
 // re-uploads exactly the blocks the engine holds, clearing the ones it lets go.
 
-import { WORLD_HALF, VALLEY_HALF, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverFlow, waterLevel } from './landmarks.js';
+import { WORLD_HALF, VALLEY_HALF, archCrestOffset, archPoint, archStrike, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverFlow, waterLevel } from './landmarks.js';
 import { createRidgeArch } from './ridge-landmark.js';
 import { companionWorlds, oceanAtlasFragment, skyBodies } from './worlds.js';
 import { load } from '../ffi/boxel.js';
@@ -61,7 +61,8 @@ const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoint
 const lightMode = qs.has('light');
 const bootStatus = message => { document.getElementById('status').textContent = message; };
 bootStatus('Starting the graphics engine…');
-const surfacesReady = Promise.all(['boulder-surface.jpg', 'bark-color.jpg', 'bark-normal.jpg'].map(loadSurface));
+const surfacesReady = Promise.all(['boulder-surface.jpg', 'bark-color.jpg', 'bark-normal.jpg',
+  lightMode || touch ? 'forest-floor-small.webp' : 'forest-floor.webp'].map(loadSurface));
 const leafSpraysReady = loadLeafSprays(touch, lightMode);
 if (touch) document.body.classList.add('touch');
 
@@ -725,7 +726,7 @@ void main(){
   vCrown=clamp((aPos.y-0.25)*0.64+1.04*length(aPos.xz),0.,1.);
   vec2 uv=fieldUV(aSite.xz);
   vAir=airAt(vWP);
-  vField=vec3(0.,uSheet,aTissue>=0. ? canopyCover(vWP) : 0.);
+  vField=vec3(0.,uSheet,aTissue>=0. ? canopyCover(vWP) : max(0.,p.y*aSite.w));
   if (uTreeFields!=0 && all(lessThanEqual(abs(uv-0.5),vec2(0.5)))) {
     if ((uTreeFields&1)!=0) vField.x=textureLod(uGlow,uv,0.).r;
     float localWet=(uTreeFields&2)!=0 ? textureLod(uGround,uv,0.).r : 0.;
@@ -793,13 +794,20 @@ void main(){
       vec3 projected=w.x*texture(uBarkColor,p.zy).rgb+w.y*texture(uBarkColor,p.xz).rgb+w.z*texture(uBarkColor,p.xy).rgb;
       bark=mix(bark,projected,vBarkSpace.w);
     }
-    if(vHue>1.) bark*=vec3(0.37,0.32,0.33);
-    n=normalize(n+relief);
+    // Resolve bark plates in the scan before applying the individual tree's
+    // pigment. A dark maple still picks up skylight on its raised lips.
+    float plate=smoothstep(.045,.24,dot(bark,vec3(.28,.55,.17)));
+    float foot=1.-smoothstep(.12,1.5,vField.z);
+    float patina=vnoise(vBarkSpace.xz*1.8+vec2(.32,.91)*vBarkSpace.y);
+    float crust=smoothstep(.54,.75,patina+.12*n.y)*plate*(.18+.55*foot);
+    if(vHue>1.) bark*=vec3(.46,.385,.38);
+    bark=mix(bark,vec3(.132,.146,.108)*(.74+.39*plate),crust);
+    n=normalize(n+relief*mix(1.30,.94,crust));
     float damp=vField.y;
-    bark*=1.-0.29*damp;
+    bark*=1.-damp*(.26+.15*(1.-plate));
     vec3 sun=uSunCol*directLight(vWP), sky=ambient(n)*contactLight(vWP);
-    colour=bark*(sky*1.78+floraSpill(vWP)+sun*(0.075+0.94*max(0.,dot(n,uSunDir))));
-    colour+=sun*damp*0.055*pow(max(0.,dot(n,normalize(view+uSunDir))),23.);
+    colour=bark*(sky*(1.49+.40*plate)+floraSpill(vWP)+sun*(0.066+1.03*max(0.,dot(n,uSunDir))));
+    colour+=sun*(.006+.029*plate+.051*damp)*pow(max(0.,dot(n,normalize(view+uSunDir))),mix(13.,29.,damp));
     float fissure=1.-smoothstep(0.045,0.16,dot(bark,vec3(0.3,0.6,0.1)));
     colour+=crownPigment(vHue)*fissure*uNight*(0.009+0.06*glowI(vField.x));
   }
@@ -809,13 +817,14 @@ void main(){
 // Air and overhead shelter change slowly across the terrain mesh. Keep the
 // fine shadow comparisons, material normals and field filaments at each pixel.
 const ANIMAL = TEST ? null : animalProgram(program, WORLD_VS + swimmerWaterlineGLSL);
+const ANIMAL_DEPTH = TEST ? null : animalProgram(program, WORLD_VS + swimmerWaterlineGLSL, true);
 const TERRAIN = program(WORLD_VS + valleyAir + canopyShelter + `
 in vec3 aPos; in vec4 aNor; in vec2 aGround; out vec4 vAir; out float vCover; out vec3 vGround; out vec3 vWP; out vec3 vN;
 void main(){
   vCover = canopyCover(aPos); vAir = airAt(aPos);
   vGround = vec3(aGround,aNor.w); vWP = aPos; vN = aNor.xyz; gl_Position = project(aPos);
 }`,
-`uniform sampler2D uTrailMaterial, uRockSurface; uniform vec4 uFoxShadow, uPawShadow[4]; uniform vec2 uShadowSize; uniform float uClip; in vec4 vAir; in float vCover; in vec3 vGround; in vec3 vWP; in vec3 vN; out vec4 o;
+animalShade + `uniform sampler2D uTrailMaterial, uRockSurface, uFloorScan; uniform vec4 uFoxShadow, uPawShadow[4]; uniform vec2 uShadowSize; uniform float uClip; in vec4 vAir; in float vCover; in vec3 vGround; in vec3 vWP; in vec3 vN; out vec4 o;
 // Project the same mineral grain onto the bank, floor and sidewalls.
 vec3 bankWeights(vec3 n){
   vec3 w = abs(n); w *= w; w *= w; return w / (w.x + w.y + w.z);
@@ -1095,8 +1104,21 @@ void main(){
     vec3 leafMould = mix(vec3(0.118,0.054,0.021),vec3(0.45,0.248,0.088),crumb);
     floorCol = mix(floorCol,leafMould,litterCover);
     float soilWeight=max(soilCover,meadowFloor);
-    alb=mix(alb,floorCol,soilWeight);
     vec2 relief=(2.*coarse.rg-1.)*0.65 + transpose(rot)*(2.*detail.rg-1.)*0.53;
+    if (dn>0.) {
+      // This two-metre scan keeps a leaf edge, its shadowed socket and the
+      // change in normal together. Feet press loose litter into the trail.
+      const mat2 bed=mat2(.96,-.28,.28,.96);
+      vec2 bedUV=bed*p*.47+vec2(.24*n1,.16*n2);
+      vec4 scan=textureGrad(uFloorScan,bedUV,.47*(bed*dx),.47*(bed*dy));
+      float leaf=clamp((1.-scan.a)*1.65,0.,1.);
+      float settled=leaf*dn*(.09+.77*loose+.12*vCover);
+      vec3 leafHue=mix(vec3(.20,.088,.035),vec3(.46,.30,.093),scan.b);
+      floorCol=mix(floorCol,leafHue,settled);
+      floorCol*=1.+dn*(scan.b-.5)*mix(1.18,.80,leaf);
+      relief+=transpose(bed)*(2.*scan.rg-1.)*dn*(.87-.32*compact);
+    }
+    alb=mix(alb,floorCol,soilWeight);
     float surfaceRelief = mix(1.05,0.55,compact*(1.-grit));
     N=normalize(N+vec3(relief.x,0.,relief.y)*soilWeight*surfaceRelief);
     rough=mix(rough,0.93-0.14*compact-0.16*grit,soilWeight);
@@ -1127,7 +1149,7 @@ void main(){
   // Only exposed faces need surface light. Caustics also tint indirect light
   // in the shallows, so they share the same visibility sample here.
   float sun = 0.;
-  if (dot(N, uSunDir) > 0. || (cobZ > 0.01 && under > 0. && uNight < 1.)) sun = directLight(vWP);
+  if (dot(N, uSunDir) > 0. || (cobZ > 0.01 && under > 0. && uNight < 1.)) sun = directLight(vWP)*animalVisibility(vWP);
   if (cobZ > 0.01) {
     mat2 driftDir = mat2(0.89, 0.46, -0.46, 0.89);
     vec2 stretch = vec2(0.57, 1.12);
@@ -1202,9 +1224,10 @@ void main(){
   vBed = vec4(max(0.,aBed.z),aBed.w,max(aS.x,aS.z),max(0.,-aBed.z)); vToe = rp.y;
   gl_Position = project(vWP);
 }`,
-`uniform float uClip; uniform sampler2D uRockSurface;
+animalShade + `uniform float uClip; uniform sampler2D uRockSurface, uFloorScan;
 flat in vec4 vBed; flat in vec3 vAlong, vUp; in vec3 vWP, vLoc, vNl; in float vH, vToe, vCurv; out vec4 o;
 void main(){
+  vec2 floorDx=.47*dFdx(vWP.xz),floorDy=.47*dFdy(vWP.xz);
   if (vWP.y < uClip) discard;
   vec3 V = normalize(uCam - vWP);
   vec2 uv = fieldUV(vWP.xz); float inf = inField(uv);
@@ -1275,6 +1298,25 @@ void main(){
         float band=vnoise(vec2(bedId,3.7));
         vec3 strata=mix(vec3(.73,.77,.81),vec3(1.13,1.02,.87),band);
         alb*=mix(vec3(1.),strata*(1.-.41*cut)*(1.-.42*vein),1.-.8*cap);
+        // On the crown the moss parts along the weathered tread, opening
+        // into a scuffed patch where the trail ends above the lake.
+        const vec2 strike=vec2(${archStrike[0].toFixed(6)},${archStrike[1].toFixed(6)});
+        float along=dot(vLoc.xz,strike), across=dot(vLoc.xz,vec2(-strike.y,strike.x));
+        float spine=1.2*sin(0.155*along+0.4)+0.055*along+0.65;
+        float path=length(vec2(max(-6.-along,0.)+max(along-22.,0.),across-spine));
+        float lookout=1.23*(1.-smoothstep(0.,4.,abs(along+6.)));
+        float wear=(1.-smoothstep(.42,.97+lookout+.46*(humus-.5),path))*smoothstep(.67,.91,Nl.y)*smoothstep(14.,16.,vLoc.y);
+        vec3 dust=vec3(.225,.187,.147)*(.65+.59*speck+.19*n2);
+        if(near>0. && wear>.001) {
+          vec4 earth=textureGrad(uFloorScan,vWP.xz*.47,floorDx,floorDy);
+          // Compacted rock flour collects in the hollows. Worn bedrock
+          // still breaks through at the high points of the cap.
+          float pocket=clamp(.84-.47*speck+.24*(n2-.5),0.,1.);
+          dust*=1.+near*pocket*1.55*(earth.b-.50);
+          vec3 grain=vec3(earth.r-.5,0.,earth.g-.5);
+          N=normalize(N+near*wear*pocket*(grain-N*dot(N,grain)));
+        }
+        alb=mix(alb,dust,.89*wear);
       }
     }
     float shoreWet;
@@ -1283,7 +1325,8 @@ void main(){
     // soil splashed up the foot, and the foot darker where the ground hides it from the sky
     alb = mix(alb, vec3(0.15, 0.115, 0.085) * (0.8 + 0.4 * n2), (1. - smoothstep(-0.39, -0.16, vToe + 0.05 * (speck - 0.5))) * 0.32);
     alb *= (1. - 0.3 * wet) * mix(0.64, 1., smoothstep(-0.39, 0.03, vToe));
-    col = pbr(alb, mix(0.8 - 0.15 * lich, 0.14, wet * 0.9), 0., N, V, vWP);
+    float sun = dot(N,uSunDir)>0. ? directLight(vWP)*animalVisibility(vWP) : 0.;
+    col = pbr(alb, mix(0.8 - 0.15 * lich, 0.14, wet * 0.9), 0., N, V, vWP, sun, canopyCover(vWP));
     // light the sunlit soil around the stone throws back up onto its lower faces, warm as the trail it lies by
     float below = clamp(0.55 - 0.65 * N.y, 0., 1.);
     float bounce = below * smoothstep(-0.40,-0.08,vToe) * (1. - uNight);
@@ -1598,7 +1641,7 @@ void main(){
 }`;
 const grassHeader = WORLD_VS + BRUSH_VS + clumpGLSL + grassDefines + (!TEST ? bladeStateGLSL : '');
 const GRASS = program(grassHeader + meadowLodGLSL + valleyAir + floraPalette + bladeVertex,
-(GRASS_LAB ? '#define GRASS_LAB\n' : '') + `
+(GRASS_LAB ? '#define GRASS_LAB\n' : '') + animalShade + `
 #ifdef GRASS_LAB
 in float vContact;
 #endif
@@ -1624,7 +1667,7 @@ void main(){
   float rib = (1. - smoothstep(0.035, 0.12 + footprint, abs(vGA.z))) * (1. - smoothstep(0.17, 0.72, footprint));
   float margin = smoothstep(0.62, 1., abs(vGA.z))*(1.-smoothstep(0.30,0.90,footprint));
   gc *= 1. + (0.24*rib + 0.11*margin) * smoothstep(0.05, 0.36, y);
-  vec3 sunlight=uSunCol*directLight(vWP);
+  vec3 sunlight=uSunCol*directLight(vWP)*animalVisibility(vWP);
   vec3 lit = floraLight(gc,vWP,normalize(vN),normalize(uCam-vWP),y,0.12*(1.-vDry),sunlight);
   if (vGlow > 0. && uNight > 0.) {
     // The root samples the field once for the bent shoot. Its sheath stays dark
@@ -2658,6 +2701,20 @@ function scatter(near, fixed, meshes) {
   boulders.sort((a,b) => Math.max(b[3],b[5])-Math.max(a[3],a[5]));
   boulders.forEach(place);
   gravel.forEach(place);
+  // Exposed flakes along the bed strike sit on the actual crown triangles.
+  // The flatter, finer chips drift onto the margin of the worn strip.
+  const crownRand=rng(4141), crownHeight=(x,z)=>ridgeArch.spanAt(x,z)?.top ?? -100;
+  for (const [station,side] of [[-8,1],[-5,-1],[1.5,1],[3,-1],[9,1],[12.5,-1],[18,-1]]) {
+    for (let i=0;i<9;i++) {
+      const u=station+(crownRand()-.5)*2.4;
+      const [x,z]=archPoint(u,archCrestOffset(u)+side*(1.10+crownRand()*1.15));
+      const size=i===0 ? .44 : .07+crownRand()**2*.23, sz=size*(.42+.30*crownRand()), sy=size*.33;
+      const yaw=.19+.43*crownRand(), seat=stoneBed(crownHeight,x,z,size,sy,sz,yaw,3);
+      if (!seat) continue;
+      rv[3].push(x,crownHeight(x,z),z,yaw); rs[3].push(size,sy,sz,crownRand());
+      beds[3].push(seat.gx,seat.gz,.38,0);
+    }
+  }
   return { rv: rv.map((a) => new Float32Array(a)), rs: rs.map((a) => new Float32Array(a)), beds: beds.map(a => new Float32Array(a)), trees: new Float32Array(trees) };
 }
 
@@ -2832,6 +2889,21 @@ function plantScatter(sc, near, shelterAt) {
           P.push(x, y - 0.02, z, scale); F.push(angle, length, 0.06, kind);
           S2.push(kind === 4 ? 0.56 : 0.29, 0.94, 0, 0);
         }
+      }
+    }
+  }
+  // Short spiral fronds live in sheltered seams. Only a few wind-pruned
+  // clumps reach above the skyline at the edge of the shelf.
+  const crestRand=rng(34182);
+  for (const [station,side] of [[-8.6,1],[-7,-1],[-4.6,-1],[-1,1],[4.2,-1],[8.5,-1],[14,1],[18.7,-1]]) {
+    for (let i=0;i<9;i++) {
+      const along=station+(crestRand()-.5)*1.15;
+      const [x,z]=archPoint(along,archCrestOffset(along)+side*(1.65+.68*crestRand()));
+      const span=ridgeArch.spanAt(x,z);
+      if (!span) continue;
+      const length=.22+.23*crestRand(), yaw=crestRand()*6.2832;
+      for (const angle of [yaw,yaw+1.5708]) {
+        P.push(x,span.top-.035,z,1); F.push(angle,length,.04,3); S2.push(.24,.85,0,0);
       }
     }
   }
@@ -3111,8 +3183,22 @@ function buildValley() {
     if (nearNy(near,x,z) > 0.74 && trailDistance(x,z) > 2.5 && !rockAt(x,y+0.12,z,0.22,boulderCells))
       canopySites.push(x,y,z,vnoise(x*2.31,z*1.14),h);
   }
+  // A sheltered grove below the hairpins dwindles to two wind-pruned
+  // crowns rooted in the stone. Leave the south-facing lake view open.
+  for (const [along,across,h] of [[39.9,-7.5,4.3],[37.1,-2.1,3.7],[29.9,4.55,2.25],
+    [26.55,11,2.9],[21.65,7.1,3.1],[19,23.8,3.6],[20.9,23.3,1.7],[36.8,24.3,4.2],
+    [39.3,24.8,2.3],[42.2,17.7,3.1],[-13.2,-0.35,3.4],[9.3,-0.2,2.55]]) {
+    const [x,z]=archPoint(along,across), top=ridgeArch.spanAt(x,z)?.top;
+    const y=Math.max(nearH(near,x,z),top ?? -Infinity);
+    canopySites.push(x,y,z,vnoise(x*2.31,z*1.14),h);
+  }
   const stands = forestStands(canopySites, highSites.instances, [sx,nearH(near,sx,sz)-0.08,sz,5.65,0.7317], vnoise, rng,
-    (x,z) => Math.max(Math.abs(x),Math.abs(z)) < NEAR.half ? nearH(near,x,z) : H(x,z));
+    (x,z,plantedY) => {
+      const soil=Math.max(Math.abs(x),Math.abs(z)) < NEAR.half ? nearH(near,x,z) : H(x,z);
+      if (plantedY<soil+0.7) return soil;
+      const roof=ridgeArch.spanAt(x,z);
+      return roof && Math.abs(roof.top-plantedY)<1.5 ? Math.max(roof.top,soil) : soil;
+    });
   const rosettes = { R: [], D: [], M: [], B: [] };
   growRosettes(sc,near,rosettes);
   for (const key of Object.keys(rosettes)) rosettes[key] = new Float32Array(rosettes[key]);
@@ -3611,7 +3697,7 @@ function postProcess(VP, eye, b, w, h, t, tanX, tanY, jitter) {
   const sunEdge=cw>0 ? Math.max(Math.abs(cx/cw),Math.abs(cy/cw)) : Infinity;
   const vis=sm(0.34,0.78,facing)*(1-sm(0.85,1.42,sunEdge));
   gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_2D, post.depth);
-  const rayStrength = vis > 0 ? (HDR ? 0.46 : 0.32) * (1 - night) : 0;
+  const rayStrength = vis > 0 ? (HDR ? 0.46 : 0.32) * (1 - night) * (1-.86*storm) : 0;
   if (rayStrength > 0) {
     pass(P_RAYS, post.rays.f, post.rays.w, post.rays.h, post.res);
     gl.uniform1i(P_RAYS.u('tDepth'), 15); gl.uniform2fv(P_RAYS.u('uDepthRange'), depthRange);
@@ -3625,7 +3711,7 @@ function postProcess(VP, eye, b, w, h, t, tanX, tanY, jitter) {
   const halfCone=Math.atan(Math.hypot(tanX,tanY));
   const sunAngle=Math.acos(Math.min(1,Math.max(-1,b.f[0]*starDirection[0]+b.f[1]*starDirection[1]+b.f[2]*starDirection[2])));
   const fair=(1-night)*(1-storm)*sm(0.055,0.34,starDirection[1])*(1-sm(0.02,0.35,sheet));
-  const mistActive=fair<0.98 || sunAngle < halfCone+Math.acos(0.035**0.1)+0.005;
+  const mistActive=fair<0.98 || sunAngle < halfCone+shaftAngle+0.005;
   for (const p of [P_MIST, P_TEMPORAL]) {
     if (p===P_MIST && !mistActive) continue;
     if (p === P_MIST) pass(p, post.mist.f, post.mist.w, post.mist.h);
@@ -4349,6 +4435,8 @@ let starDirection = SUN, starColor = SUNCOL, starTint = [1, 1, 1], cloudTint = s
 // the two star layers in use (fading from, fading to), the clock angles they were baked for, and whether they must be
 // baked afresh (the clock jumped) or the hand-set star restored to layer 0
 const shadowKeys = { angles: [0, 0], layers: [0, 2], blend: 0, stale: true, moved: false, pending: null };
+const animalShadow = createAnimalShadow(gl, TEST ? 1 : lightMode ? 160 : touch ? 256 : 384);
+let castStrength = 0;
 function starAt(a) {
   const c = Math.cos(a), s = Math.sin(a), [x, y, z] = POLE, [u, v, w] = SUN, d = (u * x + v * y + w * z) * (1 - c);
   return [u * c + (y * w - z * v) * s + x * d, v * c + (z * u - x * w) * s + y * d, w * c + (x * v - y * u) * s + z * d];
@@ -4471,6 +4559,8 @@ function windStrength() { return (rain && !TEST ? 1.18 : 1.0) + 0.7 * storm; }
 function common(p, eye, VP, mirror, t) {
   gl.useProgram(p);
   if (p.worldFrame === undefined) {
+    gl.uniform1i(p.u('uCastDepth'),29);
+    gl.uniform1i(p.u('uFloorScan'),31);
     gl.uniform1i(p.u('uSurface'),28);
     gl.uniform1i(p.u('uMeadowColour'),30);
     gl.uniform1i(p.u('uBarkColor'),26); gl.uniform1i(p.u('uBarkNormal'),27);
@@ -4485,6 +4575,10 @@ function common(p, eye, VP, mirror, t) {
   }
   if (p.worldFrame !== frameNumber) {
     p.worldFrame = frameNumber;
+    if (p === TERRAIN || p === ROCK || p === GRASS) {
+      gl.uniform3f(p.u('uCastArea'),player.x,player.z,castStrength);
+      if (castStrength) gl.uniformMatrix4fv(p.u('uCastVP'),false,animalShadow.matrix);
+    }
     gl.uniform4fv(p.u('uCloudEye'), clouds.eyeUniform); gl.uniform4fv(p.u('uLastCloudEye'), clouds.lastEyeUniform);
     gl.uniform3f(p.u('uCloudLayerMix'), clouds.front, clouds.blend, clouds.lastLayer);
     gl.uniform3fv(p.u('uSunDir'), lightDirection); gl.uniform3fv(p.u('uSunCol'), lightColor);
@@ -4695,6 +4789,9 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   frameNumber++;
   lightDirection = norm(starDirection.map((v, i) => v * (1 - night) + PLANET[i] * night));
   lightColor = starColor.map((v, i) => v * (1 - night) + MOONCOL[i] * night);
+  castStrength = avatar && animalShadow && !player.swimming
+    ? sm(.025,.14,lightDirection[1])*(1-.40*night)*(1-.68*storm) : 0;
+  if (castStrength) animalShadow.render(ANIMAL_DEPTH,fox,[player.x,foxPose.height,player.z],foxBasis(),lightDirection);
   updateAmbientLight(flash * storm * (0.3 + 0.7 * night));
   if (bladeContact && contactOn && fox && started) {
     bladeContact.advance(dt,player.x,foxPose.height,player.z,H(player.x,player.z),fox,foxBasis(),grass,p => {
@@ -4863,7 +4960,7 @@ function frame(now) {
   if (!started) return;
   if (!GRASS_LAB && !TEST && !menu.open && !gallery.open) {
     updateFieldHud ??= createFieldHud(H);
-    updateFieldHud({ x: player.x, z: player.z, yaw: player.yaw, animal: fox?.species.label, gait: fox?.gait });
+    updateFieldHud({ x: player.x, y:player.y, z: player.z, yaw: player.yaw, animal: fox?.species.label, gait: fox?.gait });
   }
   if (audio) {
     // what the ears get: the gust where you stand, how far the river and the lake are and which side they are on
@@ -5192,12 +5289,13 @@ function scripted(m, frames = 900, view = 'shore') {
     if (!fox && saved !== animals[0]) await chooseAnimal(animals[0],undefined,false);
   });
   bootStatus('Loading the animal, field engine and forest textures…');
-  const [fieldEngine, [rock, bark, barkNormal], sprays] = await Promise.all([loadEngine(), surfacesReady, leafSpraysReady, avatarReady, prepareSky()]);
+  const [fieldEngine, [rock, bark, barkNormal, floor], sprays] = await Promise.all([loadEngine(), surfacesReady, leafSpraysReady, avatarReady, prepareSky()]);
   setCamera(thirdPerson, false);
   engine = fieldEngine;
   uploadSurface(gl, rock, 19, gl.RGBA8, [128,128,128]);
   uploadSurface(gl, bark, 26, gl.SRGB8_ALPHA8, () => barkTile(false));
   uploadSurface(gl, barkNormal, 27, gl.RGBA8, () => barkTile(true));
+  uploadSurface(gl, floor, 31, gl.RGBA8, [128,128,128]);
   uploadLeafSprays(gl, sprays, 20);
   // Both lights see the same cutouts as the camera on their first bake.
   bootStatus('Lighting the landscape…');

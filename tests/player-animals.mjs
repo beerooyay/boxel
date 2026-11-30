@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { animalById, animals, playableAnimals } from '../demo/animal-catalog.js';
 import { individual, tarnids } from '../demo/tarnids.js';
+import { CORNEA } from '../demo/tarnid-coat.js';
 import { loadPlayerAnimal } from '../demo/fox.js';
 
 // Run the real GLB decoder, skinning and pose evaluation. Only buffer uploads
@@ -134,6 +135,17 @@ test('the four groomed families fit the draw and carry distinct claws on every t
       const [pos,,weights,joints,colours,,indices]=buffers;
       assert.ok(pos.length/3<=65535 && indices.every(i=>i<pos.length/3),id+' vertex range');
       const surface=actor.contactSurfaces()[0];
+      if(id==='Pandan') {
+        // A failed cheek projection once pulled a lid corner onto the nasal
+        // bridge. Check the actual generated rims on both sides of the skull.
+        const eyes=[[],[]];
+        for(let i=0;i<pos.length/3;i++) if(colours[4*i+3]===Math.round(CORNEA*65535)) {
+          const x=pos[3*i];
+          eyes[Number(x>0)].push(Math.abs(x));
+        }
+        for(const eye of eyes) assert.ok(eye.length>0 && Math.min(...eye)>.0018,'separate Panda eye rims');
+        assert.ok(Math.abs(Math.min(...eyes[0])-Math.min(...eyes[1]))<1e-7,'mirrored Panda eye rims');
+      }
       for(const joint of [44,46,48,50]) {
         // Find the gaps between the keratin tips across each skinned foot.
         const xs=[];

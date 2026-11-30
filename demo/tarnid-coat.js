@@ -105,7 +105,7 @@ const coats = {
 
 // Small, strand-masked guard-hair tufts. Sample the finished skin once, then carry
 // its blended bone weights so the groom follows a stride or a spreading fan.
-export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pandanBackColor=null) {
+export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pandan=null) {
   const [positions, normals, weights, joints, colours] = values;
   const {form,seed}=dna, coat=coats[form];
   let state = (seed ^ 0x7621bcad) >>> 0;
@@ -125,8 +125,8 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
     const neck=Math.exp(-((y+17.1)**2)/19)*saturate((z-10)/4);
     return [leg,neck];
   }
-  for (const {start,end,tail,tangents,sides} of patches) {
-    const pandanBody=Boolean(pandanBackColor) && !tail;
+  for (const {start,end,tail,tangents,sides,ear} of patches) {
+    const pandanBody=Boolean(pandan) && !tail;
     for (let tri=start; tri<end; tri+=3) {
       const ids=indices.slice(tri,tri+3);
       const pts=ids.map(i=>positions.slice(i*3,i*3+3).map(x=>1000*x));
@@ -135,8 +135,9 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
       const ring=tail?Math.floor((tri-start)/(sides*6)):0;
       let density=tail ? .61 : .76;
       if(pandanBody) {
-        const [leg,neck]=pandanRegions(pts.reduce((s,p)=>s+p[1],0)/3,pts.reduce((s,p)=>s+p[2],0)/3);
-        density+=1.35*leg+2.0*neck;
+        const y=pts.reduce((s,p)=>s+p[1],0)/3;
+        const [leg,neck]=pandanRegions(y,pts.reduce((s,p)=>s+p[2],0)/3);
+        density+=1.35*leg+2.0*neck+2.10*saturate((-y-16)/5);
       }
       const count=Math.hypot(...cross(...edges))*density;
       for (let n=Math.floor(count+random()); n>0; n--) {
@@ -146,7 +147,8 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
         const [x,y,z]=root;
         const face=!tail && y<-16.5;
         // Leave clear space for the lids, folded ears, nose and toe pads.
-        if(!tail && (z<(pandanBody?1.7:2.2) || y < -24.5 || (face && z>24)
+        if(!tail && (z<(pandanBody?1.7:2.2) || (!pandanBody && (y < -24.5 || (face && z>24)))
+          || (pandanBody && face && sample(colours,4,3)<.72*65535)
           || (y>10 && ids.every(id=>joints[id*4]===31)))) continue;
         const normal=unit([0,1,2].map(k=>sample(normals,3,k)));
         const ruff=Math.exp(-((y+12)**2)/32);
@@ -169,30 +171,31 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
         } else {
           const mantleFall=pandanBody?1.05*saturate(.35+.6*normal[0]*Math.sign(x)):0;
           const fall=mantleFall+1.65*ruff+2.55*lowerLimb+2.8*bib+2.0*leg+.47*neck;
-          lay=[x*(face?.40:.037+.11*ruff),1-.64*leg+.68*neck,
-            -.25-fall+.32*lockWave];
+          lay=[x*(face?.40:.037+.11*ruff),1-.64*leg+.68*neck,-.25-fall+.32*lockWave];
+          if(pandanBody && face) {
+            const cap=saturate((z-21)/4);
+            lay=[x*(.35+.15*cap),.74+.95*cap,-.82+.74*cap+.20*lockWave];
+          }
         }
         const alongNormal=lay.reduce((sum,v,k)=>sum+v*normal[k],0);
         const direction=unit(lay.map((v,k)=>v-normal[k]*alongNormal));
         const side=unit(cross(normal,direction));
         // Keep a very short nap around the eye, grading into longer cheeks.
-        const orbitY=-22.3-2.3*(dna.build[1]-1), orbitZ=21.05+2.5*(dna.build[0]-1);
+        const orbitY=pandanBody?pandan.orbitY:-22.3-2.3*(dna.build[1]-1);
+        const orbitZ=pandanBody?pandan.orbitZ:21.05+2.5*(dna.build[0]-1);
         const eyeMask=face?Math.exp(-((y-orbitY)**2)/2.2-((z-orbitZ)**2)/.69):0;
         if(eyeMask>.65) continue;
-        const cheek=.42+1.0*saturate((y+23.8)/4)*(1-eyeMask);
+        const cheek=pandanBody?.42+.91*saturate((y+25.4)/4.5)*(1-eyeMask)
+          :.42+1.0*saturate((y+23.8)/4)*(1-eyeMask);
         const coatLength=face?cheek:.80+body*(1.36+(.65+coat.ruff)*ruff);
         const bodyLength=coat.length*(coatLength+2.4*bib)+(.45+.85*saturate((z-3)/6))*leg+1.1*neck;
-        const tailLength=2.75-.95*rootWeight**5+(form==='plume'?.64*(1-rootWeight)**3:0);
-        const length=(tail?tailLength:bodyLength)*(.68+.59*random()+.10*lockWave);
-        const width=length*(tail?.088+.061*random():.061+.042*random())*(1-.24*neck-.16*leg)*(1-.26*bib);
+        const bottomNap=tail && form==='heavy' ? .95-.53*saturate(-normal[2]) : 1;
+        const tailLength=(2.75-.95*rootWeight**5+(form==='plume'?.64*(1-rootWeight)**3:0))*bottomNap;
+        const length=(ear?.47:tail?tailLength:bodyLength)*(.68+.59*random()+.10*lockWave);
+        const width=length*(tail?.088+.061*random():.061+.042*random())*(1-.24*neck-.16*leg)*(1-.26*bib)
+          *(pandanBody && face?.81:1);
         const variation=random();
-        let pigment=pandanBody && y>-16 && z>18 ? pandanBackColor(x,y,z) : [0,1,2].map(k=>sample(colours,4,k)/65535);
-        if(pandanBody && face) {
-          const fy=y+22.30+2.30*(dna.build[1]-1);
-          const fz=z-20.76-2.28*(dna.build[0]-1)-.13*fy;
-          const mask=saturate((1.50-Math.hypot(.43*(fy-.20),.82*fz))/.85);
-          pigment=pigment.map((c,k)=>c+([.024,.016,.013][k]-c)*.84*mask);
-        }
+        const pigment=pandanBody && y>-16 && z>18 ? pandan.backColor(x,y,z) : [0,1,2].map(k=>sample(colours,4,k)/65535);
         const lockShade=.89+.15*lockWave;
         const tone=(tail?.66+.57*variation:.73+.48*variation)*lockShade*(1-.18*eyeMask);
         const color=pigment.map(c=>c*tone);

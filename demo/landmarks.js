@@ -6,6 +6,16 @@ const smooth = (a, b, x) => {
 
 export const VALLEY_HALF = 64, WORLD_HALF = 128;
 export const hollowArch = [28, -24];
+export const archStrike = [Math.cos(0.32), Math.sin(0.32)];
+export function archPoint(along, across) {
+  const [c,s] = archStrike;
+  return [hollowArch[0]+c*along-s*across, hollowArch[1]+s*along+c*across];
+}
+export const archCrestOffset = along => Math.sin(0.155*along+0.4)*1.2 + along*0.055 + 0.65;
+// This section is on the suspended rock. It belongs on the chart, but cutting
+// it into the ground would raise a wall through the passage below.
+export const crestWalk = [22,19.5,17,14.5,12,9,6,3,0,-3,-6]
+  .map(along => archPoint(along,archCrestOffset(along)));
 export const spring = { x: -18, z: -99, level: 5.5 };
 
 // The last coordinate is the tread elevation. Each route joins the next at
@@ -52,6 +62,12 @@ export const valleyWalks = {
   springSpur: [[34, -30, 7], [31, -37, 7.2], [24, -39, 6.1], [20, -44, 6.6], [17, -50, 7.6], [12, -51, 8], [11, -44, 8.5]],
   southKnoll: [[-32, 4, 1], [-35, 0, 1.2], [-39, 2, 2.4], [-45, 9, 3.8], [-49, 18, 5.5], [-49, 30, 7.6]],
   heath: [[-49, 30, 7.6], [-44, 36, 7], [-36, 41, 6.5], [-31, 48, 7.1], [-25, 51, 7.7], [-21, 47, 8.0]],
+  archAscent: [rangeWalks.east[2], ...[
+    [36,-13,10.7], [41,-9.8,12.0], [45,-6,13.1], [46,-2.5,13.8], [44,-0.2,14.5],
+    [38,0.9,15.8], [33,1.1,16.9], [31.6,3.2,17.5], [34.2,6.3,18.3],
+    [37.2,8.6,19.0], [36.8,11,19.6], [32.1,11.1,20.5], [27,8.8,21.4],
+    [23.6,6.2,22.1], [22,3.4,22.25], [22,archCrestOffset(22),22.25],
+  ].map(([along, across, y])=>[...archPoint(along,across),y])],
 };
 // Low, clear pockets beside the tread. The last two values describe a seat's
 // long and short axes of its level centre and gently blended shoulders.
@@ -195,6 +211,22 @@ function joinBank(base, bed, bankTop, d, z) {
   return base+(bank-base)*(1-smooth(bankTop,7.5,d))*smooth(spring.z,spring.z+10,z);
 }
 export function terrainHeight(x, z, base, shapedBanks=true) {
+  // A talus shoulder supports the winding approach at the solid eastern toe.
+  // Keep the suspended centre and the southern view through the arch open.
+  if (x>18 && x<97 && z>-49 && z<41) {
+    const dx=x-hollowArch[0], dz=z-hollowArch[1], [c,s]=archStrike;
+    const along=dx*c+dz*s, across=dz*c-dx*s;
+    // Ribs run downhill towards the lake. The hollows between them cut back
+    // into the slope and broaden towards the foot of the scree.
+    const ribs=.58*Math.sin(along*.37+.15*across)+.42*Math.sin(along*.69-.074*across);
+    const south=smooth(3,16,across);
+    const breadth=19+(9.5+4*ribs)*south;
+    const radius=Math.hypot((along-31.5)/27,(across-3.3)/breadth);
+    if (radius<1) {
+      const shoulder=19.6-0.19*(along-29)+0.68*Math.sin(along*.31+across*.23)+2.75*ribs*south;
+      base+=Math.max(0,shoulder-base)*(1-smooth(0.20,1,radius));
+    }
+  }
   for (const [cx, cz, rx, rz, height, phase] of hills) {
     if (Math.abs(x - cx) > rx || Math.abs(z - cz) > rz) continue;
     const dx = (x - cx) / rx, dz = (z - cz) / rz, r = Math.hypot(dx, dz);

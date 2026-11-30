@@ -116,3 +116,66 @@ export function createShadows(gl, size, half, layers, casters) {
   };
   return shadows;
 }
+
+// A small light view travels with the playable animal. Its footprint follows
+// the full posed silhouette, while the depth range reaches downhill onto banks.
+export function createAnimalShadow(gl, size) {
+  const texture = gl.createTexture(), fb = gl.createFramebuffer();
+  gl.activeTexture(gl.TEXTURE29);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT16, size, size);
+  for (const key of [gl.TEXTURE_MAG_FILTER, gl.TEXTURE_MIN_FILTER]) gl.texParameteri(gl.TEXTURE_2D, key, gl.LINEAR);
+  for (const key of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, key, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, texture, 0);
+  gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+  const usable = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (!usable) {
+    gl.deleteFramebuffer(fb); gl.deleteTexture(texture);
+    return null;
+  }
+  const matrix = new Float32Array(16);
+  matrix[15] = 1;
+  function render(shader, fox, origin, basis, [lx,ly,lz]) {
+    const profile = fox.silhouette;
+    const radius = .28 + 1.25*Math.max(profile.rear,profile.front,profile.width,fox.eyeHeight*1.35);
+    const cx = origin[0], cy = origin[1] + .72*fox.shoulderHeight, cz = origin[2];
+    const horizontal = Math.hypot(lx,lz);
+    const rx = horizontal > .0001 ? lz/horizontal : 1, rz = horizontal > .0001 ? -lx/horizontal : 0;
+    const depth = radius+10;
+    matrix[0]=rx/radius; matrix[4]=0; matrix[8]=rz/radius;
+    matrix[1]=ly*rz/radius; matrix[5]=horizontal/radius; matrix[9]=-ly*rx/radius;
+    matrix[2]=-lx/depth; matrix[6]=-ly/depth; matrix[10]=-lz/depth;
+    for (let i=0; i<3; i++) matrix[12+i]=-(cx*matrix[i]+cy*matrix[4+i]+cz*matrix[8+i]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fb); gl.viewport(0,0,size,size);
+    gl.depthMask(true); gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(shader);
+    gl.uniformMatrix4fv(shader.u('uVP'),false,matrix); gl.uniform1f(shader.u('uMirror'),1);
+    fox.draw(origin,basis,0,shader);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  }
+  return { matrix, render };
+}
+
+export const animalShade = `
+uniform highp sampler2DShadow uCastDepth;
+uniform mat4 uCastVP;
+uniform vec3 uCastArea;
+float animalVisibility(vec3 wp) {
+  vec2 delta=wp.xz-uCastArea.xy;
+  if (uCastArea.z<=0. || dot(delta,delta)>225.) return 1.;
+  vec3 q=(uCastVP*vec4(wp,1.)).xyz*.5+.5;
+  if (any(lessThanEqual(q,vec3(0.))) || any(greaterThanEqual(q,vec3(1.)))) return 1.;
+  // One bilinear depth comparison samples four neighbours. Widen the
+  // penumbra along the cast direction as the shadow leaves the feet.
+  float spread=(.66+.30*min(length(delta),6.)) / float(textureSize(uCastDepth,0).x);
+  q.z-=.0006;
+  float lit=.25*(texture(uCastDepth,q+vec3(spread,.32*spread,0.))+texture(uCastDepth,q-vec3(spread,.32*spread,0.))
+               +texture(uCastDepth,q+vec3(-.32*spread,spread,0.))+texture(uCastDepth,q-vec3(-.32*spread,spread,0.)));
+  float fade=(1.-smoothstep(.85,1.,q.z))*uCastArea.z;
+  return 1.-(1.-lit)*fade;
+}`;

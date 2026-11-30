@@ -572,15 +572,16 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
     let gx=0, gz=0;
     if (groundAt) {
       const r=Math.max(0.15,h*spread*0.10);
-      gx=(groundAt(x+r,z)-groundAt(x-r,z))/(2*r);
-      gz=(groundAt(x,z+r)-groundAt(x,z-r))/(2*r);
+      const plantedY=y;
+      gx=(groundAt(x+r,z,plantedY)-groundAt(x-r,z,plantedY))/(2*r);
+      gz=(groundAt(x,z+r,plantedY)-groundAt(x,z-r,plantedY))/(2*r);
       // Fit the rim of this fluted trunk, including the downhill toe.
-      y=groundAt(x,z);
+      y=groundAt(x,z,plantedY);
       for(let k=0; k<3*rootSides; k+=3) {
         const rootWidth=h*spread*(h>=matureHeight ? matureTrunkScale : 1);
         const dx=rootWidth*(c*mesh.position[k]-s*mesh.position[k+2]);
         const dz=rootWidth*(s*mesh.position[k]+c*mesh.position[k+2]);
-        y=Math.min(y,groundAt(x+dx,z+dz)-gx*dx-gz*dz);
+        y=Math.min(y,groundAt(x+dx,z+dz,plantedY)-gx*dx-gz*dz);
       }
       y-=0.045;
     }

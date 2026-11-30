@@ -222,6 +222,8 @@ substrate in rawah (`cells.js`, `boxels.js`). The grass blades and post pipeline
 how Tarn attaches leaf clusters to forked shoots and wraps bark around each limb.
 The bark colour and normal textures use Rob Tuytel's CC0 scan,
 [Bark Brown 02 on Poly Haven](https://polyhaven.com/a/bark_brown_02).
+The trail uses eye-candy.xyz’s CC0 [Forest Floor scan](https://polyhaven.com/a/forest_floor).
+Its packed tile stores the two ground slopes, diffuse luminance with cavity shade, and a leaf-litter mask.
 
 The tree and understory leaf atlases ship with coverage-preserving mip levels in KTX2.
 To rebuild both sizes, install the [Khronos KTX tools](https://github.com/KhronosGroup/KTX-Software)

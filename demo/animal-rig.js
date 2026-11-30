@@ -79,7 +79,18 @@ function readRig(bytes, keep) {
   return { model, read, rest, order, bones, clips, parts };
 }
 
-export function animalProgram(program, vertexHeader) {
+// The light sees the same gaps between guard hairs as the camera.
+const coatFibre = `
+uniform highp sampler2DArray uFibreAtlas;
+vec2 coatFibre(vec3 hair, bool longLock) {
+  vec2 uv = clamp(hair.xy,.008,.992);
+  if (longLock) uv.y = .18+.81*hair.y;
+  vec2 fibre = texture(uFibreAtlas,vec3(uv,min(3.,floor(hair.z*4.)))).rg;
+  if (fibre.r < (longLock ? mix(.15,.31,hair.y) : .33)) discard;
+  return fibre;
+}`;
+
+export function animalProgram(program, vertexHeader, depthOnly = false) {
   return program(vertexHeader + `
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNor;
@@ -120,13 +131,17 @@ void main() {
     }
   }
   gl_Position = project(vWP);
-}`, `
+}`, depthOnly ? coatFibre + `
+in vec3 vHair; flat in float vCoat;
+void main() {
+  bool longLock = abs(vCoat-${LONG_HAIR})<.001;
+  if (longLock || abs(vCoat-${GUARD_HAIR})<.001 || abs(vCoat-${PLUME_HAIR})<.001) coatFibre(vHair,longLock);
+}` : coatFibre + `
 in vec3 vWP, vN, vFur;
 in vec2 vWaterLight;
 in vec3 vCoatPosition;
 in vec3 vHair;
 flat in float vCoat;
-uniform highp sampler2DArray uFibreAtlas;
 uniform float uClip, uAnimalWet, uAnimalScale;
 out vec4 o;
 void main() {
@@ -139,9 +154,7 @@ void main() {
   vec3 pigment = vFur;
   bool plumeHair=abs(vCoat-${PLUME_HAIR})<.001;
   if (abs(vCoat-${GUARD_HAIR})<.001 || plumeHair) {
-    float bank=min(3.,floor(vHair.z*4.));
-    vec2 fibre=texture(uFibreAtlas,vec3(clamp(vHair.xy,.008,.992),bank)).rg;
-    if(fibre.r<.33) discard;
+    vec2 fibre=coatFibre(vHair,false);
     float shaft=fibre.g/max(.33,fibre.r);
     pigment*=mix(.46+shaft*1.02+.13*vHair.y,1.,.46*uAnimalWet);
   } else if (abs(vCoat-${UNDERCOAT})<.001) {
@@ -154,13 +167,20 @@ void main() {
     float crown=(1.-smoothstep(-19.,-15.5,p.y))*smoothstep(19.2,21.8,p.z);
     across=mix(across,p.x+.16*sin(.45*p.y)+.11*p.z,crown);
     across+=.31*sin(.52*along+.22*p.z)+.14*sin(.86*across-.31*along);
+    if(abs(vHair.z-.60)<.08 && p.y<-16.) {
+      float face=smoothstep(0.,4.,-16.-p.y);
+      across=mix(across,1.48*(abs(p.x)+.34*p.z)+.31*sin(.76*p.y),face);
+      along=mix(along,p.y+.55*abs(p.x),face);
+    }
     vec2 lay=vec2(.16*across,.12*along);
     float lock=vnoise(vec2(1.25*across,.48*along))-.5;
     float fibre=texture(uFibreAtlas,vec3(lay,4.)).g-.5;
     pigment*=1.+(1.-.66*uAnimalWet)*(.38*lock+1.12*fibre);
     // Fern-shaped brows open into a paler cheek over a dark orbital stripe.
     // These coordinates follow the fitted eye of each individual at rest.
-    if(vHair.z>.04 && p.y<-15.) {
+    // Pandan's eye patches follow the volume of the short skull. Projecting
+    // the long-snouted families' tear line here would darken its nasal bridge.
+    if(vHair.z>.04 && abs(vHair.z-.60)>.08 && p.y<-15.) {
       vec2 face=(vHair.xy-.5)*12.;
       float feather=.12*fibre+.14*lock;
       float browLine=.99+.17*face.x-.045*face.x*face.x;
@@ -170,19 +190,13 @@ void main() {
       float tear=exp(-dot(line,line));
       line=vec2(.49*(face.x-.76),1.45*(face.y+1.05-.12*face.x+feather));
       float cheek=exp(-dot(line,line));
-      float masked=1.-smoothstep(.01,.08,abs(vHair.z-.60));
       vec3 fawn=mix(vec3(.53,.42,.29),vec3(.60,.54,.47),smoothstep(.65,.85,vHair.z));
-      pigment=mix(pigment,vec3(.023,.016,.014),tear*mix(.61,.82,masked));
+      pigment=mix(pigment,vec3(.023,.016,.014),tear*.61);
       pigment=mix(pigment,fawn,brow*.62+cheek*.40);
-      vec2 socket=vec2(.43*(face.x-.20),.82*(face.y-.13*face.x+feather));
-      float mask=(1.-smoothstep(.65,1.52,length(socket)))*masked;
-      pigment=mix(pigment,vec3(.024,.016,.013),.84*mask);
     }
   } else if (abs(vCoat-${LONG_HAIR})<.001) {
     // The long horsehair locks have continuous shafts with distinct loose ends.
-    float bank=min(3.,floor(vHair.z*4.));
-    vec2 fibre=texture(uFibreAtlas,vec3(clamp(vHair.x,.008,.992),.18+.81*vHair.y,bank)).rg;
-    if(fibre.r<mix(.15,.31,vHair.y)) discard;
+    vec2 fibre=coatFibre(vHair,true);
     pigment*=.65+.79*fibre.g/max(.15,fibre.r);
   } else if (abs(vCoat-${CORNEA})<.001) {
     vec2 uv=2.*vHair.xy-1.;
@@ -212,6 +226,15 @@ void main() {
   // Light caught at a grazing angle gives the coat a soft edge. Wet hair
   // lies flat, reducing the sheen as the animal wades or swims.
   color += (0.06+0.20*pigment)*uSunCol*sun*sheen;
+  if(abs(vCoat-${LONG_HAIR})<.001) {
+    // Find the direction of the skinned shaft from the cross-lock coordinate.
+    // A small keratin highlight travels along the mane as the player turns.
+    vec3 shaft=dFdx(vWP)*dFdy(vHair.x)-dFdy(vWP)*dFdx(vHair.x);
+    shaft*=inversesqrt(max(1e-14,dot(shaft,shaft)));
+    float along=dot(shaft,normalize(V+uSunDir));
+    float glint=pow(max(0.,1.-along*along),12.);
+    color+=(.010+.038*pigment)*uSunCol*sun*glint*(1.-uNight);
+  }
   if(plumeHair || abs(vCoat-${PLUME_SKIN})<.001) {
     // Only aqua-pigmented fibres transmit lumen. Khaki tips and charcoal
     // underfur remain lit by the sky, even on the camera-facing side.
@@ -371,15 +394,15 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
       m[13] -= lift;
     }
   }
-  function draw(origin, basis, scale, wet = 0) {
+  function draw(origin, basis, scale, wet = 0, target = shader) {
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY,fibres);
-    gl.uniform1i(shader.u('uFibreAtlas'),4);
-    gl.uniformMatrix4fv(shader.u('uBones[0]'), false, matrices);
-    gl.uniformMatrix3fv(shader.u('uAnimalBasis'), false, basis);
-    gl.uniform3fv(shader.u('uAnimalOrigin'), origin);
-    gl.uniform1f(shader.u('uAnimalScale'), scale);
-    gl.uniform1f(shader.u('uAnimalWet'), wet);
+    gl.uniform1i(target.u('uFibreAtlas'),4);
+    gl.uniformMatrix4fv(target.u('uBones[0]'), false, matrices);
+    gl.uniformMatrix3fv(target.u('uAnimalBasis'), false, basis);
+    gl.uniform3fv(target.u('uAnimalOrigin'), origin);
+    gl.uniform1f(target.u('uAnimalScale'), scale);
+    gl.uniform1f(target.u('uAnimalWet'), wet);
     gl.bindVertexArray(vao);
     gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
   }

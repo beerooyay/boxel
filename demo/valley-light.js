@@ -112,6 +112,9 @@ vec3 cameraRay(vec2 uv){
 }
 `;
 
+// The CPU frustum test and the shader share the outer limit of a daylight shaft.
+export const shaftFloor = .025;
+export const shaftAngle = Math.acos(shaftFloor ** .25);
 export const mistFragment = viewRay + `
 in vec2 vUv; out vec4 o;
 float mistSun(vec3 wp, int layer) {
@@ -131,9 +134,11 @@ void main(){
   // out a sun-facing gap in the canopy, and rain restores a shallow wet layer.
   float fair = clearAfternoon()*(1.-smoothstep(0.02,0.35,uSheet));
   vec2 densityRange=mix(vec2(0.002,0.033),vec2(0.00015,0.0017),fair);
-  float beam=forward*(1.-uNight)*(1.-0.85*uStorm)*smoothstep(-0.015,0.08,uStarDir.y);
+  float mu=max(dot(dir,uStarDir),0.);
+  float wing=mu*mu; wing*=wing;
+  float beam=wing*(.45+.55*wing)*(1.-uNight)*(1.-.90*uStorm)*smoothstep(-.015,.09,uStarDir.y);
   float lowMist=1.-smoothstep(0.76,0.98,fair);
-  if(lowMist==0. && beam<=0.035){ o=vec4(0.,0.,0.,1.); return; }
+  if(lowMist==0. && beam<=${shaftFloor}){ o=vec4(0.,0.,0.,1.); return; }
   float start = 0.;
   for (int i = 1; i <= 10; ++i) {
     float end = reach * float(i*i) * 0.01, stepLength = end - start;
@@ -143,12 +148,18 @@ void main(){
     vec2 levels = textureLod(uValleyGround, uv, 0.).gb;
     float bed = groundHeight(levels.x), water = groundHeight(levels.y);
     float above = wp.y - max(water, bed);
-    if (above < -0.3 || above > (beam > 0.035 ? 8. : 3.8)) continue;
+    if (above < -0.3 || above > (beam > ${shaftFloor} ? 11. : 3.8)) continue;
+    float shore = 1.-smoothstep(-.12,1.25,bed-water);
     float aerosol = 0.;
-    if (beam > 0.035)
-      aerosol = 0.009 * smoothstep(0.035,0.95,beam) * canopyCover(wp) * smoothstep(0.12,1.1,above)
-        * (1.-smoothstep(3.5,8.,above));
-    float wet = clamp(textureLod(uGround, uv, 0.).r + uSheet + 0.53 * (1. - smoothstep(-0.1, 1., bed - water)), 0., 1.);
+    if (beam > ${shaftFloor}) {
+      // Sheltered woodland retains suspended dust. Near the shore, mist
+      // catches the lower shafts even between crowns. Each sample still
+      // checks whether the actual terrain and branches block the star.
+      float cover=canopyCover(wp);
+      float particles=cover*(1.-smoothstep(4.5,11.,above))+.28*shore*(1.-smoothstep(1.,4.2,above));
+      aerosol=.022*smoothstep(${shaftFloor},.76,beam)*particles*smoothstep(.08,1.,above)*atlasCoverage(uv);
+    }
+    float wet = clamp(textureLod(uGround, uv, 0.).r + uSheet + 0.53 * shore, 0., 1.);
     float drift = vnoise(wp.xz * 0.29 + vec2(-0.054, 0.017) * uTime + above * 0.16);
     float density = lowMist * atlasCoverage(uv) * mix(densityRange.x, densityRange.y, wet) * (0.3 + drift) * exp(-max(0., above) * 1.35);
     float scatter = 1. - exp(-(density + aerosol) * stepLength);
@@ -169,7 +180,7 @@ void main(){
       incident += uNight * uNight * (0.42 * colony + 3.8 * glow * hue);
     }
     light += transmission * scatter * incident;
-    transmission *= exp(-density * stepLength);
+    transmission *= 1.-scatter;
   }
   vec3 radiance = light * uExposure;
   o = vec4(uHDR > 0.5 ? radiance : sqrt(radiance), transmission);

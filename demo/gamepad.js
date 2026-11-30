@@ -40,7 +40,7 @@ export function foxController() {
       } else if (gallery.open || menu.open) {
         const dialog = gallery.open ? gallery : menu;
         if (hit(1) || hit(9)) { dialog.close(); return; }
-        const items = Array.from(dialog.querySelectorAll('button:not(:disabled), select:not(:disabled), a[href], video[controls]')).filter(el => el.getClientRects().length);
+        const items = Array.from(dialog.querySelectorAll('button:not(:disabled), select:not(:disabled), a[href], summary, video[controls]')).filter(el => el.getClientRects().length);
         const i = items.indexOf(document.activeElement);
         const item = items[i];
         if (item?.tagName === 'SELECT' && (hit(14) || hit(15) || hit(0))) {

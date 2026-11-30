@@ -9,7 +9,7 @@ export async function loadSurface(file) {
     if (!response.ok) return null;
     const blob = await response.blob();
     if (typeof createImageBitmap === 'function') {
-      try { return await createImageBitmap(blob, { colorSpaceConversion: 'none' }); }
+      try { return await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); }
       catch { /* Some browsers only decode these JPEGs through an image element. */ }
     }
     const url = URL.createObjectURL(blob);

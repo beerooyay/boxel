@@ -259,9 +259,9 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
     dirty = false;
     contactDirty = true;
   }
-  function draw(ground, basis, wet) {
+  function draw(ground, basis, wet, target) {
     if (dirty) palette();
-    rig.draw(ground, basis, scale, wet);
+    rig.draw(ground, basis, scale, wet, target);
   }
   function contactSurfaces() {
     if (dirty) palette();
