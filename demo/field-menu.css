@@ -249,3 +249,34 @@ body:has(#fieldMenu[open]) #pad, body:has(#hud:not([hidden])) #fieldTask { displ
 @media (max-height: 480px) and (orientation: landscape) {
   .touch #fieldAnimal { bottom: var(--field-bottom); left: calc(var(--field-x) + 134px); }
 }
+
+/* Cover palette and stable menu geometry. */
+#intro, #fieldMenu, #capture-library {
+  --ice: #a8dce9; --brass: var(--ice); --paper: #f4f6f8;
+  --faded: #aebbc5; --line: #a8dce94a; --charcoal: #101318;
+}
+#intro { background: #101318; }
+#fieldMenu header { background: #151a21; }
+#fieldMenu, #capture-library, #fieldMenu header, #capture-library header { border-color: var(--line); }
+#fieldMenu button, #animalChoice, #capture-library button, #capture-library a { background-color: #1b222b; border-color: #a8dce95c; min-width: 0; }
+#fieldMenu button[aria-pressed=true] { background: #243b48; color: var(--ice); border-color: var(--ice); box-shadow: inset 0 -2px var(--ice); }
+#intro #go, #fieldMenu #menuClose { background: var(--ice); color: #101318; border-color: var(--ice); }
+#intro #go:disabled { background: #26313a; color: var(--faded); }
+#intro .go:not(:disabled):hover { background: #c4eaf3; color: #101318; }
+.wordmark span, .field-wordmark span { color: #a8dce9; background: none; }
+#fieldMenu fieldset { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+#fieldMenu fieldset > :is(.settings-row,p,span,details) { grid-column: 1 / -1; }
+#fieldMenu .settings-row { display: grid; grid-template-columns: 4.1rem minmax(0,1fr); align-items: center; }
+#fieldMenu .settings-row > :is(label,span) { min-width: 0; }
+#fieldMenu #animalChoice { width: 100%; text-overflow: ellipsis; }
+#fieldMenu #newIndividual { grid-column: 2; }
+#fieldMenu #newIndividual[hidden], #fieldMenu #animalGestures[hidden] { display: grid !important; visibility: hidden; pointer-events: none; }
+#fieldMenu #animalStatus { min-height: 2.6em; overflow-wrap: anywhere; }
+#fieldMenu button { min-height: 44px; }
+.camera-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+#fieldMenu .camera-options button { white-space: normal; }
+.field-actions button { background: #151b23e8; }
+#fieldMap { background: #101318e8; border-color: #a8dce9a0; }
+@media (max-width: 430px) {
+  #fieldMenu .settings-row { grid-template-columns: 3.5rem minmax(0,1fr); }
+}
