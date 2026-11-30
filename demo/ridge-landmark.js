@@ -147,7 +147,7 @@ export function createRidgeArch(groundAt) {
   function crownGrass(x,z,roll,stand) {
     const dx=x-centerX, dz=z-centerZ;
     const along=dx*strikeX+dz*strikeZ, side=dz*strikeX-dx*strikeZ-archCrestOffset(along);
-    if (along < -16.7 || along > 23.3 || Math.abs(side)>6.2) return false;
+    if (along < -24 || along > 36 || Math.abs(side)>12) return false;
     const turnout=Math.hypot((along-archLookout.along)/archLookout.length,(side-archLookout.across)/archLookout.width);
     const tread=Math.hypot(Math.max(0,archLookout.along-along),side);
     const edge=Math.min(1,(tread-.78)/.55,(turnout-.78)/.33);
@@ -155,19 +155,19 @@ export function createRidgeArch(groundAt) {
     // Wind scours strips along the grain. Fescue collects off the tread
     // in drifts with short, sparse blades at their ragged margins.
     const seam=.50+.30*Math.sin(.73*along+.48*side)+.21*Math.sin(1.64*side-.29*along)+.13*Math.sin(2.05*along-1.31*side);
-    const cover=edge*Math.max(0,Math.min(.94,1.19*seam-.10));
+    const cover=edge*Math.max(0,Math.min(.94,.50+.65*seam));
     if (roll>=cover) return false;
     const roof=spanAt(x,z);
-    if (!roof || roof.up<.76 || roof.top<base+15.4 || roll>=cover*Math.min(1,(roof.up-.76)/.16)) return false;
+    if (!roof || roof.up<.48 || roof.top<groundAt(x,z)+.10 || roll>=cover*Math.min(1,(roof.up-.48)/.22)) return false;
     const outward=Math.sign(side)*.43, lip=spanAt(x-strikeZ*outward,z+strikeX*outward);
-    if (!lip || Math.abs(lip.top-roof.top)>.43) return false;
-    stand.y=roof.top; stand.blade=.37+.46*cover;
+    if (!lip || Math.abs(lip.top-roof.top)>.72) return false;
+    stand.y=roof.top; stand.blade=.52+.52*cover;
     return true;
   }
   function crownGrassTile(x,z,size) {
     const dx=x+size*.5-centerX, dz=z+size*.5-centerZ, reach=(strikeX+strikeZ)*size*.5;
     const along=dx*strikeX+dz*strikeZ, across=dz*strikeX-dx*strikeZ;
-    return along+reach>=-17 && along-reach<=24 && Math.abs(across)<=9+reach ? crownGrass : null;
+    return along+reach>=-24 && along-reach<=36 && Math.abs(across)<=16+reach ? crownGrass : null;
   }
   const pos = Float32Array.from(positions), idx = Uint16Array.from(faces);
   return {

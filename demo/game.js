@@ -45,7 +45,7 @@ import { animalShade, createAnimalShadow, createShadows } from './shadows.js';
 // re-uploads exactly the blocks the engine holds, clearing the ones it lets go.
 
 import { lakeOutlets, outletAt, outletPoint } from './lake-outlets.js';
-import { WORLD_HALF, VALLEY_HALF, archCrestOffset, archLookout, archPoint, archStrike, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverCurrent, waterLevel } from './landmarks.js';
+import { WORLD_HALF, VALLEY_HALF, archCrestOffset, archLookout, archPoint, archStrike, hollowArch, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverCurrent, waterLevel } from './landmarks.js';
 import { createRidgeArch } from './ridge-landmark.js';
 import { companionWorlds, oceanAtlasFragment, skyBodies } from './worlds.js';
 import { load } from '../ffi/boxel.js';
@@ -1077,6 +1077,9 @@ void main(){
     alb = mix(alb, face * (0.73 + 0.46 * n1), cliff);
     N = normalize(N + cliff * (vec3(0., 1., 0.) - N * N.y) * (0.68 * ledge - 0.26 - runnel * 0.20));
   }
+  vec2 hill=(p-vec2(-41.,-35.))/vec2(32.,30.);
+  float turf=(1.-smoothstep(.52,1.,dot(hill,hill)))*smoothstep(.27,.72,vN.y+.13*(n2-.5));
+  alb=mix(alb,mix(vec3(.044,.116,.023),vec3(.19,.30,.059),n2)*(.70+.64*n3),turf);
   vec2 isle=p-vec2(${ISLET[0].toFixed(3)},${ISLET[1].toFixed(3)});
   float islandDist=length(vec2((isle.x+0.21*isle.y)/${ISLET_WIDTH},isle.y/${ISLET_DEPTH}));
   float islandStone=(1.-smoothstep(1.07,1.50,islandDist))*smoothstep(-0.35,0.28,y);
@@ -1349,6 +1352,13 @@ void main(){
           vec3 grain=vec3(earth.r-.5,0.,earth.g-.5);
           N=normalize(N+near*wear*pocket*(grain-N*dot(N,grain)));
         }
+        // Ledges carry turf; trailing grass follows moist seams down the walls.
+        float hanging=smoothstep(.26,.72,humus+.23*fault-.10*cut)*smoothstep(-.57,-.09,Nl.y);
+        float shelf=max(.88*hanging,smoothstep(-.08,.48,Nl.y+.38*(humus-.47)));
+        float wind=sin(.45*across+.16*along+2.4*sin(.18*along)+2.*(humus-.5));
+        float rose=smoothstep(.67,.98,wind)*smoothstep(.30,.70,n2);
+        vec3 meadow=mix(mix(vec3(.056,.15,.030),vec3(.22,.39,.077),humus),vec3(.43,.205,.245),rose);
+        alb=mix(alb,meadow*(.66+.62*speck),shelf*(1.-wear));
         alb=mix(alb,dust,.89*wear);
       }
     }
@@ -3347,7 +3357,12 @@ function buildValley() {
       const pockets = landing*(1-sm(0.05,1.1,Math.min(westTufts,eastTufts)+drift));
       const broadRose = 1-sm(0.30,1.38,Math.min(bench,fen,upper)+drift);
       const rose = GRASS_LAB ? 0 : Math.max(broadRose*(1-0.6*landing),pockets)*(1-0.33*damp);
-      writeMeadowColour(colours,k,0.60*stand+0.40*tuftBed,shade,Math.max(damp,0.76*landing),heath,rose);
+      const hill=1-sm(.52,1,((x-summit[0])/32)**2+((z-summit[1])/30)**2);
+      const dx=x-hollowArch[0], dz=z-hollowArch[1];
+      const along=dx*archStrike[0]+dz*archStrike[1], across=dz*archStrike[0]-dx*archStrike[1];
+      const arch=(1-sm(8,13,Math.abs(across-archCrestOffset(along))))*sm(-25,-20,along)*(1-sm(28,38,along));
+      const blush=sm(.65,.97,Math.sin(.45*across+.16*along+2.4*Math.sin(.18*along)+tuftBed-.5))*arch;
+      writeMeadowColour(colours,k,0.60*stand+0.40*tuftBed,shade,Math.max(damp,0.76*landing),heath*(1-Math.max(hill,arch)),Math.max(blush,rose*(1-hill)));
       if (GRASS_LAB) {
         data[i] = 1;
         data[i+1] = 0.68 + 0.48*(1-sm(PLOT.z-2,PLOT.z+4,z)) + 0.17*tuftBed;
@@ -3373,9 +3388,9 @@ function buildValley() {
       const edge = Math.max(Math.abs(x), Math.abs(z)), upland = sm(51, 85, edge);
       const moisture = water > 0.02 ? sm(0.04, 0.80, y - water) : 1;
       const grade = nearNy(near, x, z);
-      const soil = sm(0.49, 0.79, grade) * (1 - 0.73 * outcrop(x, z));
+      const soil = sm(0.49-.21*hill, 0.79-.16*hill, grade) * (1 - 0.73 * outcrop(x, z));
       const patch = vnoise(x * 0.64 + 7, z * 0.64 - 3);
-      const grow = sm(0.13, 0.68, y - water) * (1 - sm(16 + 12 * upland, 25 + 16 * upland, y))
+      const grow = sm(0.13, 0.68, y - water) * (1 - sm(16 + 12 * upland + 8*hill, 25 + 16 * upland + 8*hill, y))
         * soil * (0.81 + 0.32 * patch);
       const mapEdge = 1 - sm(WORLD_HALF - 5 - 10 * stand, WORLD_HALF, edge);
       data[i] = Math.min(1, grow * 1.47) * (0.08 + 0.92 * moisture) * mapEdge * (1-sm(0.12,0.96,tread));

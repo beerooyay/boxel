@@ -99,7 +99,7 @@ export const overlooks = [
 ];
 // Terrain, grazing cover and tree placement all query these treads. Index only
 // segments that can affect each eight-metre square, including room for boulders.
-const reach = 7, binWidth = 8, binStride = 2 * Math.ceil((WORLD_HALF + reach) / binWidth) + 1;
+const reach = 15, binWidth = 8, binStride = 2 * Math.ceil((WORLD_HALF + reach) / binWidth) + 1;
 const restBins = new Map();
 for (const seat of overlooks) {
   const [x, z,, rx, rz]=seat;
@@ -176,18 +176,27 @@ function uplandHeight(x, z, base, edge) {
 function gradeWalks(x, z, base) {
   const segments = nearby(x,z);
   if (!segments) return base;
+  // Settle excess fill back into the hillside. Ease into the surveyed
+  // crest and outer crossings where the path joins a fixed-height surface.
+  const settled = (1-smooth(46,62,Math.max(Math.abs(x),Math.abs(z))))
+    * smooth(0,11,Math.hypot(x-hollowArch[0],z-hollowArch[1]))
+    * smooth(0,13,Math.hypot(x-valleyWalks.archAscent.at(-1)[0],z-valleyWalks.archAscent.at(-1)[1]));
   let nearest = reach, total = 0, height = 0;
   for (const s of segments) {
     if (s.y === undefined) continue;
     const u = alongSegment(s,x,z), dx = x-s.x-s.dx*u, dz = z-s.z-s.dz*u;
     const d2 = dx*dx+dz*dz;
     if (d2 >= reach*reach) continue;
-    const d = Math.sqrt(d2), grade = s.y + u*s.dy;
+    const d = Math.sqrt(d2), surveyed = s.y + u*s.dy;
+    const grade = surveyed - settled*Math.min(1.1,.35*Math.max(0,surveyed-base));
     if (d < 0.00001) return grade;
     const w = (1-smooth(1.3,reach,d)) / (d2*d2);
     nearest = Math.min(nearest,d); total += w; height += w*grade;
   }
-  return total ? base + (height/total-base)*(1-smooth(1.25,reach,nearest)) : base;
+  if (!total) return base;
+  const relief=height/total-base;
+  const shoulder=7+8*smooth(.15,4,relief);
+  return base+relief*(1-smooth(1.25,shoulder,nearest));
 }
 export function trailCover(x, z) {
   const distance = trailDistance(x,z);
