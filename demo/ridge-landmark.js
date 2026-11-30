@@ -29,18 +29,18 @@ const [strikeX,strikeZ] = archStrike;
 export function createRidgeArch(groundAt) {
   const base = groundAt(centerX,centerZ);
   const positions = [], faces = [];
-  function cut(offset, u, crest, ceiling, depth) {
-    const bend = Math.sin(0.155*u+0.4)*1.2 + u*0.055 + offset;
+  function cut(u, crest, ceiling, depth) {
+    const bend = Math.sin(0.155*u+0.4)*1.2 + u*0.055;
     for (const [across,h] of contour) {
       const fracture = Math.sin(u*1.48+across*0.78+h*1.12);
       const bedding = 0.35*Math.sin(0.42*crest*h+u*0.21) + 0.29*Math.sin(u*0.67+h*4.8);
       // The cap projects lakeward at the western abutment. Grow only its
       // upper beds so the opening and the talus below keep their old shape.
-      const apron=offset===0 ? Math.max(0,1-((u-archLookout.along)/7.2)**2) : 0;
+      const apron=Math.max(0,1-((u-archLookout.along)/7.2)**2);
       const cap=Math.max(0,(h-.72)/.28)*apron;
       // Soil fans out below the crest of each solid pier. The suspended
       // span has a thinner mantle above the channel.
-      const mantle=offset===0 ? (ceiling<0 ? 6.4 : 2.0)*(1-h)*Math.min(1,Math.max(0,(u+19)/5))*Math.max(0,1-Math.abs(u-2)/42) : 0;
+      const mantle=(ceiling<0 ? 6.4 : 2.0)*(1-h)*Math.min(1,Math.max(0,(u+19)/5))*Math.max(0,1-Math.abs(u-2)/42);
       const d = bend + across*(depth + mantle + 0.23*fracture + bedding + cap*(across>0 ? 4.0 : 1.9)) + 0.56*(h-0.45);
       const x = strikeX*u-strikeZ*d, z = strikeZ*u+strikeX*d;
       // Buried feet reach into the actual hillside, even where the slope
@@ -50,7 +50,7 @@ export function createRidgeArch(groundAt) {
               + 0.18*Math.sin(2.3*u-3.1*h+across);
       // Weathering cut a continuous bench near the upper edge of the main
       // bed. The edges and overhangs retain their fractured cross-section.
-      if (offset===0 && h>0.90 && u>-18 && u<26) {
+      if (h>0.90 && u>-18 && u<26) {
         const side=d-archCrestOffset(u), width=2.85+apron*(side>0 ? 4.9 : 2.8);
         const lateral=Math.max(0,Math.min(1,(width-Math.abs(side))/1.1));
         const weight=lateral*Math.min(1,(u+18)/1.7,(26-u)/3);
@@ -67,13 +67,13 @@ export function createRidgeArch(groundAt) {
       positions.push(x,y,z);
     }
   }
-  function sheet(stations, offset = 0) {
+  function sheet(stations) {
     const first = positions.length/3, size = contour.length;
     for (let i=0; i<stations.length-1; i++) {
       const a=stations[i], b=stations[i+1], steps=Math.ceil((b[0]-a[0])/1.25);
-      for (let j=0; j<steps; j++) cut(offset,...a.map((v,k) => v+(b[k]-v)*j/steps));
+      for (let j=0; j<steps; j++) cut(...a.map((v,k) => v+(b[k]-v)*j/steps));
     }
-    cut(offset,...stations[stations.length-1]);
+    cut(...stations[stations.length-1]);
     const end = positions.length/3;
     for (let start=first; start<end-size; start+=size) {
       for (let j=0; j<size; j++) {
@@ -86,24 +86,6 @@ export function createRidgeArch(groundAt) {
     }
   }
   sheet(sections);
-  // A low buttress and talus benches support the eastern approach.
-  sheet([[16,-1,-8,1.1],[18.5,4.7,-8,2.7],[20.5,7.6,-8,3.0],
-    [24,8.3,-8,3.4],[25.6,6.4,-8,3.6],[29.5,5.9,-8,3.2],
-    [31.6,4.0,-8,2.4],[35,3.5,-8,1.8],[37,-1,-8,1.1]],5.3);
-  // The cap breaks back into the scree as discontinuous bedding ribs. Each
-  // end dips below the slope; only the scarp and part of its lip are exposed.
-  for (const [start,end,offset,relief] of [[19.5,27.4,14.3,2.3],[28.9,36.3,14.6,1.8],
-    [25.5,33.8,19.2,2.5],[33.1,40.6,21.1,1.7],[22,27.2,23.6,1.5]]) {
-    const stations=[];
-    for (let i=0;i<=6;i++) {
-      const t=i/6, u=start+(end-start)*t, d=archCrestOffset(u)-0.65+offset;
-      const x=centerX+strikeX*u-strikeZ*d, z=centerZ+strikeZ*u+strikeX*d;
-      const lip=Math.min(1,3.9*t,3.4*(1-t));
-      const crest=groundAt(x,z)-base-0.75+(relief+0.75)*lip;
-      stations.push([u,crest,-8,.55+lip*.95]);
-    }
-    sheet(stations,offset);
-  }
   const normals = new Float32Array(positions.length), bins = new Map();
   const binKey = (x,z) => Math.floor(x/2)+1024*Math.floor(z/2);
   for (let i=0; i<faces.length; i+=3) {

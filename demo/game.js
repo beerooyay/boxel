@@ -850,6 +850,26 @@ void main(){
 // fine shadow comparisons, material normals and field filaments at each pixel.
 const ANIMAL = TEST ? null : animalProgram(program, WORLD_VS + swimmerWaterlineGLSL);
 const ANIMAL_DEPTH = TEST ? null : animalProgram(program, WORLD_VS + swimmerWaterlineGLSL, true);
+// Both sides of the mesh boundary sample the same ground in world space.
+const archGround = `
+vec3 archMeadow(sampler2D scan, vec3 p, vec3 geom, vec3 dx, vec3 dy, float tread, out vec3 normal){
+  vec3 w=geom*geom; w*=w; w/=dot(w,vec3(1.));
+  vec3 q=p*.42;
+  vec3 a=textureGrad(scan,q.zy,dx.zy*.42,dy.zy*.42).rgb;
+  vec3 b=textureGrad(scan,q.xz,dx.xz*.42,dy.xz*.42).rgb;
+  vec3 c=textureGrad(scan,q.xy,dx.xy*.42,dy.xy*.42).rgb;
+  float grain=dot(w,vec3(a.b,b.b,c.b));
+  vec3 bump=w.x*vec3(0.,a.g-.5,a.r-.5)+w.y*vec3(b.r-.5,0.,b.g-.5)+w.z*vec3(c.r-.5,c.g-.5,0.);
+  normal=normalize(geom+.85*(bump-geom*dot(geom,bump)));
+  // Two oblique planes keep patches irregular even on an end-on cliff.
+  vec2 uv=vec2(dot(p,vec3(.79,.41,-.33)),dot(p,vec3(-.19,.63,.74)));
+  float clump=.55*fbm3(uv*.64)+.45*fbm3(p.yz*.83+p.x*vec2(.37,-.22));
+  float drift=vnoise(.25*uv+clump);
+  vec3 turf=mix(vec3(.055,.11,.029),vec3(.25,.37,.096),smoothstep(.22,.66,clump));
+  turf=mix(turf,vec3(.38,.19,.21),.52*smoothstep(.70,.88,drift));
+  vec3 earth=mix(vec3(.13,.085,.05),vec3(.36,.25,.15),grain);
+  return mix(turf,earth,max(tread,.18*(1.-smoothstep(.22,.48,clump))))*(.55+.90*grain);
+}`;
 const TERRAIN = program(WORLD_VS + valleyAir + canopyShelter + `
 in vec3 aPos; in vec4 aNor; in vec2 aGround; out vec4 vAir; out float vCover; out vec3 vGround; out vec3 vWP; out vec3 vN;
 void main(){
@@ -857,6 +877,7 @@ void main(){
   vGround = vec3(aGround,aNor.w); vWP = aPos; vN = aNor.xyz; gl_Position = project(aPos);
 }`,
 animalShade + `uniform sampler2D uTrailMaterial, uRockSurface, uFloorScan; uniform vec4 uFoxShadow, uPawShadow[4]; uniform vec2 uShadowSize; uniform float uClip; in vec4 vAir; in float vCover; in vec3 vGround; in vec3 vWP; in vec3 vN; out vec4 o;
+${archGround}
 // Project the same mineral grain onto the bank, floor and sidewalls.
 vec3 bankWeights(vec3 n){
   vec3 w = abs(n); w *= w; w *= w; return w / (w.x + w.y + w.z);
@@ -1160,22 +1181,6 @@ void main(){
     rough=mix(rough,0.93-0.14*compact-0.16*grit,soilWeight);
     pore=mix(pore,0.16+0.78*(1.-crumb)*(1.-grit),soilWeight);
   }
-  // The approach is terrain. Carry the same soil grain up its talus.
-  vec2 toeDelta=p-vec2(${hollowArch[0]}.,${hollowArch[1]}.);
-  vec2 toeStrike=vec2(${archStrike[0].toFixed(6)},${archStrike[1].toFixed(6)});
-  vec2 toe=vec2(dot(toeDelta,toeStrike)-31.,dot(toeDelta,vec2(-toeStrike.y,toeStrike.x))-4.);
-  float apron=1.-smoothstep(.54,1.,length(toe/vec2(27.,30.)));
-  if(apron>.001){
-    vec2 slopeUV=vec2(dot(p,toeStrike),dot(p,vec2(-toeStrike.y,toeStrike.x))+.57*y)*.36;
-    vec2 crossSlope=vec2(-toeStrike.y,toeStrike.x);
-    vec2 sx=.36*vec2(dot(terrainDx.xz,toeStrike),dot(terrainDx.xz,crossSlope)+.57*terrainDx.y);
-    vec2 sy=.36*vec2(dot(terrainDy.xz,toeStrike),dot(terrainDy.xz,crossSlope)+.57*terrainDy.y);
-    vec4 soil=textureGrad(uFloorScan,slopeUV,sx,sy);
-    float tufts=fbm3(slopeUV*2.);
-    vec3 sod=mix(vec3(.052,.105,.026),vec3(.22,.32,.075),smoothstep(.24,.76,tufts));
-    vec3 dirt=mix(vec3(.13,.086,.05),vec3(.38,.27,.16),soil.b);
-    alb=mix(alb,mix(sod,dirt,pathMask)*(.54+.88*soil.b),apron*.90);
-  }
   float vein = rk * smoothstep(0.74, 0.8, n3) * (1. - smoothstep(12., 28., dist));
   // Pale seams are silica in the bedrock, so they keep a broad dielectric highlight.
   rough = mix(rough, 0.48, vein);
@@ -1195,6 +1200,16 @@ void main(){
     alb = mix(alb,ridge.rgb,alpine);
     rough = mix(rough,ridge.a,alpine);
     N = normalize(mix(N,alpineNormal,alpine));
+  }
+  vec2 toeDelta=p-vec2(${hollowArch[0]}.,${hollowArch[1]}.);
+  vec2 toeStrike=vec2(${archStrike[0].toFixed(6)},${archStrike[1].toFixed(6)});
+  vec2 toe=vec2(dot(toeDelta,toeStrike)-30.,dot(toeDelta,vec2(-toeStrike.y,toeStrike.x))-4.);
+  float apron=1.-smoothstep(.74,1.,length(toe/vec2(33.,32.)));
+  if(apron>.001){
+    vec3 grassNormal;
+    vec3 grass=archMeadow(uFloorScan,vWP,normalize(vN),terrainDx,terrainDy,pathMask,grassNormal);
+    alb=mix(alb,grass,apron);
+    N=normalize(mix(N,grassNormal,apron));
   }
   // Sand sorts into pockets of shingle. Loose cobbles here are actual settled meshes.
   float cobZ = smoothstep(0.34, 0.72, normalize(vN).y) * (1. - smoothstep(0.30, 0.83, bank)) * smoothstep(-1.6, -0.9, bank) * (1. - smoothstep(14., 32., dist)) * (1. - 0.6 * rk);
@@ -1277,8 +1292,10 @@ void main(){
   gl_Position = project(vWP);
 }`,
 animalShade + `uniform float uClip; uniform sampler2D uRockSurface, uFloorScan;
+${archGround}
 flat in vec4 vBed; flat in vec3 vAlong, vUp; in vec3 vWP, vLoc, vNl; in float vH, vToe, vCurv; out vec4 o;
 void main(){
+  vec3 archDx=dFdx(vWP), archDy=dFdy(vWP);
   if (vWP.y < uClip) discard;
   vec3 V = normalize(uCam - vWP);
   vec2 uv = fieldUV(vWP.xz); float inf = inField(uv);
@@ -1341,25 +1358,11 @@ void main(){
         float turnout=length(vec2((along-(${archLookout.along}))/${archLookout.length},(across-spine-${archLookout.across})/${archLookout.width}));
         float scuffed=max(1.-smoothstep(.36,1.06+.36*(humus-.5),path),1.-smoothstep(.55,1.06+.12*(humus-.5),turnout));
         float wear=scuffed*smoothstep(.67,.91,Nl.y)*smoothstep(14.,16.,vLoc.y);
-        // Carry the surface up the banks in metres of along-slope travel.
-        // Blending a horizontal and a vertical scan avoids stretched texels.
-        vec2 wallUV=vec2(along+.26*across,vLoc.y+.18*across);
-        vec2 bedUV=.40*vWP.xz;
-        vec4 ground=mix(texture(uFloorScan,.40*wallUV),texture(uFloorScan,bedUV),smoothstep(.30,.85,Nl.y));
-        vec2 bank=vec2(along+.31*across,vLoc.y+.82*across);
-        float tussocks=fbm3(bank*.74);
-        float colony=vnoise(.19*bank+vec2(tussocks,-tussocks));
-        float blades=vnoise(bank*vec2(7.2,3.7)+1.4*tussocks);
-        vec3 turf=mix(vec3(.052,.105,.027),vec3(.26,.39,.095),smoothstep(.24,.75,tussocks));
-        float rose=smoothstep(.68,.84,colony+.10*(tussocks-.5));
-        turf=mix(turf,vec3(.39,.19,.23),rose*.68);
-        vec3 loam=mix(vec3(.13,.086,.048),vec3(.36,.25,.14),ground.b);
+        vec3 grassNormal;
+        vec3 grass=archMeadow(uFloorScan,vWP,Nl,archDx,archDy,wear,grassNormal);
         float sod=smoothstep(-.82,-.54,Nl.y);
-        vec3 surface=mix(turf,loam,max(wear,.24*(1.-smoothstep(.28,.54,tussocks))));
-        alb=mix(alb,surface*(.46+.88*ground.b+.24*blades),sod);
-        vec3 relief=vec3(strike.x*(ground.r-.5),ground.g-.5,strike.y*(ground.r-.5));
-        N=normalize(N+sod*(relief-N*dot(N,relief)));
-
+        alb=mix(alb,grass,sod);
+        N=normalize(mix(N,grassNormal,sod));
       }
     }
     float shoreWet;
