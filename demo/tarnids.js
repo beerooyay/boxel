@@ -593,10 +593,10 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       const y=front?-12.45:8.05;
       if(pandan) {
         for(let toe=-2;toe<=2;toe++) {
-          const spread=toe*.60, outer=Math.abs(toe);
-          const base=pandanLeg(side*((front?3.16:3.38)+spread),front?-12.3:8.2,.66);
-          const tip=[base[0]+side*spread*.62,base[1]-(front?2.18:1.98)+.23*outer,.36];
-          lock(base,tip,.60-.04*outer,.53,joint,mix(dna.coat,lightFur,.20));
+          const spread=toe*.44, outer=Math.abs(toe);
+          const base=pandanLeg(side*((front?3.16:3.38)+spread),front?-11.98:8.52,.68);
+          const tip=[base[0]+side*spread*.34,base[1]-(front?2.32:2.10)+.23*outer,.36];
+          lock(base,tip,.71-.04*outer,.58,joint,mix(dna.coat,lightFur,.20));
           lock([tip[0],tip[1]+.28,.47],[tip[0]+side*spread*.09,tip[1]-.50,.14],
             .19,.19,joint,mix(dark,dna.coat,.22),0);
         }
