@@ -9,23 +9,39 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, maskedFace
   }
   const cross = (a,b) => [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
   const unit = a => a.map(x=>x/(Math.hypot(...a)||1));
+  // Bind-space influence fades across the shoulder and stops above the toes.
+  const saturate=x=>Math.max(0,Math.min(1,x));
+  function pandanRegions(y,z) {
+    const leg=saturate((13-z)/4)*saturate((z-1.25)/2);
+    const neck=Math.exp(-((y+15.6)**2)/14)*saturate((z-10)/4);
+    return [leg,neck];
+  }
   for (const {start,end,tail} of patches) {
+    const pandanBody=maskedFace && !tail;
     for (let tri=start; tri<end; tri+=3) {
       const ids=indices.slice(tri,tri+3);
       const pts=ids.map(i=>positions.slice(i*3,i*3+3).map(x=>1000*x));
       const edges=pts.slice(1).map(p=>p.map((x,k)=>x-pts[0][k]));
-      const count=Math.hypot(...cross(...edges))*(tail ? .61 : .76);
+      let density=tail ? .61 : .76;
+      if(pandanBody) {
+        const [leg,neck]=pandanRegions(pts.reduce((s,p)=>s+p[1],0)/3,pts.reduce((s,p)=>s+p[2],0)/3);
+        density+=1.35*leg+1.1*neck;
+      }
+      const count=Math.hypot(...cross(...edges))*density;
       for (let n=Math.floor(count+random()); n>0; n--) {
         const u=Math.sqrt(random()), v=random(), bary=[1-u,u*(1-v),u*v];
         const sample=(array,stride,k)=>ids.reduce((sum,id,i)=>sum+bary[i]*array[id*stride+k],0);
         const root=[0,1,2].map(k=>sample(positions,3,k)*1000);
         const [x,y,z]=root;
         const face=maskedFace && !tail && y < -16.5;
-        if (!tail && (z<3 || (face ? y < -23.5 : y < -22 || (y < -17 && z>20.4)) || (y>10 && ids.every(id=>joints[id*4]===31)))) continue;
+        if (!tail && (z<(pandanBody?1.7:3) || (face ? y < -23.5 : y < -22 || (y < -17 && z>20.4)) || (y>10 && ids.every(id=>joints[id*4]===31)))) continue;
         const normal=unit([0,1,2].map(k=>sample(normals,3,k)));
         // The ruff falls down from the neck; the saddle lies toward the rump.
         const ruff = Math.exp(-((y+12)**2)/32);
         const lay=face ? [x*.48,1,-.85] : tail ? [x,y-8,z-19.5] : [x*(.035+.12*ruff),1,-.4-1.3*ruff];
+        const [leg,neck]=pandanBody?pandanRegions(y,z):[0,0];
+        lay[1]*=1-.64*leg;
+        lay[2]-=2.7*leg+1.15*neck;
         const alongNormal=lay.reduce((sum,x,k)=>sum+x*normal[k],0);
         const direction=unit(lay.map((x,k)=>x-normal[k]*alongNormal));
         const side=unit(cross(normal,direction));
@@ -36,12 +52,12 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, maskedFace
         // to grade the short dark guard hairs into the fuller tail groom.
         const baseWeight=tail?ids.reduce((sum,id,i)=>sum+bary[i]*weights[id*4],0):0;
         const rootMix=baseWeight**5;
-        const length=(tail ? 2.8-.95*rootMix : coatLength)*(.62+random()*.72);
+        const length=(tail ? 2.8-.95*rootMix : coatLength+1.35*leg+1.65*neck)*(.62+random()*.72);
         const width=length*(tail?.11+.07*random():.046+.040*random());
         const tone=tail?.90+random()*(1.12-.68*rootMix):.76+random()*.77;
         const color=[0,1,2].map(k=>sample(colours,4,k)/65535*tone);
         // Neighboring guard hairs catch a narrow, warm highlight along each lock.
-        const glint=tail?0:body*(.5+.5*Math.sin(4*x+1.8*z+.28*y))**3;
+        const glint=tail?0:Math.max(body,.75*leg)*(.5+.5*Math.sin(4*x+1.8*z+.28*y))**3;
         const shaftColor=tail?color:color.map((c,k)=>c*(1+.48*glint)+glint*[.016,.014,.012][k]);
         const influence=new Map();
         ids.forEach((id,i)=>{
