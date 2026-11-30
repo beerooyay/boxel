@@ -106,6 +106,12 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     return [axisX+side*1.16*bulk+(x-axisX)*(1+bulk+.27*foot+.83*muscle),
       ankleY+(y-ankleY)*(1+.37*bulk+.52*muscle),z*(1+.16*foot)];
   }
+  const pandanFawn=pandan?mix(dna.bib,dna.coat,.54):null;
+  function pandanBackColor(x,y,z) {
+    const ends=clamp((y+16)/4)*clamp((12-y)/4);
+    const band=Math.exp(-((x/(1.2+.9*ends))**4));
+    return mix(pandanFawn,dark,.96*ends*band*clamp((z-18)/3));
+  }
   const neckRim=new Map();
   for(const {primitive} of parts) {
     const a=primitive.attributes, P=read(a.POSITION), N=read(a.NORMAL), W=read(a.WEIGHTS_0), J=read(a.JOINTS_0);
@@ -167,8 +173,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       if(material==='Black') {color=dark; finish=0;}
       if(dna.form==='brush' && z<1.35) {color=mix(dna.bib,dna.lumen,.67);finish=.5;}
       if(pandan && y>-18) {
-        const saddle=clamp((z-13)/10);
-        color=mix(mix(dna.bib,dna.coat,.54+.46*saddle),dark,.23*saddle+.24*clamp((5-z)/4));
+        color=mix(pandanBackColor(...p),dark,.24*clamp((5-z)/4));
       }
       if(bracken && y>-18) {
         const mantle=clamp((z-13)/8);
@@ -337,13 +342,13 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       while(influences.length<4) influences.push([0,0]);
       const w=influences.map(b=>b[1]/total), j=influences.map(b=>b[0]);
       const width=1.45+.42*Math.cos(y*.28);
-      const tint=mix(dna.coat,dna.bib,.32);
+      const baseTint=pandanBackColor(0,y,height), tint=mix(baseTint,dna.coat,.07);
       const point=(x,dy,dz,n,c)=>vertex([x,y+dy,height+dz],n,w,j,c,.18);
-      const root=point(0,-1,-.36,[0,-.45,.89],dna.coat);
-      const left=point(-width,.48,-.23,[-.52,0,.85],dna.coat);
-      const right=point(width,.48,-.23,[.52,0,.85],dna.coat);
+      const root=point(0,-1,-.36,[0,-.45,.89],baseTint);
+      const left=point(-width,.48,-.23,[-.52,0,.85],baseTint);
+      const right=point(width,.48,-.23,[.52,0,.85],baseTint);
       const ridge=point(0,1.2,1.65,[0,-.25,.97],tint);
-      const tip=point(0,2.6,2.18,[0,.3,.95],mix(tint,dna.bib,.30));
+      const tip=point(0,2.6,2.18,[0,.3,.95],mix(tint,dna.coat,.08));
       indices.push(root,ridge,left,root,right,ridge,left,ridge,tip,ridge,right,tip);
     }
   }
@@ -643,7 +648,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     }
     contactIndices.push(...indices.slice(start));
   }
-  if(furred) addTarnidCoat(values,indices,coatPatches,dna.seed,vertex,pandan);
+  if(furred) addTarnidCoat(values,indices,coatPatches,dna.seed,vertex,pandan?pandanBackColor:null);
   return {arrays:[...typed(values),Uint8Array.from(groom)],indices,contactIndices,jawHinge:hinge.map(v=>v*.001)};
 }
 

@@ -1,6 +1,6 @@
 // Small, opaque guard-hair tufts. Sample the finished skin once, then carry
 // its blended bone weights so the groom follows a stride or a spreading fan.
-export function addTarnidCoat(values, indices, patches, seed, vertex, maskedFace=false) {
+export function addTarnidCoat(values, indices, patches, seed, vertex, pandanBackColor=null) {
   const [positions, normals, weights, joints, colours] = values;
   let state = (seed ^ 0x7621bcad) >>> 0;
   function random() {
@@ -17,7 +17,7 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, maskedFace
     return [leg,neck];
   }
   for (const {start,end,tail} of patches) {
-    const pandanBody=maskedFace && !tail;
+    const pandanBody=Boolean(pandanBackColor) && !tail;
     for (let tri=start; tri<end; tri+=3) {
       const ids=indices.slice(tri,tri+3);
       const pts=ids.map(i=>positions.slice(i*3,i*3+3).map(x=>1000*x));
@@ -33,7 +33,7 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, maskedFace
         const sample=(array,stride,k)=>ids.reduce((sum,id,i)=>sum+bary[i]*array[id*stride+k],0);
         const root=[0,1,2].map(k=>sample(positions,3,k)*1000);
         const [x,y,z]=root;
-        const face=maskedFace && !tail && y < -16.5;
+        const face=Boolean(pandanBackColor) && !tail && y < -16.5;
         if (!tail && (z<(pandanBody?1.7:3) || (face ? y < -23.5 : y < -22 || (y < -17 && z>20.4)) || (y>10 && ids.every(id=>joints[id*4]===31)))) continue;
         const normal=unit([0,1,2].map(k=>sample(normals,3,k)));
         // The ruff falls down from the neck; the saddle lies toward the rump.
@@ -56,7 +56,8 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, maskedFace
         const length=(tail ? 2.8-.95*rootMix : coatLength+(.45+.85*saturate((z-3)/6))*leg+1.20*neck)*(.62+random()*.72);
         const width=length*(tail?.11+.07*random():.046+.040*random())*(1-.30*neck-.15*leg);
         const tone=tail?.90+random()*(1.12-.68*rootMix):.76+random()*.77;
-        const color=[0,1,2].map(k=>sample(colours,4,k)/65535*tone);
+        const pigment=pandanBody && y>-16 && z>18 ? pandanBackColor(x,y,z) : [0,1,2].map(k=>sample(colours,4,k)/65535);
+        const color=pigment.map(c=>c*tone);
         // Neighboring guard hairs catch a narrow, warm highlight along each lock.
         const glint=tail?0:Math.max(body,.75*leg)*(.5+.5*Math.sin(4*x+1.8*z+.28*y))**3;
         const shaftColor=tail?color:color.map((c,k)=>c*(1+.48*glint)+glint*[.016,.014,.012][k]);
