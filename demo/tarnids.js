@@ -6,7 +6,7 @@ import { anatomyFor, sculpt } from './tarnid-anatomy.js';
 const families = [
   // name, scale, build (girth, muzzle, ears, paw), coat, bib, lumen, tail form, count
   ['Rivergale', .34, [1,.96,1.03,1], '38393b','b7a77e','94dff4','plume',4,['runner','wedge','point','track']],
-  ['Bracken', .52, [1.09,1.07,1.42,1.18], 'bd906e','f2ddbe','ffc15b','mineral',2,['runner','wedge','lance/swept','rake']],
+  ['Bracken', .42, [1.09,1.07,1.42,1.18], 'bd906e','f2ddbe','ffc15b','mineral',2,['runner','wedge','lance/swept','rake']],
   ['Pandan', .37, [1.43,.81,.60,1.38], 'b08457','ead4ae','c09465','heavy',1,['furnace','blunt','cup/shell','pad']],
   ['Pikelark', .24, [.95,.66,.77,1.05], 'c6bda7','eee5d1','caa8fe','sail',2,['glider','tapered','cup/shell','track']],
   ['Flicker', .25, [.79,.79,1.47,.86], '333e55','7f889b','ffd474','filament',9,['runner','wedge','lance/swept','track']],
@@ -35,7 +35,7 @@ export function individual(family,seed=0) {
 }
 
 const surfaces = {
-  plume: {ruff:1,claw:.72,height:1}, mineral:{ruff:.8,claw:.85,height:1.10}, heavy:{ruff:.65,claw:1.25,height:.78},
+  plume: {ruff:1,claw:.72,height:1}, mineral:{ruff:.8,claw:.85,height:1.10}, heavy:{ruff:.65,claw:1.25,height:1.00},
   sail:{ruff:.36,claw:.56,height:.88}, filament:{ruff:.24,claw:.64,height:1.04}, brush:{ruff:1.12,claw:.72,height:.89},
   brace:{ruff:.28,claw:1.32,height:.76}, streamer:{ruff:0,claw:.82,height:1.06}
 };
@@ -602,6 +602,29 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
           const j=padStart+ring*facets+i,k=padStart+ring*facets+(i+1)%facets;
           indices.push(j-facets,k-facets,j);
           if(radius) indices.push(k-facets,k,j);
+        }
+      }
+    }
+    if(furred) {
+      // Three fine whiskers grow from each muzzle pad and sweep back into the ruff.
+      const tint=mix(dna.coat,lightFur,.56);
+      for(let row=0;row<3;row++) {
+        const y=-20-(4.85-.28*row)*muzzle, z=19.52+(girth-1)*1.66+.17*row;
+        const flank=skullSurface(y,z);
+        if(!flank) continue;
+        const root=flank+(ajax?.30:0), base=values[0].length/3;
+        const reach=(pandan?2.65:ajax?3.75:3.1)-.24*row;
+        for(const t of [0,.46,1]) {
+          const radius=.054*(1-.96*t);
+          for(let k=0;k<3;k++) {
+            const a=k*2*Math.PI/3, ny=Math.cos(a), nz=Math.sin(a);
+            vertex([side*(root+reach*t),y+(.3+.29*row)*t+.64*t*t+ny*radius,
+              z+(.35*row-.24)*t-.48*t*t+nz*radius],[0,ny,nz],[1,0,0,0],[8,0,0,0],tint,0);
+          }
+        }
+        for(let ring=0;ring<2;ring++) for(let k=0;k<3;k++) {
+          const j=base+ring*3+k,next=base+ring*3+(k+1)%3;
+          indices.push(...(side>0?[j,next,j+3,next,next+3,j+3]:[j,j+3,next,next,j+3,next+3]));
         }
       }
     }

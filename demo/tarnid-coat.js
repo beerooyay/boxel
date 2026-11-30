@@ -2,7 +2,7 @@
 const coats = {
   plume:    { length: 1,    ruff: .38, lift: .92 },
   mineral:  { length: .91,  ruff: .55, lift: .82 },
-  heavy:    { length: 1.03, ruff: .30, lift: 1.04 },
+  heavy:    { length: .96,  ruff: .26, lift: .88 },
   streamer: { length: .68,  ruff: .17, lift: .62 }
 };
 
@@ -67,12 +67,12 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, form, pand
         const rootMix=baseWeight**5;
         const length=(tail ? 2.8-.95*rootMix : coat.length*(coatLength+coat.ruff*ruff*body)+(.45+.85*saturate((z-3)/6))*leg+1.20*neck)*(.62+random()*.72);
         const width=length*(tail?.11+.07*random():.046+.040*random())*(1-.30*neck-.15*leg);
-        const tone=tail?.90+random()*(1.12-.68*rootMix):.76+random()*.77;
+        const tone=tail?.90+random()*(1.12-.68*rootMix):.86+random()*.42;
         const pigment=pandanBody && y>-16 && z>18 ? pandanBackColor(x,y,z) : [0,1,2].map(k=>sample(colours,4,k)/65535);
         const color=pigment.map(c=>c*tone);
         // Neighboring guard hairs catch a narrow, warm highlight along each lock.
         const glint=tail?0:Math.max(body,.75*leg)*(.5+.5*Math.sin(4*x+1.8*z+.28*y))**3;
-        const shaftColor=tail?color:color.map((c,k)=>c*(1+.48*glint)+glint*[.016,.014,.012][k]);
+        const shaftColor=tail?color:color.map((c,k)=>c*(1+.23*glint)+glint*[.008,.007,.006][k]);
         const influence=new Map();
         ids.forEach((id,i)=>{
           for(let k=4*id;k<4*id+4;k++) if(weights[k]) influence.set(joints[k],(influence.get(joints[k])||0)+weights[k]*bary[i]);
@@ -96,7 +96,7 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, form, pand
           const rightNormal=unit(normal.map((v,k)=>v+.19*side[k]));
           const left=tuft(0,-1,-.012), right=tuft(0,1,-.012);
           const midLeft=tuft(.56,curl-.64,.16*lift,shaftColor,leftNormal), midRight=tuft(.56,curl+.64,.16*lift,shaftColor,rightNormal);
-          const tip=tuft(1,1.65*curl,.20*lift,shaftColor.map(c=>c*1.10+.004));
+          const tip=tuft(1,1.65*curl,.20*lift,shaftColor.map(c=>c*1.055+.002));
           indices.push(left,midLeft,right, right,midLeft,midRight, midLeft,tip,midRight);
         }
       }

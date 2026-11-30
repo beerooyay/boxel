@@ -4,7 +4,7 @@ const trunks = {
   runner:    { shoulder:.08, haunch:.16, withers:.45, belly:.18, tuck:.95 },
   digger:    { shoulder:.38, haunch:.13, withers:.85, belly:1.25, tuck:.08 },
   burrower:  { shoulder:.30, haunch:.42, withers:.6, belly:1.65, tuck:.03, rump:3.8, neckSet:1.8 },
-  furnace:   { shoulder:.51, haunch:.22, withers:2.4, belly:2.25, tuck:.12, stance:1.35 },
+  furnace:   { shoulder:.51, haunch:.22, withers:2.4, belly:1.50, tuck:.12, stance:1.35 },
   glider:    { shoulder:.02, haunch:.19, withers:.05, belly:.52, tuck:.35 },
   stalker:   { shoulder:.21, haunch:.34, withers:.78, belly:.40, tuck:2.35 },
 };
