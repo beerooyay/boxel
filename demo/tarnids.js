@@ -385,9 +385,9 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       if(pandan) p[0]*=.78;
       if(ajax) {
         const chin=clamp((-y-22)/4);
-        p[0]*=1+.27*chin;
-        p[1]+=.30*chin;
-        p[2]+=.15*chin;
+        p[0]*=.97+.19*chin;
+        p[1]+=.41*chin;
+        p[2]+=.18*chin-.07*depth*up;
       }
       vertex(p,[Math.cos(angle),-.1,up],[1,0,0,0],[jawJoint,0,0,0],up>.3?dark:mix(lightFur,dna.coat,rivergale?.18+.12*(1+up):.42),up>.3?0:1);
       if(ring) {
@@ -612,12 +612,12 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     // The broad cheek turns sharply into the bridge. Sample its centre
     // once and orient the whole cornea there so its upper rim cannot fold
     // across the forehead when a projection misses the curved brow.
-    const orbitY=-22.30+(muzzle-1)*-2.30;
-    const orbitZ=20.76+(girth-1)*2.28;
-    const orbit=pandan?skullSurface(orbitY,orbitZ):0;
+    const orbitY=ajax?eye[1]-.28:-22.30+(muzzle-1)*-2.30;
+    const orbitZ=ajax?eye[2]-.68:20.76+(girth-1)*2.28;
+    const orbit=pandan||ajax?skullSurface(orbitY,orbitZ):0;
     const eyeBase=values[0].length/3, facets=14;
     if(furred) eye[1]-=.48;
-    const iris=ajax?[.75,.39,.055]:furred?dna.lumen:mix(dna.bib,dna.lumen,.34);
+    const iris=ajax?[.52,.27,.048]:furred?dna.lumen:mix(dna.bib,dna.lumen,.34);
     const layers=[[1,.012,mix(dna.coat,dark,.66)],[.82,.12,iris],[.47,.21,dark],[0,.23,dark]];
     for(let layer=0;layer<layers.length;layer++) {
       const [radius,rise,pigment]=layers[layer];
@@ -628,10 +628,12 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         const opening=furred?.58*(1-.32*Math.abs(Math.cos(angle))):.54;
         const y=eye[1]+(broadHead?.35:0)+.91*along*span;
         const z=eye[2]-(broadHead?1.26:.52)+opening*up+(furred?.22:.1)*along*span;
-        const p=pandan
+        const p=ajax
+          ? [side*(orbit+.47*along+.12+.92*rise),orbitY+.69*along-.57*rise,orbitZ+.51*up+.105*along]
+          : pandan
           ? [side*(orbit+.55*along+.24+.85*rise),orbitY+.63*along-.65*rise,orbitZ+.80*up+.06*along]
           : [side*(skullSurface(y,z)+rise*(furred?.57:1)+.035),y,z];
-        const shine=layer===2 && a===5;
+        const shine=!ajax && layer===2 && a===5;
         const eyeColor=furred && layer===1?mix(pigment,dark,.18+.72*clamp(up/.82)):pigment;
         vertex(p,[side, (furred?-.68:-.22)+.30*along,up*.52],[1,0,0,0],[8,0,0,0],shine?(furred?[.45,.55,.54]:[.86,.83,.72]):eyeColor,0);
         if(layer) {
@@ -642,6 +644,13 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       }
     }
     if(ajax) {
+      // A small catchlight sits on the forward-facing cornea.
+      const glint=values[0].length/3;
+      for(const [dy,dz] of [[-.055,-.04],[.055,-.04],[0,.06]]) {
+        vertex([side*(orbit+.31+dy*.65),orbitY-.22+dy,orbitZ+.14+dz],
+          [side,-.65,.2],[1,0,0,0],[8,0,0,0],[.74,.71,.61],0);
+      }
+      indices.push(glint,glint+1,glint+2);
       for(let i=0;i<5;i++) {
         const y=eye[1]+.45+.38*i,z=eye[2]+.27+.10*i;
         const x=side*(skullSurface(y,z)+.10);
