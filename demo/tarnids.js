@@ -402,7 +402,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
   }
   const shapes={
     // length, lateral fan, lift, thickness
-    plume:[22.9,16.6,9,3.35],mineral:[31,22,21,2.1],heavy:[21,0,3,3.5],
+    plume:[20.9,16.6,9,3.35],mineral:[31,22,21,2.1],heavy:[21,0,3,3.5],
     sail:[21,5,4,2.4],filament:[21,12,17,.57],brush:[20,0,3,4.1],
     brace:[17,12,6,2.1],streamer:[39,0,-14,1.9]
   };
@@ -427,8 +427,10 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         const spread=t*t*(3-2*t);
         const outer=Math.abs(side)>.7;
         const width=outer?fan*.97:fan*.43;
-        return [Math.sign(side)*(1.35+width*dna.spread*spread),
-          reach+(outer?0:-3)*spread,19.5+(outer?8:9)*arch+(outer?13.5:19.2)*spread];
+        const crown=clamp((t-.5)*2);
+        const flare=(outer?2.0:1.25)*crown*crown*(3-2*crown);
+        return [Math.sign(side)*(1.35+(width*spread+flare)*dna.spread),
+          reach+(outer?0:-3)*spread,19.5+(outer?7.1:8.0)*arch+(outer?12.2:17.5)*spread];
       }
       if(ajax) {
         const fan=t*t*(3-2*t);

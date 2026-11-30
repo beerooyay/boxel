@@ -48,6 +48,11 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, form, pand
         // The ruff falls down from the neck; the saddle lies toward the rump.
         const ruff = Math.exp(-((y+12)**2)/32);
         const lay=face ? [x*.48,1,-.85] : tail ? [x,y-8,z-19.5] : [x*(.035+.12*ruff),1,-.4-1.3*ruff];
+        if(tail && form==='plume') {
+          // Comb the distal fringe toward each side of its own plume.
+          const crown=ids.reduce((sum,id,i)=>sum+bary[i]*weights[id*4+1],0);
+          lay[0]+=11*normal[0]*crown**3;
+        }
         const [leg,neck]=pandanBody?pandanRegions(y,z):[0,0];
         const bib=form==='plume' && !tail
           ? Math.exp(-((y+15.8)**2)/18-((z-16)**2)/32-x*x/32) : 0;
