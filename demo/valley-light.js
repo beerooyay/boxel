@@ -133,7 +133,7 @@ void main(){
   // In daylight the low inversion burns off. Suspended droplets still pick
   // out a sun-facing gap in the canopy, and rain restores a shallow wet layer.
   float fair = clearAfternoon()*(1.-smoothstep(0.02,0.35,uSheet));
-  vec2 densityRange=mix(vec2(0.002,0.033),vec2(0.00015,0.0017),fair);
+  vec2 densityRange=mix(vec2(0.002,0.025),vec2(0.00015,0.0017),fair);
   float mu=max(dot(dir,uStarDir),0.);
   float wing=mu*mu; wing*=wing;
   float beam=wing*(.45+.55*wing)*(1.-uNight)*(1.-.90*uStorm)*smoothstep(-.015,.09,uStarDir.y);
@@ -157,7 +157,7 @@ void main(){
       // checks whether the actual terrain and branches block the star.
       float cover=canopyCover(wp);
       float particles=cover*(1.-smoothstep(4.5,11.,above))+.28*shore*(1.-smoothstep(1.,4.2,above));
-      aerosol=.022*smoothstep(${shaftFloor},.76,beam)*particles*smoothstep(.08,1.,above)*atlasCoverage(uv);
+      aerosol=.011*smoothstep(${shaftFloor},.76,beam)*particles*smoothstep(.08,1.,above)*atlasCoverage(uv);
     }
     float wet = clamp(textureLod(uGround, uv, 0.).r + uSheet + 0.53 * shore, 0., 1.);
     float drift = vnoise(wp.xz * 0.29 + vec2(-0.054, 0.017) * uTime + above * 0.16);
