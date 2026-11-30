@@ -512,7 +512,7 @@ export function highCanopySites(heightAt, noise, random, half, pathCover, waterL
 
 // Group trunks by shape and position once. This instance list also places the
 // real foliated shoots in the ground shelter bake and supplies the water reflection.
-export function forestStands(localTrees, uplandTrees, isletTree, noise, random, groundAt) {
+export function forestStands(localTrees, uplandTrees, isletTree, noise, random, groundAt, lookoutMaple) {
   const width = 16,
     clusters = new Map();
   const meshes = treeSeeds.map((seed, i) => highCanopyMesh(random(seed), i));
@@ -522,9 +522,7 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
     [31, 3, 0.875],
     [1, 31, 0.843, 3.4], // the rose crown overhanging the south landing
   ];
-  function plant(x, y, z, h, seed, islet = false) {
-    const roseCrown = seed === -1;
-    if (roseCrown) seed = 0.7317;
+  function plant(x, y, z, h, seed, islet = false, roseMaple = false) {
     const r = random(Math.floor(seed * 1e8) ^ 0x6a73);
     const colour = 0.74 * noise(x * 0.068 + 7, z * 0.068 - 12) + 0.26 * r();
     let hue = 0.12 + 0.6 * r();
@@ -535,7 +533,6 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
       if ((x - cx) ** 2 + (z - cz) ** 2 < radius*radius) hue = pigment + 0.009 * (seed - 0.5);
     }
     if (islet) hue = 0.08;
-    if (roseCrown) hue = 0.875;
     let form = Math.floor(r() * 3);
     if (hue >= 0.85 && hue < 0.91) {
       form = 1;
@@ -549,7 +546,10 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
     const maple = !islet && (h >= (Math.max(Math.abs(x),Math.abs(z))<65 ? 7.5 : 15) ||
       (h>=3.4 && grove<1 && seed<0.80-0.35*grove));
     if (maple) hue=1.1+0.12*seed;
-    const variant = roseCrown ? 4 : maple ? 6 : islet ? 3 : form + (r() < 0.5 ? 3 : 0);
+    // The exposed maple uses the same forked tiers as the valley maples
+    // and the blossom pigment of the pink trees below.
+    if (roseMaple) hue=0.935;
+    const variant = maple || roseMaple ? 6 : islet ? 3 : form + (r() < 0.5 ? 3 : 0);
     const az = islet ? 2.73 : r() * 2 * Math.PI,
       spread = islet ? 1.23 : 0.86 + 0.38 * r();
     const ix = Math.floor(x / width),
@@ -606,6 +606,7 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
     plant(x, uplandTrees[i + 1], z, uplandTrees[i + 3], f - Math.floor(f));
   }
   plant(...isletTree, true);
+  if (lookoutMaple) plant(...lookoutMaple,false,true);
   const sites = [],
     styles = [],
     slopes = [],

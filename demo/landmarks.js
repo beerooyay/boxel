@@ -12,10 +12,13 @@ export function archPoint(along, across) {
   return [hollowArch[0]+c*along-s*across, hollowArch[1]+s*along+c*across];
 }
 export const archCrestOffset = along => Math.sin(0.155*along+0.4)*1.2 + along*0.055 + 0.65;
+// The old western abutment widens toward the lake. The turnout shares the
+// crown's surveyed centreline, with the viewing apron on its southern side.
+export const archLookout = { along: -13.2, across: 1.05, length: 4.2, width: 2.6 };
 // This section is on the suspended rock. It belongs on the chart, but cutting
 // it into the ground would raise a wall through the passage below.
-export const crestWalk = [22,19.5,17,14.5,12,9,6,3,0,-3,-6]
-  .map(along => archPoint(along,archCrestOffset(along)));
+export const crestWalk = [22,19.5,17,14.5,12,9,6,3,0,-3,-6,-9,-11,archLookout.along]
+  .map(along => archPoint(along,archCrestOffset(along)+archLookout.across*smooth(8,12,-along)));
 export const spring = { x: -18, z: -99, level: 5.5 };
 
 // The last coordinate is the tread elevation. Each route joins the next at

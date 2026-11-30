@@ -62,8 +62,15 @@ test('the eastern switchbacks meet a continuous paw-width tread on the actual ar
       }
     }
   }
-  const [x,z]=crestWalk.at(-1), span=arch.spanAt(x,z);
+  // The tunnel needs headroom under its span. The new lookout is farther
+  // west, on the solid abutment where the bottom meets the terrain.
+  const [x,z]=hollowArch, span=arch.spanAt(x,z);
   assert.ok(span.top > ground(x,z)+17 && span.bottom > ground(x,z)+7);
+  const [lx,lz]=crestWalk.at(-1), lookout=arch.spanAt(lx,lz);
+  assert.ok(lookout.top>ground(lx,lz)+17);
+  for(const dx of [-1,0,1]) for(const dz of [-1,0,1]) {
+    assert.ok(Math.abs(arch.spanAt(lx+dx,lz+dz).top-lookout.top)<.45);
+  }
 });
 
 test('outer treads stay below walking grade and meet at the same elevation', () => {

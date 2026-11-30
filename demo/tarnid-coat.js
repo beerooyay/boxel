@@ -99,7 +99,7 @@ export function fibreTexture(gl) {
 const coats = {
   plume:    { length: 1,    ruff: .38, lift: .92, tipping:[.32,.31,.29] },
   mineral:  { length: .91,  ruff: .55, lift: .82, tipping:[.66,.48,.34] },
-  heavy:    { length: .96,  ruff: .26, lift: .88, tipping:[.58,.39,.22] },
+  heavy:    { length: .72,  ruff: .24, lift: .72, tipping:[.58,.39,.22] },
   streamer: { length: .68,  ruff: .17, lift: .62, tipping:[.52,.52,.56] }
 };
 
@@ -137,7 +137,7 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
       if(pandanBody) {
         const y=pts.reduce((s,p)=>s+p[1],0)/3;
         const [leg,neck]=pandanRegions(y,pts.reduce((s,p)=>s+p[2],0)/3);
-        density+=1.35*leg+2.0*neck+2.10*saturate((-y-16)/5);
+        density=.65+.83*leg+1.4*neck+1.82*saturate((-y-16)/5);
       }
       const count=Math.hypot(...cross(...edges))*density;
       for (let n=Math.floor(count+random()); n>0; n--) {
@@ -188,7 +188,7 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
         const cheek=pandanBody?.42+.91*saturate((y+25.4)/4.5)*(1-eyeMask)
           :.42+1.0*saturate((y+23.8)/4)*(1-eyeMask);
         const coatLength=face?cheek:.80+body*(1.36+(.65+coat.ruff)*ruff);
-        const bodyLength=coat.length*(coatLength+2.4*bib)+(.45+.85*saturate((z-3)/6))*leg+1.1*neck;
+        const bodyLength=coat.length*(coatLength+2.4*bib)+(.33+.57*saturate((z-3)/6))*leg+.78*neck;
         const bottomNap=tail && form==='heavy' ? .95-.53*saturate(-normal[2]) : 1;
         const tailLength=(2.75-.95*rootWeight**5+(form==='plume'?.64*(1-rootWeight)**3:0))*bottomNap;
         const length=(ear?.47:tail?tailLength:bodyLength)*(.68+.59*random()+.10*lockWave);

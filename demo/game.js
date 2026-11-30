@@ -9,7 +9,7 @@ import { contactVolume, contactGLSL } from './fox-contact.js';
 import { createWildlife } from './wildlife.js';
 import { animalProgram } from './animal-rig.js';
 import { loadPlayerAnimal } from './fox.js';
-import { animals, playableAnimals, animalById, primaryAnimal } from './animal-catalog.js';
+import { playableAnimals, playableById, primaryAnimal, unicorn } from './animal-catalog.js';
 import { DAY_RATE, TIMELAPSE_SECONDS, timelapseTravel } from './sky-clock.js';
 import { bindCapture } from './capture.js';
 import { floraPalette, understoryPigment, writeMeadowColour } from './flora-palette.js';
@@ -29,7 +29,7 @@ import { createSailwings } from './fauna.js';
 import { cloudSky, createClouds } from './clouds.js?tablet=2';
 import { bakeCanopy, valleyAir, canopyShelter } from './atmosphere.js';
 import { createAudio } from './audio.js';
-import { bakeGroundLight, groundLight, mistFragment, shaftAngle, viewRay } from './valley-light.js';
+import { bakeGroundLight, groundLight, localAirReach, mistFragment, shaftAngle, viewRay } from './valley-light.js';
 import { cameraJitter, depthRange, historyColor, temporalFragment } from './temporal.js';
 import { animalShade, createAnimalShadow, createShadows } from './shadows.js';
 // Tarn: sixteen acres of lake shore and highlands on Tarn, under a ringed giant.
@@ -42,7 +42,7 @@ import { animalShade, createAnimalShadow, createShadows } from './shadows.js';
 // that can still matter exist. The renderer sees the map through one R8 texture per field and
 // re-uploads exactly the blocks the engine holds, clearing the ones it lets go.
 
-import { WORLD_HALF, VALLEY_HALF, archCrestOffset, archPoint, archStrike, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverFlow, waterLevel } from './landmarks.js';
+import { WORLD_HALF, VALLEY_HALF, archCrestOffset, archLookout, archPoint, archStrike, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverFlow, waterLevel } from './landmarks.js';
 import { createRidgeArch } from './ridge-landmark.js';
 import { companionWorlds, oceanAtlasFragment, skyBodies } from './worlds.js';
 import { load } from '../ffi/boxel.js';
@@ -1303,9 +1303,10 @@ void main(){
         const vec2 strike=vec2(${archStrike[0].toFixed(6)},${archStrike[1].toFixed(6)});
         float along=dot(vLoc.xz,strike), across=dot(vLoc.xz,vec2(-strike.y,strike.x));
         float spine=1.2*sin(0.155*along+0.4)+0.055*along+0.65;
-        float path=length(vec2(max(-6.-along,0.)+max(along-22.,0.),across-spine));
-        float lookout=1.23*(1.-smoothstep(0.,4.,abs(along+6.)));
-        float wear=(1.-smoothstep(.42,.97+lookout+.46*(humus-.5),path))*smoothstep(.67,.91,Nl.y)*smoothstep(14.,16.,vLoc.y);
+        float path=length(vec2(max(${archLookout.along}-along,0.)+max(along-22.,0.),across-spine));
+        float turnout=length(vec2((along-(${archLookout.along}))/${archLookout.length},(across-spine-${archLookout.across})/${archLookout.width}));
+        float scuffed=max(1.-smoothstep(.36,1.06+.36*(humus-.5),path),1.-smoothstep(.55,1.06+.12*(humus-.5),turnout));
+        float wear=scuffed*smoothstep(.67,.91,Nl.y)*smoothstep(14.,16.,vLoc.y);
         vec3 dust=vec3(.225,.187,.147)*(.65+.59*speck+.19*n2);
         if(near>0. && wear>.001) {
           vec4 earth=textureGrad(uFloorScan,vWP.xz*.47,floorDx,floorDy);
@@ -3187,18 +3188,20 @@ function buildValley() {
   // crowns rooted in the stone. Leave the south-facing lake view open.
   for (const [along,across,h] of [[39.9,-7.5,4.3],[37.1,-2.1,3.7],[29.9,4.55,2.25],
     [26.55,11,2.9],[21.65,7.1,3.1],[19,23.8,3.6],[20.9,23.3,1.7],[36.8,24.3,4.2],
-    [39.3,24.8,2.3],[42.2,17.7,3.1],[-13.2,-0.35,3.4],[9.3,1.65,2.55]]) {
+    [39.3,24.8,2.3],[42.2,17.7,3.1],[9.3,-.30,2.55]]) {
     const [x,z]=archPoint(along,across), top=ridgeArch.spanAt(x,z)?.top;
     const y=Math.max(nearH(near,x,z),top ?? -Infinity);
-    canopySites.push(x,y,z,along===9.3 ? -1 : vnoise(x*2.31,z*1.14),h);
+    canopySites.push(x,y,z,vnoise(x*2.31,z*1.14),h);
   }
+  const [mx,mz]=archPoint(-7.6,archCrestOffset(-7.6)-2.0);
+  const lookoutMaple=[mx,ridgeArch.spanAt(mx,mz).top,mz,3.85,.7317];
   const stands = forestStands(canopySites, highSites.instances, [sx,nearH(near,sx,sz)-0.08,sz,5.65,0.7317], vnoise, rng,
     (x,z,plantedY) => {
       const soil=Math.max(Math.abs(x),Math.abs(z)) < NEAR.half ? nearH(near,x,z) : H(x,z);
       if (plantedY<soil+0.7) return soil;
       const roof=ridgeArch.spanAt(x,z);
       return roof && Math.abs(roof.top-plantedY)<1.5 ? Math.max(roof.top,soil) : soil;
-    });
+    },lookoutMaple);
   const rosettes = { R: [], D: [], M: [], B: [] };
   growRosettes(sc,near,rosettes);
   for (const key of Object.keys(rosettes)) rosettes[key] = new Float32Array(rosettes[key]);
@@ -3206,14 +3209,10 @@ function buildValley() {
     rosettes.R, i => 2.2*rosettes.D[i*4+3]+0.75, 7, 34, 0.075);
   const shelterAt = bakeCanopy(gl, rosettes, stands, EXTENT);
   const forest = uploadForest(stands);
-  const grassSupport = (x,z) => {
-    const ground=nearH(near,x,z), roof=ridgeArch.spanAt(x,z);
-    return roof ? Math.max(ground,roof.top) : ground;
-  };
   const grass = bakeMeadow({ gl, shader: GRASS, half: WORLD_HALF, density: GRASS_LAB ? (touch ? 85 : 150) : GRASS_DENSITY, heightRange: near.heightRange,
-    heightAt: grassSupport, outsideView, rng, touch, contact: !TEST, plot: GRASS_LAB ? PLOT : null,
+    heightAt: (x,z)=>nearH(near,x,z), elevatedTile: GRASS_LAB ? null : ridgeArch.crownGrassTile, outsideView, rng, touch, contact: !TEST, plot: GRASS_LAB ? PLOT : null,
     habitatAt(x, z, data, i, colours, k) {
-      const y = grassSupport(x,z), water = waterLevel(x, z);
+      const y = nearH(near,x,z), water = waterLevel(x, z);
       const stand = sm(0.28,0.68,fbm(x*0.035+21,z*0.035-9,3));
       const tuftBed = vnoise(x*0.38,z*0.38);
       const shade = sm(0.10,0.58,shelterAt(x,z));
@@ -3237,13 +3236,6 @@ function buildValley() {
       if (GRASS_LAB) {
         data[i] = 1;
         data[i+1] = 0.68 + 0.48*(1-sm(PLOT.z-2,PLOT.z+4,z)) + 0.17*tuftBed;
-        return;
-      }
-      const roof = ridgeArch.spanAt(x,z);
-      if (roof && roof.top > nearH(near,x,z)+0.15) {
-        const grade = Math.hypot(grassSupport(x+.2,z)-grassSupport(x-.2,z),grassSupport(x,z+.2)-grassSupport(x,z-.2))/.4;
-        data[i]=.45*(1-sm(.35,.95,grade))*(.65+.35*tuftBed);
-        data[i+1]=.48+.22*tuftBed;
         return;
       }
       const tread = trailCover(x,z);
@@ -3342,7 +3334,7 @@ function drawForest(planes, mirror, eye, slice = 0, slices = 1) {
     const group=forest.groups[i];
     if (!group.count) continue;
     if (!planes) {
-      drawTreeRun(group, group.tiles[0], group.count, 1);
+      drawTreeRun(group, group.tiles[0], group.count, lightMode ? 0 : 1);
       continue;
     }
     // Adjacent visible tiles share the mesh and contiguous instance attributes.
@@ -4381,7 +4373,9 @@ void main(){ if (texture(uLeafSprays, sprayUV(clamp(vBlade.x, 0., 1.), clamp(vBl
     gl.bindVertexArray(first.vao);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, leaves.verts, last.start + last.count - first.start);
   } },
-].filter(caster => !lightMode || caster.source === TERRAIN || caster.source === ROCK));
+// Low graphics uses each tree's smallest crown mesh. It still blocks the
+// sun in the volume and on the ground, even when small understory is omitted.
+].filter(caster => !lightMode || caster.source !== JLEAF));
 // the night sky turns about a tilted pole, once in about fifteen minutes
 const POLE = norm([0.25, 0.8, 0.55]), skyTurn = new Float32Array(9);
 function turnSky(t) {
@@ -4474,7 +4468,6 @@ function refreshDayControls() {
   document.getElementById('bDay').setAttribute('aria-pressed', String(day === 'running' && !lapse));
   const button = document.getElementById('bTimelapse');
   button.setAttribute('aria-pressed', String(lapse));
-  button.textContent = lapse ? 'Stop lapse' : 'Timelapse';
 }
 
 function startDay() {
@@ -4571,6 +4564,7 @@ function common(p, eye, VP, mirror, t) {
     gl.uniform1f(p.u('uSurfaceMix'),surface.textureMix);
   }
   gl.uniformMatrix4fv(p.u('uVP'), false, VP); gl.uniform3fv(p.u('uCam'), eye);
+  gl.uniform1f(p.u('uLocalAirReach'), mirror > 0 ? localAirReach : 0);
   gl.uniform1f(p.u('uMirror'), mirror); gl.uniform1f(p.u('uClip'), mirror < 0 ? reflectionLevel - 0.02 : -1e9);
 }
 const indexedMultiDraw = gl.getExtension('WEBGL_multi_draw');
@@ -4818,8 +4812,8 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
     common(cascade.spray,cam.eye,VP,1,t); cascade.drops(h*0.91);
   }
   drawWingGlass(cam.eye, VP, 1, t);
-  // particles: additive colour, and they cut themselves out of the sky mask so the rays never streak them
-  gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+  // Stars have already consumed sky transmission. Only particle colour is additive here.
+  gl.blendFunc(gl.ONE, gl.ONE);
   common(POINTS, cam.eye, VP, 1, t); gl.uniform1f(POINTS.u('uScale'), h * 0.9);
   if (night > 0.001 && (!camOverride || camOverride.motes)) { gl.uniform1i(POINTS.u('uRain'), 2); gl.bindVertexArray(vMotes); gl.drawArrays(gl.POINTS, 0, MOTE_N); }
   for (let i = 0; i < PODS; i++) stoneBuf.set([...podPosition(i, t), 0.36], i * 4);
@@ -5118,8 +5112,8 @@ function bindInput() {
   document.getElementById('bCamera').onclick = () => setCamera(true);
   document.getElementById('bFirstPerson').onclick = () => setCamera(false);
   const picker = document.getElementById('animalChoice');
-  document.getElementById('newIndividual').onclick=()=>chooseAnimal(animalById(picker.value),crypto.getRandomValues(new Uint32Array(1))[0]);
-  picker.onchange = () => chooseAnimal(animalById(picker.value));
+  document.getElementById('newIndividual').onclick=()=>chooseAnimal(playableById(picker.value),crypto.getRandomValues(new Uint32Array(1))[0]);
+  picker.onchange = () => chooseAnimal(playableById(picker.value));
   document.getElementById('bDay').onclick = () => started && toggleDay();
   document.getElementById('bTimelapse').onclick = () => started && toggleTimelapse();
 }
@@ -5243,17 +5237,12 @@ function scripted(m, frames = 900, view = 'shore') {
 // ---------------------------------------------------------------- boot
 (async () => {
   const picker = document.getElementById('animalChoice');
-  for (const [label,entries] of [['Tarnids',playableAnimals.filter(a=>a.tarnid)],['Unicorn',playableAnimals.filter(a=>a.id==='Horse_White')]]) {
-    const group=document.createElement('optgroup');
-    group.label=label;
-    for(const species of entries) group.append(new Option(species.label,species.id));
-    picker.append(group);
-  }
+  for (const species of playableAnimals) picker.add(new Option(species.label, species.id));
   document.getElementById('playerSettings').hidden = TEST;
-  const saved = [animalById(qs.get('animal')), animalById(readPreference('animal'))].find(a=>playableAnimals.includes(a)) ?? primaryAnimal;
+  const saved = playableById(qs.get('animal')) ?? playableById(readPreference('animal')) ?? primaryAnimal;
   const avatarReady = TEST ? null : chooseAnimal(saved,undefined,false).then(async () => {
     if (!fox && saved !== primaryAnimal) await chooseAnimal(primaryAnimal,undefined,false);
-    if (!fox && saved.id !== 'Horse_White') await chooseAnimal(playableAnimals.find(a=>a.id==='Horse_White'),undefined,false);
+    if (!fox && saved !== unicorn) await chooseAnimal(unicorn,undefined,false);
   });
   bootStatus('Loading the animal, field engine and forest textures…');
   const [fieldEngine, [rock, bark, barkNormal, floor], sprays] = await Promise.all([loadEngine(), surfacesReady, leafSpraysReady, avatarReady, prepareSky()]);

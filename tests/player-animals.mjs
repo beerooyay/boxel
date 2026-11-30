@@ -2,10 +2,22 @@ import { sculpt } from '../demo/tarnid-anatomy.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { animalById, animals, playableAnimals } from '../demo/animal-catalog.js';
+import { animalById, animals, playableAnimals, playableById, primaryAnimal, unicorn } from '../demo/animal-catalog.js';
 import { individual, tarnids } from '../demo/tarnids.js';
 import { CORNEA } from '../demo/tarnid-coat.js';
 import { loadPlayerAnimal } from '../demo/fox.js';
+
+test('the picker and saved choices use the eight Tarnids and the unicorn', () => {
+  assert.deepEqual(playableAnimals.map(a=>a.id), [...tarnids.map(a=>a.id), 'Horse_White']);
+  assert.equal(playableAnimals.length, 9);
+  assert.equal(unicorn.label,'Unicorn');
+  assert.equal(primaryAnimal.id,'Rivergale');
+  assert.equal(playableById('Reedwake')?.id,'Ajax');
+  for (const resident of animals.filter(a=>a!==unicorn)) {
+    assert.equal(playableById(resident.id),undefined);
+    assert.equal(animalById(resident.id),resident);
+  }
+});
 
 // Run the real GLB decoder, skinning and pose evaluation. Only buffer uploads
 // and draw submission need a graphics stub for this check.

@@ -61,7 +61,7 @@ function surveyChart(heightAt, ready) {
       for (const [x, z] of walk) pen.lineTo(x, z);
       const marked = walk === shoreWalk || walk === switchbacks || walk === crestWalk;
       pen.lineWidth = marked ? 1.7 : 1;
-      pen.strokeStyle = marked ? '#d8c291' : '#a29f83';
+      pen.strokeStyle = marked ? '#a8dce9' : '#8c9fae';
       pen.stroke();
     }
     ready(atlas);
@@ -81,24 +81,24 @@ function createChart(canvas, heightAt) {
     }
     if (Math.abs(lastX - x) + Math.abs(lastZ - z) < .22 && Math.abs(lastYaw - yaw) < .025 && target === lastTarget) return;
     lastX = x; lastZ = z; lastYaw = yaw; lastTarget = target;
-    ctx.fillStyle = '#293431'; ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#1b222b'; ctx.fillRect(0, 0, size, size);
     if (atlas) ctx.drawImage(atlas, half - (x + WORLD_HALF) * scale, half - (z + WORLD_HALF) * scale, WORLD_HALF * 2 * scale, WORLD_HALF * 2 * scale);
     ctx.save(); ctx.translate(half, half);
-    ctx.beginPath(); ctx.arc(0, 0, half - 5, 0, Math.PI * 2); ctx.strokeStyle = '#c1c9b26b'; ctx.lineWidth = 1; ctx.stroke();
-    ctx.beginPath(); ctx.arc(0, 0, half * .50, 0, Math.PI * 2); ctx.strokeStyle = '#e4efd01d'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, half - 5, 0, Math.PI * 2); ctx.strokeStyle = '#a8dce96b'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, half * .50, 0, Math.PI * 2); ctx.strokeStyle = '#c4e2f01d'; ctx.stroke();
     for (let i = 0; i < 24; i++) {
       ctx.rotate(Math.PI / 12); ctx.beginPath(); ctx.moveTo(0, 5 - half); ctx.lineTo(0, (i % 6 === 5 ? 15 : 8) - half);
-      ctx.strokeStyle = i % 6 === 5 ? '#ffe8ba' : '#c1c9b287'; ctx.stroke();
+      ctx.strokeStyle = i % 6 === 5 ? '#f4f6f8' : '#a8dce987'; ctx.stroke();
     }
     if (target) {
       const dx = (target[0] - x) * scale, dz = (target[1] - z) * scale;
       const clamp = Math.min(1, (half - 14) / (Math.hypot(dx, dz) || 1));
       ctx.save(); ctx.translate(dx * clamp, dz * clamp); ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = '#473b25'; ctx.fillRect(-6, -6, 12, 12); ctx.lineWidth = 2; ctx.strokeStyle = '#ffd182'; ctx.strokeRect(-6, -6, 12, 12);
-      ctx.fillStyle = '#ffd182'; ctx.fillRect(-2, -2, 4, 4); ctx.restore();
+      ctx.fillStyle = '#101318'; ctx.fillRect(-6, -6, 12, 12); ctx.lineWidth = 2; ctx.strokeStyle = '#a8dce9'; ctx.strokeRect(-6, -6, 12, 12);
+      ctx.fillStyle = '#a8dce9'; ctx.fillRect(-2, -2, 4, 4); ctx.restore();
     }
     ctx.rotate(yaw); ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(8, 8); ctx.lineTo(0, 5); ctx.lineTo(-8, 8); ctx.closePath();
-    ctx.fillStyle = '#f5f3e3'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#20302d'; ctx.stroke();
+    ctx.fillStyle = '#f4f6f8'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#101318'; ctx.stroke();
     ctx.restore();
   };
 }
