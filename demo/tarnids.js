@@ -39,6 +39,7 @@ const surfaces = {
   sail:{ruff:.36,claw:.56,height:.88}, filament:{ruff:.24,claw:.64,height:1.04}, brush:{ruff:1.12,claw:.72,height:.89},
   brace:{ruff:.28,claw:1.32,height:.76}, streamer:{ruff:0,claw:.82,height:1.06}
 };
+const ajaxDockHeight=22.1;
 const clamp=x=>Math.max(0,Math.min(1,x));
 const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
 const dark=[.018,.014,.013];
@@ -193,7 +194,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       const tailRoot=y>10 && z>14 && J.subarray(i*4,i*4+4).some((b,s)=>b>=31&&b<=38&&W[4*i+s]>.1);
       if(tailRoot) {
         const taper=1-clamp((y-10)/17);
-        p[0]*=taper; p[1]=10+(y-10)*.1; p[2]=19.5+(p[2]-19.5)*taper;
+        p[0]*=taper; p[1]=10+(y-10)*.1; p[2]=p[2]*taper+(ajax?ajaxDockHeight:19.5)*(1-taper);
       }
       const result=vertex(p,N.subarray(i*3,i*3+3),tailRoot?[1,0,0,0]:W.subarray(i*4,i*4+4),
         tailRoot?[31,0,0,0]:J.subarray(i*4,i*4+4),color,finish);
@@ -410,7 +411,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         return [Math.sign(side)*(1.35+width*dna.spread*spread),
           reach+(outer?0:-3)*spread,19.5+(outer?8:9)*arch+(outer?14:20)*spread];
       }
-      if(ajax) return [0,reach,19.5+lift*t*t*(3-2*t)];
+      if(ajax) return [0,reach,ajaxDockHeight+(lift-2.2)*t*t*(3-2*t)];
       if(pandan) return [0,reach,19.5-4.4*arch+lift*t*t];
       if(bracken) {
         const sweep=Math.sin(.5*Math.PI*t);
@@ -468,29 +469,30 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     if(ajax) {
       // Overlapping tapered locks share one dock and its skin weights.
       // Length and curvature vary around the bundle to break up the hem.
-      for(let lock=0;lock<52;lock++) {
+      for(let lock=0;lock<144;lock++) {
         const angle=lock*2.39996+dna.phase, offset=.5+.5*Math.sin(lock*4.17);
-        const start=values[0].length/3, segments=18;
+        const silver=.5+.5*Math.cos(lock*1.76);
+        const start=values[0].length/3, segments=15;
         for(let k=0;k<=segments;k++) {
           const t=k/segments, sweep=Math.sin(Math.PI*t);
           const u=t*(.76+.24*offset), axis=center(u);
           // The locks twist around a fine core and open into sweeping
           // points. Turn each ribbon with the bundle so it reads in profile.
-          const twist=angle+.72*Math.sin(3.6*t)+.48*t;
+          const twist=angle+.72*Math.sin(3.6*t)+(.40+.28*offset)*t;
           const nx=Math.sin(twist), nz=Math.cos(twist);
-          const spread=.92+1.18*sweep+1.52*t;
+          const spread=(.92+1.18*sweep+1.52*t)*(.76+.48*offset);
           const x=axis[0]+nx*spread;
           const y=axis[1]+t*t*(1.8+6.2*offset);
           const z=axis[2]+nz*(spread+.83*sweep)+1.25*Math.sin(6*t+angle)*t;
-          const width=(.23+.46*sweep+.29*t)*(1-t**2.3);
+          const width=(.10+.17*sweep+.105*t)*(1-t**2.3);
           const w=u*u*(3-2*u);
           for(const edge of [-1,0,1]) {
             const keel=(1-Math.abs(edge))*width*.31;
-            const glow=k===12+(lock%3) && lock%7===0 && edge===0;
-            const c=glow?dna.lumen:mix(dna.coat,dna.bib,.04+.27*offset+.19*(1-Math.abs(edge))+.12*t);
+            const glow=k===10+(lock%3) && lock%11===0 && edge===0;
+            const c=glow?dna.lumen:mix(dark,dna.bib,.10+.42*silver+.10*(1-Math.abs(edge))+.07*t);
             const id=vertex([x+edge*width*nz+keel*nx,y,z-edge*width*nx+keel*nz],
               [nx,-.12,nz],[1-w,w,0,0],[31,32,0,0],c,glow?.5:1);
-            groom[3*id]=Math.round(127+120*nx+5*edge);
+            groom[3*id]=Math.round(127+95*nx+28*edge);
             groom[3*id+1]=Math.round(127+120*nz);
             groom[3*id+2]=Math.round(255*u);
           }
@@ -725,7 +727,7 @@ export function poseFan(matrices,dna,time,base,gesture,swim) {
       m[row]*=1-.46*stream;
       m[4+row]=cp*y+sp*z;
       m[8+row]=cp*z-sp*y;
-      m[12+row]+=.008*(base[4+row]-m[4+row])+.0195*(base[8+row]-m[8+row]);
+      m[12+row]+=.008*(base[4+row]-m[4+row])+(dna.form==='streamer'?ajaxDockHeight*.001:.0195)*(base[8+row]-m[8+row]);
     }
   }
 }
