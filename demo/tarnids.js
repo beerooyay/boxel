@@ -465,7 +465,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       }
     }
     // Bracken's soft shaft ends where the first scales cover the skin.
-    coatPatches.push({start:coatStart,end:bracken?coatStart+21*sides*6:ajax?coatStart+4*sides*6:indices.length,tail:true});
+    if(!ajax) coatPatches.push({start:coatStart,end:bracken?coatStart+21*sides*6:indices.length,tail:true});
     if(ajax) {
       // Overlapping tapered locks share one dock and its skin weights.
       // Length and curvature vary around the bundle to break up the hem.
