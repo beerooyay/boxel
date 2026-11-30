@@ -12,7 +12,7 @@ const families = [
   ['Flicker', .25, [.79,.79,1.47,.86], '333e55','7f889b','ffd474','filament',9,['runner','wedge','lance/swept','track']],
   ['Snowcap', .26, [1.16,.77,.79,1.23], 'd2dbe0','faf4e8','a4e6fa','brush',1,['digger','wedge','point','pad']],
   ['Tumbra', .24, [1.38,.54,.55,1.45], '877467','bfa88c','cab18e','brace',6,['burrower','spade','button/shell','rake']],
-  ['Ajax', .43, [.96,.81,1.32,1.20], '736e71','c2b7ad','75d6ff','streamer',8,['stalker','tapered','swept','track']],
+  ['Ajax', .43, [.94,.66,1.32,1.20], '736e71','c2b7ad','75d6ff','streamer',8,['stalker','tapered','swept','track']],
 ];
 export const tarnids = families.map(([id,scale,build,coat,bib,lumen,form,tails,parts]) => ({
   id,label:id,scale,build,coat,bib,lumen,form,tails,parts,tarnid:true,url:new URL('./fox.glb',import.meta.url)
@@ -140,6 +140,11 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         p[2]+=1.3*throat*clamp((20-z)/4)+1.8*shoulder;
       }
       if(ajax) {
+        const waist=Math.exp(-((y+.7)**2)/41)*clamp((z-6)/7);
+        p[0]*=1-.12*waist;
+        p[2]+=.65*waist*clamp((19-z)/5);
+        const pad=Math.exp(-((y+24.7)**2)/2.1-((z-19.4)**2)/1.1);
+        p[0]+=Math.sign(x)*.46*pad;
         // Round the thigh and the forearm about their local leg axes.
         const limb=Math.exp(-((z-8)**2)/19)*Math.exp(-((y-(y<0?-10:9))**2)/12);
         p[0]+=(x-3.3*Math.sign(x))*.44*limb;
@@ -378,6 +383,12 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       const bz=z+depth*up*(rivergale && up<0?1.12:1)+(broadHead?.30:0);
       const p=sculpt([x*girth,y+Math.min(0,y+20)*(muzzle-1),bz+(girth-1)*(bz-16)*.48],[x,y,bz],shape);
       if(pandan) p[0]*=.78;
+      if(ajax) {
+        const chin=clamp((-y-22)/4);
+        p[0]*=1+.27*chin;
+        p[1]+=.30*chin;
+        p[2]+=.15*chin;
+      }
       vertex(p,[Math.cos(angle),-.1,up],[1,0,0,0],[jawJoint,0,0,0],up>.3?dark:mix(lightFur,dna.coat,rivergale?.18+.12*(1+up):.42),up>.3?0:1);
       if(ring) {
         const j=jawStart+ring*sidesOfJaw+a,k=jawStart+ring*sidesOfJaw+(a+1)%sidesOfJaw;
@@ -576,6 +587,24 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     return outer;
   }
   for(const side of [-1,1]) {
+    if(ajax) {
+      // Rounded whisker pads merge into the cheek just behind the nose.
+      const y=-20-4.85*muzzle, z=19.46+(girth-1)*1.66;
+      const padStart=values[0].length/3, facets=16;
+      for(let ring=0;ring<4;ring++) for(let i=0;i<facets;i++) {
+        const radius=1-ring/3, a=i*2*Math.PI/facets;
+        const py=y+.87*radius*Math.cos(a), pz=z+.49*radius*Math.sin(a);
+        const lift=.33*(1-radius*radius)-.025;
+        const flank=skullSurface(py,pz);
+        vertex([side*(flank+lift),py,pz],[side,-.24+.25*Math.cos(a)*radius,.46*Math.sin(a)*radius],
+          [1,0,0,0],[8,0,0,0],mix(dna.coat,dna.bib,.38+.32*(1-radius)),1);
+        if(ring) {
+          const j=padStart+ring*facets+i,k=padStart+ring*facets+(i+1)%facets;
+          indices.push(j-facets,k-facets,j);
+          if(radius) indices.push(k-facets,k,j);
+        }
+      }
+    }
     // A low corneal dome sits proud of the cheek. The narrow luminous iris
     // surrounds a dark pupil so the face still has a gaze in full daylight.
     const eye=[side*2.77*girth,-22.22+(muzzle-1)*-2.22,21.58+(girth-1)*2.68];
@@ -719,6 +748,14 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     contactIndices.push(...indices.slice(start));
   }
   if(furred) addTarnidCoat(values,indices,coatPatches,dna.seed,vertex,pandan?pandanBackColor:null,ajax?.68:1);
+  if(ajax) {
+    // Add length between the girdles. Carry the entire hindquarter, groom
+    // and tail with the pelvis, keeping the head and jaw hinge together.
+    for(let i=1;i<pos.length;i+=3) {
+      const t=clamp((pos[i]+.009)/.016);
+      pos[i]+=.00175*t*t*(3-2*t);
+    }
+  }
   return {arrays:[...typed(values),Uint8Array.from(groom)],indices,contactIndices,jawHinge:hinge.map(v=>v*.001)};
 }
 
@@ -740,7 +777,7 @@ export function poseFan(matrices,dna,time,base,gesture,swim) {
       m[row]*=1-.46*stream;
       m[4+row]=cp*y+sp*z;
       m[8+row]=cp*z-sp*y;
-      m[12+row]+=.008*(base[4+row]-m[4+row])+(dna.form==='streamer'?ajaxDockHeight*.001:.0195)*(base[8+row]-m[8+row]);
+      m[12+row]+=(dna.form==='streamer'?.00975:.008)*(base[4+row]-m[4+row])+(dna.form==='streamer'?ajaxDockHeight*.001:.0195)*(base[8+row]-m[8+row]);
     }
   }
 }
