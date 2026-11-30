@@ -5,20 +5,25 @@ const assert = require('node:assert/strict');
 const url = process.argv[2] || 'http://127.0.0.1:8841/demo/';
 const width = Number(process.argv[3] || 1280), height = Number(process.argv[4] || 768);
 
-function installMeter() {
+function installMeter(lighting) {
   performance.setResourceTimingBufferSize(2000);
   const raf = window.requestAnimationFrame.bind(window);
   let tick, job, gl, ext;
   const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));
   const release = () => ['KeyW','ShiftLeft','KeyD'].forEach(code => key('keyup', code));
+  // Alternate non-overlapping driver queries for the whole frame and the
+  // post chain. The two markers are injected only into the benchmark page.
+  let postQuery;
+  window.meterPostStart = () => { if (postQuery) gl.beginQuery(ext.TIME_ELAPSED_EXT, postQuery); };
+  window.meterPostEnd = () => { if (postQuery) gl.endQuery(ext.TIME_ELAPSED_EXT); };
   function poll(run) {
     if (!ext) return;
     if (gl.getParameter(ext.GPU_DISJOINT_EXT)) {
-      run.pending.forEach(q => gl.deleteQuery(q)); run.pending.length = 0; run.disjoint++;
+      run.pending.forEach(({q}) => gl.deleteQuery(q)); run.pending.length = 0; run.disjoint++;
     }
-    while (run.pending.length && gl.getQueryParameter(run.pending[0], gl.QUERY_RESULT_AVAILABLE)) {
-      const q = run.pending.shift();
-      run.gpu.push(gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6);
+    while (run.pending.length && gl.getQueryParameter(run.pending[0].q, gl.QUERY_RESULT_AVAILABLE)) {
+      const {q, samples} = run.pending.shift();
+      samples.push(gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6);
       gl.deleteQuery(q);
     }
   }
@@ -32,6 +37,10 @@ function installMeter() {
       __game.setNight(run.view === 'night' || run.view === 'night-swim' ? 1 : 0);
       if (swim) {
         __game.look({ eye: [14,__game.H(14,12)+1.65,12], yaw: -Math.PI/2, pitch: -0.82 });
+      } else if (run.view === 'canopy-sun' || run.view === 'canopy-away') {
+        const x=21.12, z=35.43, yaw=run.view==='canopy-sun' ? -1.36 : 1.78;
+        __game.look({eye:[x,__game.H(x,z)+1.65,z],yaw,pitch:.12});
+        __game.setDay(.30);
       } else __game.look(run.view === 'night' ? 'river' : run.view);
     }
     if (swim) {
@@ -43,12 +52,17 @@ function installMeter() {
     let query;
     if (record && n % 5 === 0 && ext) {
       query = gl.createQuery();
-      gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+      if (lighting && n % 10 === 5) postQuery=query;
+      else gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
     }
     const start = performance.now();
     fn(tick);
     const cpu = performance.now() - start;
-    if (query) { gl.endQuery(ext.TIME_ELAPSED_EXT); run.pending.push(query); }
+    if (query) {
+      if (!postQuery) gl.endQuery(ext.TIME_ELAPSED_EXT);
+      run.pending.push({q:query,samples:postQuery ? run.post : run.gpu});
+      postQuery=null;
+    }
     if (record) {
       run.cpu.push(cpu); run.intervals.push(now-run.last);
       if (swim && n % 30 === 0 && !__game.state().player.swimming) run.dry++;
@@ -63,7 +77,7 @@ function installMeter() {
   window.measureRoute = async view => {
     gl = document.querySelector('#gl').getContext('webgl2');
     ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-    const run = { view, frame: 0, cpu: [], intervals: [], gpu: [], pending: [], disjoint: 0, dry: 0 };
+    const run = { view, frame: 0, cpu: [], intervals: [], gpu: [], post: [], pending: [], disjoint: 0, dry: 0 };
     await new Promise(resolve => { run.resolve = resolve; job = run; });
     const quantiles = values => {
       const sorted = [...values].sort((a,b) => a-b);
@@ -72,6 +86,7 @@ function installMeter() {
         median: at(.5), p95: at(.95) };
     };
     return { view, wallMs: quantiles(run.intervals), cpuMs: quantiles(run.cpu), gpuMs: quantiles(run.gpu),
+      ...(lighting ? {postGpuMs:quantiles(run.post)} : {}),
       over25ms: run.intervals.filter(v => v>25).length, disjoint: run.disjoint, dry: run.dry, end: run.state.player,
       samples: __game.samples, hdr: __game.hdr, grass: run.state.instances.grassDrawn, glError: gl.getError() };
   };
@@ -85,7 +100,16 @@ function installMeter() {
     const page = await browser.newPage({viewport: {width,height}, deviceScaleFactor: 1});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    await page.addInitScript(installMeter);
+    const lighting = process.env.LIGHTING === '1';
+    await page.addInitScript(installMeter,lighting);
+    if (lighting) await page.route(/\/game\.js(?:\?|$)/,async route=>{
+      const response=await route.fetch(), source=await response.text();
+      const first='  pass(P_PRE,', last='  gl.depthMask(true); gl.enable(gl.DEPTH_TEST);\n}';
+      assert.equal(source.split(first).length,2);
+      assert.equal(source.split(last).length,2);
+      await route.fulfill({response,body:source.replace(first,'  window.meterPostStart();\n'+first)
+        .replace(last,'  window.meterPostEnd();\n'+last)});
+    });
     await page.goto(url);
     await page.waitForFunction(() => window.__game?.ready || document.querySelector('#err')?.textContent, null, {timeout:120000});
     assert.equal(await page.locator('#err').textContent(), '');

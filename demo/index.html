@@ -1,19 +1,20 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="theme-color" content="#162021">
+<meta name="theme-color" content="#101318">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tarn</title>
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAATklEQVR42mPkF1ZmIAWwYAp1zNgBZ1dkeKDJMjGQCGivgZEcT4vlxcD5ryYtSXmzC86dI+ImmugP576ev3G4eBoNKMfEw9l3lywchjENAB8bEDdwzcfsAAAAAElFTkSuQmCC">
 <style>
 :root {
-  --void: #10191c;
-  --ink: #f4efe4;
-  --dim: #bdc9c3;
-  --glow: #a9dfe0;
+  --void: #101318;
+  --slate: #1b222b;
+  --ink: #f4f6f8;
+  --dim: #b8c3ce;
+  --glow: #a8dce9;
   --warn: #ffbd87;
-  --glass: #152222d9;
-  --edge: #b7b8996b;
+  --glass: #141a22e0;
+  --edge: #6f84976e;
   --display: "Syne", "Avenir Next", "Segoe UI", sans-serif;
   --body: "Figtree", "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
@@ -40,11 +41,11 @@ body { margin: 0; background: var(--void); color: var(--ink); font-family: var(-
 #hud .mode.dense + .bar i { background: var(--warn); }
 #hud .note { color: var(--dim); font-family: var(--body); font-size: 11.5px; margin-top: 4px; line-height: 1.4; }
 
-#stick { pointer-events: none; position: fixed; z-index: 9; left: max(18px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); width: 120px; height: 120px; border-radius: 50%; border: 1px solid var(--edge); background: #17272966; display: none; }
-#stick i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: #b3dcd633; border: 1px solid #bfdfd682; }
+#stick { pointer-events: none; position: fixed; z-index: 9; left: max(18px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); width: 120px; height: 120px; border-radius: 50%; border: 1px solid var(--edge); background: #10131880; display: none; }
+#stick i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: #a8dce933; border: 1px solid #a8dce982; }
 body.touch #stick { display: block; }
 html.intro #hud, html.intro #pad, html.intro #stick, html.intro #cross { display: none !important; }
-#cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #e7eee99c; z-index: 5; pointer-events: none; }
+#cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #f4f6f89c; z-index: 5; pointer-events: none; }
 #err { position: fixed; z-index: 30; inset: auto 16px 16px 16px; font-family: var(--mono); font-size: 12px; color: var(--warn); }
 @media (max-width: 560px) { #hud { font-size: 10.5px; } #hud .note { display: none; } }
 @media (prefers-reduced-motion: reduce) { #hud .bar i { transition: none; } }
@@ -119,8 +120,8 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     <div><span>Valley survey</span><span id="surveyCount"></span></div>
     <div class="survey-track" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
   </div>
-  <figure id="fieldMap" class="field-instrument" aria-label="North-up trail map. The arrow shows your heading and the gold diamond marks your destination.">
-    <canvas id="fieldChart" width="208" height="208" aria-hidden="true"></canvas><span class="map-north" aria-hidden="true">N</span>
+  <figure id="fieldMap" class="field-instrument" aria-label="Trail map. The arrow points up in the direction you’re looking. The diamond marks your waypoint and N marks north.">
+    <canvas id="fieldChart" width="208" height="208" aria-hidden="true"></canvas>
   </figure>
   <section id="fieldAnimal" class="field-instrument" aria-label="Playable animal">
     <div class="animal-medallion"><svg viewBox="0 0 32 32" aria-hidden="true"><use id="familyMark" href="#emblem-wild"/></svg></div>
@@ -145,7 +146,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
   <header><div><div class="wordmark" aria-hidden="true">T<span>A</span>RN</div><h2 id="fieldTitle">Field menu</h2></div><button id="menuClose" autofocus>Resume</button></header>
   <fieldset id="playerSettings"><legend>Traveler</legend>
     <div class="settings-row animal-row">
-      <label for="animalChoice">Play as</label><select id="animalChoice"></select><button id="newIndividual" type="button" hidden>New individual</button>
+      <label for="animalChoice">Play as</label><select id="animalChoice"></select><button id="newIndividual" type="button" title="Generate a new individual of this species" hidden>Reroll</button>
     </div>
     <div class="settings-row"><span id="cameraLabel">Camera</span>
       <div class="camera-options" role="group" aria-labelledby="cameraLabel">
@@ -155,14 +156,15 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     <div class="settings-row" id="animalGestures" hidden><span>Gestures</span><div><button type="button" id="bTalk" title="Talk (Y)">Talk</button> <button type="button" id="bWag" title="Wag (U)">Wag</button></div></div>
     <span id="animalStatus" role="status"></span>
   </fieldset>
-  <fieldset><legend>Sky &amp; weather</legend>
+  <fieldset><legend>Explore</legend><div class="settings-row destination-row"><label for="fieldDestination">Guide to</label><select id="fieldDestination"><option value="">Valley survey</option></select></div></fieldset>
+  <fieldset class="weather-settings"><legend>Sky &amp; weather</legend>
     <button id="bNight" type="button" aria-pressed="false">Night</button>
     <button id="bDay" type="button" aria-pressed="false">Day cycle</button>
     <button id="bTimelapse" type="button" aria-pressed="false" title="Watch a full Tarn day in 28 seconds (L)">Timelapse</button>
     <button id="bRain" type="button" aria-pressed="false">Spore rain</button>
     <button id="bStorm" type="button" aria-pressed="false">Storm</button>
   </fieldset>
-  <fieldset><legend>Display</legend>
+  <fieldset class="display-settings"><legend>Display</legend>
     <button id="fieldDisplay" type="button" aria-pressed="true">Field HUD</button>
     <button id="bMode" type="button" title="Switch the surface field engine">boxel</button>
     <button id="bHud" type="button" aria-pressed="false">Readout</button>
@@ -208,7 +210,6 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
       <div class="departure">
         <button class="go" id="go" type="button" disabled>Preparing the valley…</button>
         <a class="go" id="bootRetry" href="?light" hidden>Try lighter graphics</a>
-        <div class="status" role="status" id="status">Downloading the game…</div>
       </div>
       <details class="controls"><summary>Controls</summary>
         <div class="keys" id="keys">
@@ -217,6 +218,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
           <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump</span>
         </div>
       </details>
+      <div class="status" role="status" id="status">Downloading the game…</div>
     </div>
     <figure class="cover-plate"><div class="cover-art" role="img" aria-label="Rivergale on a rocky shore beneath snowcapped peaks"></div><figcaption>Rivergale</figcaption></figure>
   </div>

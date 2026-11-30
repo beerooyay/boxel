@@ -2,10 +2,22 @@ import { sculpt } from '../demo/tarnid-anatomy.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { animalById, animals, playableAnimals } from '../demo/animal-catalog.js';
+import { animalById, animals, playableAnimals, playableById, primaryAnimal, unicorn } from '../demo/animal-catalog.js';
 import { individual, tarnids } from '../demo/tarnids.js';
-import { CORNEA } from '../demo/tarnid-coat.js';
+import { CORNEA, PLUME_HAIR, PLUME_SKIN } from '../demo/tarnid-coat.js';
 import { loadPlayerAnimal } from '../demo/fox.js';
+
+test('the picker and saved choices use the eight Tarnids and the unicorn', () => {
+  assert.deepEqual(playableAnimals.map(a=>a.id), [...tarnids.map(a=>a.id), 'Horse_White']);
+  assert.equal(playableAnimals.length, 9);
+  assert.equal(unicorn.label,'Unicorn');
+  assert.equal(primaryAnimal.id,'Rivergale');
+  assert.equal(playableById('Reedwake')?.id,'Ajax');
+  for (const resident of animals.filter(a=>a!==unicorn)) {
+    assert.equal(playableById(resident.id),undefined);
+    assert.equal(animalById(resident.id),resident);
+  }
+});
 
 // Run the real GLB decoder, skinning and pose evaluation. Only buffer uploads
 // and draw submission need a graphics stub for this check.
@@ -125,6 +137,28 @@ test('family part rolls stay symmetric and sole shaping keeps its ground height'
   }
 });
 
+// Inspect the colours submitted to the renderer. A second stripe on the bottom
+// used to show up especially clearly when the four plumes streamed back to swim.
+function checkRivergalePlumes(normals, joints, colours) {
+  const hair = Math.round(PLUME_HAIR * 65535), skin = Math.round(PLUME_SKIN * 65535);
+  const blue = new Set(), khaki = new Set();
+  for (let i = 0; i < normals.length / 3; i++) {
+    const k = 4 * i, material = colours[k + 3];
+    if (material !== hair && material !== skin) continue;
+    const r = colours[k], g = colours[k + 1], b = colours[k + 2];
+    const aqua = Math.min(g, b) - r > .05 * 65535;
+    const fawn = r - b > .08 * 65535 && g > b;
+    if (!aqua && !fawn) continue;
+    assert.equal(material, hair, 'tail highlights belong to guard hairs');
+    assert.ok(normals[3 * i + 2] > 0, 'highlight faces the upper side of the tail');
+    const tail = joints.subarray(k, k + 4).find(j => j >= 32 && j <= 35);
+    assert.ok(tail !== undefined, 'highlight follows its plume joint');
+    (aqua ? blue : khaki).add(tail);
+  }
+  assert.equal(blue.size, 4, 'blue fibres on every plume');
+  assert.equal(khaki.size, 4, 'khaki fibres on every plume');
+}
+
 test('the four groomed families fit the draw and carry distinct claws on every toe joint', async t => {
   t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
   for(const [id,toes] of [['Rivergale',4],['Bracken',4],['Pandan',5],['Ajax',4]]) {
@@ -132,7 +166,8 @@ test('the four groomed families fit the draw and carry distinct claws on every t
       const buffers=[];
       const gl=new Proxy({bufferData:(_target,data)=>buffers.push(data)},{get:(o,k)=>o[k]??(()=>{})});
       const actor=await loadPlayerAnimal(gl,{},animalById(id),seed);
-      const [pos,,weights,joints,colours,,indices]=buffers;
+      const [pos,normals,weights,joints,colours,,indices]=buffers;
+      if (id === 'Rivergale') checkRivergalePlumes(normals, joints, colours);
       assert.ok(pos.length/3<=65535 && indices.every(i=>i<pos.length/3),id+' vertex range');
       const surface=actor.contactSurfaces()[0];
       if(id==='Pandan') {

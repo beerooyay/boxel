@@ -1,6 +1,7 @@
 // Shared by the terrain vertex shader and the material fragment shaders.
 export const valleyAir = `
 uniform vec3 uCam, uStarDir, uPlanetDir, uStarTint;
+uniform float uLocalAirReach;
 uniform float uNight, uStorm, uFlash;
 const vec3 STAR_COL = vec3(2.7, 1.9, 1.35);
 vec3 skyBase(vec3 d){
@@ -51,9 +52,14 @@ vec4 airAt(vec3 wp){
   if (uStorm > 0.) f = 1. - (1. - f) * exp(-dist * 0.0055 * uStorm);
   // Integrate exponential density between the eye and the surface. Looking
   // down from the summit and looking up from the river cross the same air.
-  float eyeY = max(uCam.y, 0.), endY = max(wp.y, 0.), dy = (endY - eyeY) * 0.12;
+  // The near volume already integrates inversion and canopy dust along the
+  // main sightline. The planar reflection has no volume pass of its own.
+  float farAir = max(0., dist - uLocalAirReach);
+  float endY = max(wp.y, 0.);
+  float eyeY = max(wp.y - d.y * (farAir / max(dist,.001)), 0.);
+  float dy = (endY - eyeY) * 0.12;
   float column = abs(dy) < 0.01 ? exp(-0.06 * (eyeY + endY)) : (exp(-0.12 * eyeY) - exp(-0.12 * endY)) / dy;
-  float mist = (1. - exp(-dist * column * 0.017)) * mix(0.145, 0.30, uNight) * (1. + 1.3 * uStorm - 0.71 * clear);
+  float mist = (1. - exp(-farAir * column * 0.017)) * mix(0.145, 0.30, uNight) * (1. + 1.3 * uStorm - 0.71 * clear);
   vec3 vd = normalize(vec3(d.x, max(d.y, 0.02 * dist), d.z));
   vec3 fc = skyBase(vd) * 0.75;
   // the haze glows where it lies between you and the star

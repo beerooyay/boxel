@@ -8,10 +8,15 @@ export const animals = [
 ].map(([id, label, scale]) => ({ id, label, scale,
   url: new URL(id === 'Fox' ? './fox.glb' : './animals/' + id + '.glb', import.meta.url) }));
 
-export const playableAnimals = [...tarnids,...animals];
+export const unicorn = animals.find(animal => animal.id === 'Horse_White');
+export const playableAnimals = [...tarnids, unicorn];
 
 export function animalById(id) {
-  const currentId=id==='Reedwake'?'Ajax':id;
+  return playableById(id) ?? animals.find(animal => animal.id === id);
+}
+
+export function playableById(id) {
+  const currentId = id === 'Reedwake' ? 'Ajax' : id;
   return playableAnimals.find(animal => animal.id === currentId);
 }
 

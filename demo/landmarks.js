@@ -1,3 +1,4 @@
+import { outletAt, outletBed } from './lake-outlets.js';
 // Shared by terrain generation, water rendering, placement and wading. All distances are metres.
 const smooth = (a, b, x) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -12,10 +13,13 @@ export function archPoint(along, across) {
   return [hollowArch[0]+c*along-s*across, hollowArch[1]+s*along+c*across];
 }
 export const archCrestOffset = along => Math.sin(0.155*along+0.4)*1.2 + along*0.055 + 0.65;
+// The old western abutment widens toward the lake. The turnout shares the
+// crown's surveyed centreline, with the viewing apron on its southern side.
+export const archLookout = { along: -13.2, across: 1.05, length: 4.2, width: 2.6 };
 // This section is on the suspended rock. It belongs on the chart, but cutting
 // it into the ground would raise a wall through the passage below.
-export const crestWalk = [22,19.5,17,14.5,12,9,6,3,0,-3,-6]
-  .map(along => archPoint(along,archCrestOffset(along)));
+export const crestWalk = [22,19.5,17,14.5,12,9,6,3,0,-3,-6,-9,-11,archLookout.along]
+  .map(along => archPoint(along,archCrestOffset(along)+archLookout.across*smooth(8,12,-along)));
 export const spring = { x: -18, z: -99, level: 5.5 };
 
 // The last coordinate is the tread elevation. Each route joins the next at
@@ -69,6 +73,22 @@ export const valleyWalks = {
     [23.6,6.2,22.1], [22,3.4,22.25], [22,archCrestOffset(22),22.25],
   ].map(([along, across, y])=>[...archPoint(along,across),y])],
 };
+// Survey the low routes along the existing ground. The crossing uses the
+// gravel ford, so cutting a flat tread here would dam the original river.
+export const falls = { lip: -46.6, reach: 1.55, halfWidth: 1.76 };
+const poolZ = falls.lip+3.45;
+const fallsBank = [riverX(poolZ)+3.45, poolZ];
+const fordBank = [riverX(-25)+4.4, -25];
+export const approachWalks = {
+  terrace: [shoreWalk[3], [19.3,29], valleyWalks.terrace[0].slice(0,2)],
+  ford: [shoreWalk.at(-1), [17,-15], [13,-18], [7,-22], [2,-24.5], fordBank,
+    [riverX(-25),-25], [-8.8,-25], [-11,-24], trail[0].slice(0,2)],
+  falls: [fordBank, ...[-28,-31,-34,-37].map(z=>[riverX(z)+4.4,z]),
+    [riverX(-40)+3.65,-40], fallsBank],
+  westBank: [trail[0].slice(0,2), [-13,-27], [-12,-31], [-11,-38],
+    [-13,-45], rangeWalks.headwaters[0].slice(0,2)],
+};
+
 // Low, clear pockets beside the tread. The last two values describe a seat's
 // long and short axes of its level centre and gently blended shoulders.
 export const overlooks = [
@@ -108,7 +128,8 @@ function restSurface(x, z, base, cover) {
   return base;
 }
 const trailBins = new Map();
-for (const points of [trail, ...Object.values(valleyWalks), ...Object.values(rangeWalks), shoreWalk]) {
+export const groundTrails = [trail, ...Object.values(valleyWalks), ...Object.values(rangeWalks), shoreWalk, ...Object.values(approachWalks)];
+for (const points of groundTrails) {
   for (let i = 1; i < points.length; i++) {
     const [x, z, y] = points[i - 1], [bx, bz, by] = points[i], dx = bx - x, dz = bz - z;
     const segment = { x, z, dx, dz, y, dy: y === undefined ? 0 : by - y, length2: dx * dx + dz * dz };
@@ -183,8 +204,6 @@ export function riverX(z) {
 function riverDistance(x, z) {
   return Math.hypot(x - riverX(Math.max(spring.z, Math.min(-8, z))), Math.max(0, spring.z - z, z + 8));
 }
-// At the bedrock lip the upper channel spills forward of the cut face.
-export const falls = { lip: -46.6, reach: 1.55, halfWidth: 1.76 };
 function channelGrade(z) {
   return Math.min(spring.level, Math.max(0,-z-12)*0.055 + 1.15*(1-smooth(-49,-44,z)) + 0.65*smooth(65,82,-z));
 }
@@ -200,7 +219,24 @@ export function riverLevel(z) {
 export function riverFlow(z, level) {
   return smooth(0.02, 0.65, level) * smooth(spring.z + 10, spring.z + 20, z);
 }
+// Scaled downstream direction used by the wet grid, visible ripples and swimmers.
+export function riverCurrent(x,z,level,out) {
+  const outlet=outletAt(x,z);
+  if(outlet) {
+    out[0]=outlet.dx; out[1]=outlet.dz;
+  } else {
+    const speed=riverFlow(z,level);
+    out[0]=out[1]=0;
+    if(speed>0) {
+      const dx=(riverX(z+.12)-riverX(z-.12))/.24;
+      out[1]=speed/Math.hypot(1,dx); out[0]=dx*out[1];
+    }
+  }
+  return out;
+}
 export function waterLevel(x, z, shapedBanks=true) {
+  const outlet=shapedBanks && outletAt(x,z);
+  if(outlet) return outlet.level*(1-smooth(outlet.width+1,outlet.width+7,outlet.d));
   if (z < -80 && z > -120 && x > -45 && x < 10 && springRadius(x, z) < 1.40) return spring.level;
   if (x < -26 || x > 8 || z < spring.z || z > -8) return 0;
   if (riverDistance(x,z) >= (shapedBanks ? 5.45 : 3.6)) return 0;
@@ -250,12 +286,15 @@ export function terrainHeight(x, z, base, shapedBanks=true) {
     // clearing is the destination and gets the final, level cut.
     if (edge > 56) base = restSurface(x,z,base,false);
     base = gradeWalks(x,z,base);
+    const outlet=shapedBanks && outletAt(x,z);
+    if(outlet) base=outletBed(outlet,base,trailDistance(x,z));
     if (edge <= 56) base = restSurface(x,z,base,false);
   }
   if (x < -49 || x > 13 || z < -122 || z > -4) return base;
   if (z < -77) {
     const r = springRadius(x, z);
-    const basin = spring.level - 1.9 + 2.95 * smooth(0.28, 1.18, r);
+    const basin = spring.level - 1.9 + 2.95 * smooth(0.28, 1.18, r)
+      - (shapedBanks ? 0.75*(1-smooth(.24,.90,r)) : 0);
     base += (basin - base) * (1 - smooth(1.06, 1.62, r));
   }
   const d=riverDistance(x,z), level=(shapedBanks?riverLevel:channelGrade)(Math.max(spring.z,z));
@@ -274,7 +313,10 @@ export function terrainHeight(x, z, base, shapedBanks=true) {
   // waterline and widen on alternate bends, before joining the meadow.
   const side = Math.sign(x-riverX(z));
   const bar = side*(0.33*Math.sin(z*0.19+0.7)+0.15*Math.sin(z*0.46));
-  const bankTop = 5.45+bar, depth = 0.58-0.26*ford+0.53*pool;
+  // A deeper run collects around the outside of the bends. Keep the ford
+  // and the stone lip at their established crossing and spill heights.
+  const scour = (0.26+0.46*smooth(-.6,.8,Math.sin(z*.23)))*(1-ford)*smooth(2,7,Math.abs(z-falls.lip));
+  const bankTop = 5.45+bar, depth = 0.58-0.26*ford+0.96*pool+scour;
   const sill = smooth(0.20+0.10*pool,1.66+0.14*pool+0.90*bar,d);
   let bed = level-depth+(depth-0.24)*sill+1.31*smooth(1.56+bar,bankTop,d);
   const run=z-falls.lip;

@@ -180,7 +180,7 @@ function plotBatch(gl, roots, details, order, grid, x0, z0, y0, y1) {
   return {vao,grid,x0,z0,y0,y1,pad:0.85,count:order.length,stems};
 }
 
-export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, habitatAt, outsideView, rng, touch, plot, contact }) {
+export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, habitatAt, elevatedTile, outsideView, rng, touch, plot, contact }) {
   const tileSize = MEADOW_TILE, extent = 2 * half, side = extent + 1;
   // Quantization must preserve the stratum. It supplies each actual root's stable GPU address.
   function encodeRoot(value, origin, n) {
@@ -221,7 +221,7 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
   for (let z = -margin, k = 0; z <= margin; z++)
     for (let x = -margin; x <= margin; x++) centres[k++] = clumpHash(x,z);
   const hashAt = (x,z) => centres[(z+margin)*tuftSide + x+margin];
-  const tuft = { neighbour: 4, distance: 0 };
+  const tuft = { neighbour: 4, distance: 0 }, upperStand = {y:0,blade:0};
   const binCounts = new Uint16Array(binsPerTile*binsPerTile), binIds=new Uint8Array(maxSide*maxSide);
   let count = 0;
   for (let z0 = -half; z0 < half; z0 += tileSize) for (let x0 = -half; x0 < half; x0 += tileSize) {
@@ -240,6 +240,8 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
       orders.set(n, order);
     }
     const random = rng((x0 + half) * 1433 + (z0 + half) * 977 + 1234);
+    const upperAt=elevatedTile?.(x0,z0,tileSize);
+    const upperRoll=upperAt && rng((x0+half)*9781 + (z0+half)*7057 + 191);
     const offsetX = Math.floor(random() * n), offsetZ = Math.floor(random() * n);
     binCounts.fill(0);
     let used = 0, y0 = Infinity, y1 = -Infinity;
@@ -253,15 +255,19 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
       const w0 = (1 - fx) * (1 - fz), w1 = fx * (1 - fz), w2 = (1 - fx) * fz, w3 = fx * fz;
       let coverage = habitat[a] * w0 + habitat[a + 3] * w1 + habitat[b] * w2 + habitat[b + 3] * w3;
       const roll = random();
-      if (roll >= coverage*(2-coverage)) continue;
+      const groundCandidate=roll < coverage*(2-coverage);
+      if (!groundCandidate && !upperAt) continue;
       const rootX = encodeRoot(x,x0,n), rootZ = encodeRoot(z,z0,n);
       // Select the tuft at the position the GPU will decode.
-      readTuft((rootX/65535 - 0.5)*extent, (rootZ/65535 - 0.5)*extent, tuft, hashAt);
+      const rootWorldX=(rootX/65535-.5)*extent, rootWorldZ=(rootZ/65535-.5)*extent;
+      const elevated=upperAt && upperAt(rootWorldX,rootWorldZ,upperRoll(),upperStand);
+      if (!groundCandidate && !elevated) continue;
+      readTuft(rootWorldX,rootWorldZ,tuft,hashAt);
       if (coverage < 0.98) coverage *= 1 + (1-coverage)*(1 - 3.4*Math.max(0, tuft.distance-0.12));
-      if (roll >= coverage) continue;
-      const blade = habitat[a+1]*w0 + habitat[a+4]*w1 + habitat[b+1]*w2 + habitat[b+4]*w3;
-      const edge = habitat[a+2]*w0 + habitat[a+5]*w1 + habitat[b+2]*w2 + habitat[b+5]*w3;
-      const y = heightAt(x, z) - 0.015;
+      if (!elevated && roll >= coverage) continue;
+      const blade = elevated ? upperStand.blade : habitat[a+1]*w0 + habitat[a+4]*w1 + habitat[b+1]*w2 + habitat[b+4]*w3;
+      const edge = elevated ? 0 : habitat[a+2]*w0 + habitat[a+5]*w1 + habitat[b+2]*w2 + habitat[b+5]*w3;
+      const y = (elevated ? upperStand.y : heightAt(x,z)) - 0.015;
       if (contact) {
         const bin=Math.floor((x-x0)/binSize) + binsPerTile*Math.floor((z-z0)/binSize);
         binIds[used/4]=bin; binCounts[bin]++;

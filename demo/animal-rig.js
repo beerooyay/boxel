@@ -1,5 +1,5 @@
 import { tarnidMesh } from './tarnids.js';
-import { softenCoatNormals, fibreTexture, GUARD_HAIR, UNDERCOAT, LONG_HAIR, CORNEA, PLUME_HAIR, PLUME_SKIN } from './tarnid-coat.js';
+import { softenCoatNormals, fibreTexture, GUARD_HAIR, UNDERCOAT, LONG_HAIR, CORNEA, NOSE_LEATHER, PLUME_HAIR } from './tarnid-coat.js';
 // The Quaternius pack uses one skin per animal and flat-colour materials.
 const component = { 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const width = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
@@ -147,13 +147,12 @@ out vec4 o;
 void main() {
   if (vWP.y < uClip) discard;
   vec3 N = normalize(vN), V = normalize(uCam-vWP);
-  float facing = dot(N,uSunDir);
-  float edge = 1.-clamp(dot(N,V),0.,1.);
-  float sheen = edge*edge*edge*smoothstep(-0.25,0.60,-dot(V,uSunDir))*vCoat*(1.-uNight)*(1.-0.86*uAnimalWet);
-  float sun = facing>0. || sheen>0.001 ? directLight(vWP) : 0.;
   vec3 pigment = vFur;
   bool plumeHair=abs(vCoat-${PLUME_HAIR})<.001;
-  if (abs(vCoat-${GUARD_HAIR})<.001 || plumeHair) {
+  bool guardHair=abs(vCoat-${GUARD_HAIR})<.001 || plumeHair;
+  bool longHair=abs(vCoat-${LONG_HAIR})<.001;
+  bool eye=abs(vCoat-${CORNEA})<.001;
+  if (guardHair) {
     vec2 fibre=coatFibre(vHair,false);
     float shaft=fibre.g/max(.33,fibre.r);
     pigment*=mix(.46+shaft*1.02+.13*vHair.y,1.,.46*uAnimalWet);
@@ -173,16 +172,15 @@ void main() {
       along=mix(along,p.y+.55*abs(p.x),face);
     }
     vec2 lay=vec2(.16*across,.12*along);
-    float lock=vnoise(vec2(1.25*across,.48*along))-.5;
-    float fibre=texture(uFibreAtlas,vec3(lay,4.)).g-.5;
-    pigment*=1.+(1.-.66*uAnimalWet)*(.38*lock+1.12*fibre);
+    float fibre=texture(uFibreAtlas,vec3(lay,4.)).g-.45;
+    pigment*=1.+(1.-.66*uAnimalWet)*1.62*fibre;
     // Fern-shaped brows open into a paler cheek over a dark orbital stripe.
     // These coordinates follow the fitted eye of each individual at rest.
     // Pandan's eye patches follow the volume of the short skull. Projecting
     // the long-snouted families' tear line here would darken its nasal bridge.
     if(vHair.z>.04 && abs(vHair.z-.60)>.08 && p.y<-15.) {
       vec2 face=(vHair.xy-.5)*12.;
-      float feather=.12*fibre+.14*lock;
+      float feather=.26*fibre;
       float browLine=.99+.17*face.x-.045*face.x*face.x;
       vec2 line=vec2(.61*face.x,2.14*(face.y-browLine+feather));
       float brow=exp(-dot(line,line));
@@ -194,18 +192,30 @@ void main() {
       pigment=mix(pigment,vec3(.023,.016,.014),tear*.61);
       pigment=mix(pigment,fawn,brow*.62+cheek*.40);
     }
-  } else if (abs(vCoat-${LONG_HAIR})<.001) {
+  } else if (longHair) {
     // The long horsehair locks have continuous shafts with distinct loose ends.
     vec2 fibre=coatFibre(vHair,true);
     pigment*=.65+.79*fibre.g/max(.15,fibre.r);
-  } else if (abs(vCoat-${CORNEA})<.001) {
+  } else if (eye) {
     vec2 uv=2.*vHair.xy-1.;
-    float radius=length(uv);
-    float angle=atan(uv.y,uv.x);
-    float spokes=cos(16.*angle+2.8*radius)*cos(9.*angle-1.6*radius);
-    float iris=smoothstep(.22,.49,radius)*(1.-smoothstep(.68,.9,radius));
-    pigment*=.84+iris*(.20+.30*spokes);
-    pigment+=vec3(.85,.88,.90)*(1.-smoothstep(.04,.13,length(uv-vec2(-.19,.28))));
+    float radius=length(uv), aa=clamp(fwidth(radius),.018,.20);
+    float aperture=mix(.52,.70,uNight);
+    float pupil=length(vec2(uv.x/(aperture*vHair.z),uv.y/aperture));
+    float pupilEdge=1.-smoothstep(1.-aa,1.+aa,pupil);
+    float rim=smoothstep(.63-aa,.97+aa,radius);
+    float tissue=texture(uFibreAtlas,vec3(vHair.xy,4.)).r;
+    float lidShade=1.05-.65*smoothstep(-.58,.66,uv.y);
+    float luma=dot(pigment,vec3(.21,.72,.07));
+    pigment=mix(pigment,vec3(luma),.14);
+    pigment=mix(pigment*(.46+1.12*tissue)*lidShade,vec3(.016,.012,.011),rim);
+    pigment=mix(pigment,vec3(.0035,.0045,.0055),pupilEdge);
+  } else if(abs(vCoat-${NOSE_LEATHER})<.001) {
+    // The nostril folds turn up at the wing and taper into the nasal pad.
+    vec2 uv=2.*vHair.xy-1.;
+    float wing=abs(uv.x)-.64;
+    float naris=length(vec2(wing/.30,(uv.y-.07-.69*wing)/.24));
+    vec3 leather=mix(vec3(.055,.045,.040)*(.82+.33*uv.y),vec3(.0025,.002,.002),1.-smoothstep(.42,1.13,naris));
+    pigment=mix(vFur,leather,smoothstep(0.,.56,vHair.z));
   } else if (vCoat>0. && uNight<1.) {
     // Longitudinal guard hairs follow the dorsal axis; break up their lay
     // in small locks. Fade the grain when a lock is smaller than a pixel.
@@ -222,11 +232,39 @@ void main() {
     float hair = vnoise(lay + vec2(3.6*lock,0.));
     pigment *= 1.+(1.-uNight)*(1.-0.75*uAnimalWet)*resolved*mix(0.18*(lock-0.5)+0.36*(hair-0.5),0.36*(lock-0.5)+0.61*(hair-0.5),step(.01,vHair.x+vHair.y));
   }
-  vec3 color = pbr(pigment * mix(1., .7, uAnimalWet), mix(abs(vCoat-${CORNEA})<.001 ? .29 : abs(vCoat-.22)<.01 ? .59 : .88, .56, uAnimalWet), 0., N,V,vWP,sun,canopyCover(vWP));
-  // Light caught at a grazing angle gives the coat a soft edge. Wet hair
-  // lies flat, reducing the sheen as the animal wades or swims.
-  color += (0.06+0.20*pigment)*uSunCol*sun*sheen;
-  if(abs(vCoat-${LONG_HAIR})<.001) {
+  // Hair coverage has already discarded the gaps before shadow-map and cloud lookups.
+  float facing = dot(N,uSunDir);
+  float edge = 1.-clamp(dot(N,V),0.,1.);
+  float sheen = edge*edge*edge*smoothstep(-0.25,0.60,-dot(V,uSunDir))*vCoat*(1.-uNight)*(1.-0.86*uAnimalWet);
+  float sun = facing>0. || sheen>0.001 ? directLight(vWP) : 0.;
+  float cover=canopyCover(vWP);
+  vec3 color;
+  if(eye) {
+    // A moist cornea reflects openings in the sky as the head turns. Limit
+    // the reflection to the aperture so the shaded far eye retains a pupil.
+    vec3 R=reflect(-V,N);
+    vec3 Hh=normalize(V+uSunDir);
+    float glint=pow(max(dot(N,Hh),0.),288.);
+    float opening=dot(R,normalize(vec3(.25*uSunDir.x,1.,.25*uSunDir.z)));
+    float skylight=(.019*smoothstep(.35,.93,R.y)+.14*smoothstep(.970,.998,opening))*(1.-.80*cover);
+    float lid=1.-smoothstep(.72,1.,length(2.*vHair.xy-1.));
+    color=pigment*(ambient(N)*1.65+uSunCol*sun*max(facing,0.)*.57);
+    // The broad sky aperture is also visible in shade. Its small reflection
+    // slides across the pupil with the viewing angle and rises with the sun.
+    vec2 uv=2.*vHair.xy-1.;
+    vec2 windowUV=vec2(.27-.46*dot(V,N),.15+.24*max(0.,uSunDir.y));
+    vec2 spot=(uv-windowUV)*vec2(11.,12.);
+    float catchlight=(1.-smoothstep(.24,1.,dot(spot,spot)))*(.28-.16*cover);
+    color+=lid*(vec3(.73,.86,1.)*(skylight+catchlight)*(1.-.94*uNight)+uSunCol*sun*glint*.29);
+  } else {
+    color=pbr(pigment*mix(1.,.7,uAnimalWet),mix(abs(vCoat-.23)<.011?.59:.88,.56,uAnimalWet),0.,N,V,vWP,sun,cover);
+    color+=(.06+.20*pigment)*uSunCol*sun*sheen;
+    if(abs(vCoat-${NOSE_LEATHER})<.001) {
+      float sky=smoothstep(.03,.83,reflect(-V,N).y);
+      color+=vec3(.044,.044,.047)*sky*(.25+.75*vHair.z)*(1.-.90*uNight);
+    }
+  }
+  if(longHair) {
     // Find the direction of the skinned shaft from the cross-lock coordinate.
     // A small keratin highlight travels along the mane as the player turns.
     vec3 shaft=dFdx(vWP)*dFdy(vHair.x)-dFdy(vWP)*dFdx(vHair.x);
@@ -235,9 +273,8 @@ void main() {
     float glint=pow(max(0.,1.-along*along),12.);
     color+=(.010+.038*pigment)*uSunCol*sun*glint*(1.-uNight);
   }
-  if(plumeHair || abs(vCoat-${PLUME_SKIN})<.001) {
-    // Only aqua-pigmented fibres transmit lumen. Khaki tips and charcoal
-    // underfur remain lit by the sky, even on the camera-facing side.
+  if(plumeHair) {
+    // Local emission follows the pigment of the guard hair itself.
     float aqua=max(0.,min(pigment.g-pigment.r,pigment.b-pigment.r)-.024);
     color+=vec3(.21,.84,1.)*aqua*(.56+1.38*uNight);
   }
