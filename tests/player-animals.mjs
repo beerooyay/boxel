@@ -124,6 +124,41 @@ test('family part rolls stay symmetric and sole shaping keeps its ground height'
   }
 });
 
+test('the four groomed families fit the draw and carry distinct claws on every toe joint', async t => {
+  t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
+  for(const [id,toes] of [['Rivergale',4],['Bracken',4],['Pandan',5],['Ajax',4]]) {
+    for(const seed of [0,73421]) {
+      const buffers=[];
+      const gl=new Proxy({bufferData:(_target,data)=>buffers.push(data)},{get:(o,k)=>o[k]??(()=>{})});
+      const actor=await loadPlayerAnimal(gl,{},animalById(id),seed);
+      const [pos,,weights,joints,colours,,indices]=buffers;
+      assert.ok(pos.length/3<=65535 && indices.every(i=>i<pos.length/3),id+' vertex range');
+      const surface=actor.contactSurfaces()[0];
+      for(const joint of [44,46,48,50]) {
+        // Find the gaps between the keratin tips across each skinned foot.
+        const xs=[];
+        let clawFront=Infinity, soleFront=Infinity;
+        for(let i=0;i<pos.length/3;i++) {
+          if(weights[4*i]!==1 || joints[4*i]!==joint || colours[4*i+3]!==0) continue;
+          xs.push(pos[3*i]);
+          clawFront=Math.min(clawFront,pos[3*i+1]);
+        }
+        for(let i=0;i<surface.bind.length/3;i++) {
+          if(surface.joints[4*i]===joint && surface.weights[4*i]>.5) {
+            soleFront=Math.min(soleFront,surface.bind[3*i+1]);
+          }
+        }
+        xs.sort((a,b)=>a-b);
+        assert.ok(xs.length>0 && Number.isFinite(soleFront),id+' missing paw');
+        const gap=(xs.at(-1)-xs[0])/(toes-1)*.28;
+        assert.equal(1+xs.filter((x,i)=>i>0 && x-xs[i-1]>gap).length,toes,id+' digit count');
+        assert.ok(clawFront<soleFront && soleFront-clawFront<.001,id+' claw seated in toe');
+      }
+      actor.dispose();
+    }
+  }
+});
+
 test('talk opens the jaw independently of the nose and wag leaves the head alone', async t => {
   t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
   for(const family of tarnids) {

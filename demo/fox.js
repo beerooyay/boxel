@@ -253,7 +253,7 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
       for (let k=1;k<16;k+=4) matrix[k]*=stature;
     }
     if (dna) {
-      poseFan(skinMatrices,dna,fanTime,tailBase,gesture,swim);
+      poseFan(skinMatrices,dna,fanTime,tailBase,gesture,swim,cycle,strideWeight);
       poseJaw(skinMatrices.at(-1),skinMatrices[8],gesture.jaw,rig.jawHinge[1],rig.jawHinge[2]);
     }
     dirty = false;

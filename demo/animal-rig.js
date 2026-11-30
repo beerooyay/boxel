@@ -1,4 +1,5 @@
 import { tarnidMesh } from './tarnids.js';
+import { softenCoatNormals, GUARD_HAIR, UNDERCOAT } from './tarnid-coat.js';
 // The Quaternius pack uses one skin per animal and flat-colour materials.
 const component = { 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const width = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
@@ -125,7 +126,7 @@ in vec2 vWaterLight;
 in vec3 vCoatPosition;
 in vec3 vHair;
 flat in float vCoat;
-uniform float uClip, uAnimalWet;
+uniform float uClip, uAnimalWet, uAnimalScale;
 out vec4 o;
 void main() {
   if (vWP.y < uClip) discard;
@@ -135,7 +136,31 @@ void main() {
   float sheen = edge*edge*edge*smoothstep(-0.25,0.60,-dot(V,uSunDir))*vCoat*(1.-uNight)*(1.-0.86*uAnimalWet);
   float sun = facing>0. || sheen>0.001 ? directLight(vWP) : 0.;
   vec3 pigment = vFur;
-  if (vCoat>0. && uNight<1.) {
+  if (abs(vCoat-${GUARD_HAIR})<.001) {
+    // Each tapered ribbon carries a few slightly converging fibres. Resolve
+    // these only on a close coat; distant tufts integrate to the base tone.
+    float phase = vHair.x*3.6 + vHair.z + .19*sin(4.*vHair.y+6.*vHair.z);
+    float resolved = 1.-smoothstep(.18,.64,fwidth(phase));
+    float fibre = cos(6.28318*phase);
+    float ridge=1.-abs(2.*vHair.x-1.);
+    pigment *= .83+.28*ridge+resolved*(.28-.12*uAnimalWet)*fibre;
+    if (resolved*smoothstep(.48,.97,vHair.y)*(-fibre)>.76) discard;
+  } else if (abs(vCoat-${UNDERCOAT})<.001) {
+    // Follow the cheek back to the ruff, and the forearm down to the wrist.
+    // Filter the broader locks separately so the coat holds at game distance.
+    vec3 p=vCoatPosition*(10./uAnimalScale);
+    float limb=1.-smoothstep(4.,12.,p.z);
+    float across=.78*abs(p.x)+mix(.68*p.z+.16*p.y,.56*p.y,limb);
+    float along=mix(p.y,-p.z,limb);
+    across+=.31*sin(.52*along+.22*p.z)+.14*sin(.86*across-.31*along);
+    vec2 lockUV=vec2(2.4*across,.54*along);
+    float lock=vnoise(lockUV)-.5;
+    vec2 fibreUV=vec2(8.4*across+2.7*lock,1.06*along);
+    float fibre=vnoise(fibreUV)-.5;
+    float coarse=1.-smoothstep(.35,1.2,fwidth(lockUV.x));
+    float fine=1.-smoothstep(.30,.96,fwidth(fibreUV.x));
+    pigment*=1.+(1.-.68*uAnimalWet)*(.53*coarse*lock+.39*fine*fibre);
+  } else if (vCoat>0. && uNight<1.) {
     // Longitudinal guard hairs follow the dorsal axis; break up their lay
     // in small locks. Fade the grain when a lock is smaller than a pixel.
     vec3 p = vCoatPosition;
@@ -193,33 +218,6 @@ function contactMesh(positions, joints, weights, triangles) {
     skinWeights.set(weights.subarray(b,b+4), 4*i);
   }
   return { bind, joints: skinJoints, weights: skinWeights, indices, positions: new Float32Array(bind.length) };
-}
-
-// Give neighbouring coat faces a shared lighting normal while keeping the
-// breaks at sharply folded ears. Pigment boundaries can cross a smooth flank.
-function softenCoatNormals(positions, normals, colours) {
-  const groups = new Map();
-  for (let i=0; i<positions.length/3; i++) {
-    if (!colours[4*i+3]) continue;
-    const p = 3*i, key = positions[p]+','+positions[p+1]+','+positions[p+2];
-    const group = groups.get(key);
-    if (group) group.push(p);
-    else groups.set(key,[p]);
-  }
-  const authored = normals.slice();
-  for (const group of groups.values()) {
-    for (const p of group) {
-      const x = authored[p], y = authored[p+1], z = authored[p+2];
-      let sx=0, sy=0, sz=0;
-      for (const q of group) {
-        const alignment=x*authored[q]+y*authored[q+1]+z*authored[q+2];
-        const w=Math.max(0,Math.min(1,(alignment-0.45)*3));
-        sx+=w*authored[q]; sy+=w*authored[q+1]; sz+=w*authored[q+2];
-      }
-      const blend=0.85/(Math.hypot(sx,sy,sz)||1);
-      normals[p]=0.15*x+blend*sx; normals[p+1]=0.15*y+blend*sy; normals[p+2]=0.15*z+blend*sz;
-    }
-  }
 }
 
 // Merge the material groups once. Their colours travel with the vertices, so a
@@ -298,8 +296,7 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
     const mesh=tarnidMesh(model,parts,read,dna,jawJoint);
     const {arrays,indices,contactIndices}=mesh;
     jawHinge=mesh.jawHinge;
-    const [positions,normals,weights,joints,colours]=arrays;
-    softenCoatNormals(positions,normals,colours);
+    const [positions,,weights,joints]=arrays;
     geometry=uploadGeometry(gl,arrays,indices,[contactMesh(positions,joints,weights,contactIndices)]);
   } else geometry=uploadAnimal(gl,model,parts,read,contact);
   const {vao,count,surfaces,dispose}=geometry;
