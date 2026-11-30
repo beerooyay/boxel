@@ -7,7 +7,7 @@ const families = [
   // name, scale, build (girth, muzzle, ears, paw), coat, bib, lumen, tail form, count
   ['Rivergale', .34, [1,.96,1.03,1], '38393b','b7a77e','94dff4','plume',4,['runner','wedge','point','track']],
   ['Bracken', .52, [1.09,1.07,1.42,1.18], 'bd906e','f2ddbe','ffc15b','mineral',2,['runner','wedge','lance/swept','rake']],
-  ['Pandan', .37, [1.48,.57,.60,1.52], '9d582e','e0aa66','ff983a','heavy',1,['furnace','blunt','cup/shell','pad']],
+  ['Pandan', .37, [1.48,.57,.60,1.52], 'b08457','ead4ae','c09465','heavy',1,['furnace','blunt','cup/shell','pad']],
   ['Pikelark', .24, [.95,.66,.77,1.05], 'c6bda7','eee5d1','caa8fe','sail',2,['glider','tapered','cup/shell','track']],
   ['Flicker', .25, [.79,.79,1.47,.86], '333e55','7f889b','ffd474','filament',9,['runner','wedge','lance/swept','track']],
   ['Snowcap', .26, [1.16,.77,.79,1.23], 'd2dbe0','faf4e8','a4e6fa','brush',1,['digger','wedge','point','pad']],
@@ -90,7 +90,8 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     }
   }
   const rivergale=dna.form==='plume', bracken=dna.form==='mineral';
-  const furred=rivergale||bracken;
+  const pandan=dna.form==='heavy';
+  const furred=rivergale||bracken||pandan;
   const browGold=[.81,.65,.43];
   const lightFur=rivergale?mix(dna.bib,browGold,.44):dna.bib;
   const neckRim=new Map();
@@ -141,7 +142,11 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       if(dna.form==='streamer') finish=.22;
       if(material==='Grey') color=mix(dna.coat,dark,.64);
       if(material==='Black') {color=dark; finish=0;}
-      if((dna.form==='heavy'||dna.form==='brush') && z<1.35) {color=mix(dna.bib,dna.lumen,.67);finish=.5;}
+      if(dna.form==='brush' && z<1.35) {color=mix(dna.bib,dna.lumen,.67);finish=.5;}
+      if(pandan && y>-18) {
+        const saddle=clamp((z-13)/10);
+        color=mix(mix(dna.bib,dna.coat,.54+.46*saddle),dark,.23*saddle+.24*clamp((5-z)/4));
+      }
       if(bracken && y>-18) {
         const mantle=clamp((z-13)/8);
         color=mix(mix(dna.bib,dna.coat,.25+.5*mantle),dark,.22*mantle*mantle);
@@ -209,6 +214,10 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         const cheek=clamp(.5-.85*up);
         const brow=dna.form==='plume'?Math.exp(-((up-.74)**2)/.035-((y+21.5)**2)/9):0;
         let tint=mix(dna.coat,lightFur,.10+.45*cheek+.58*brow);
+        if(pandan) {
+          const patch=Math.exp(-(((y+22.25)/2.3)**4)-(((up-.23)/.62)**4));
+          tint=mix(mix(tint,lightFur,.34+.22*cheek),dark,.94*patch);
+        }
         if(bracken) {
           const mask=Math.exp(-((y+22.5)**2)/2.8-((up-.37)**2)/.085);
           tint=mix(tint,dark,.60*mask);
@@ -261,6 +270,48 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
   }
   const coatPatches=[{start:0,end:indices.length,tail:false}];
   contactIndices.push(...indices);
+  if(pandan) {
+    // Intersect the finished back on its centreline so each plate sits on the
+    // actual shoulder or rump of this seed. Carry the local skin influences.
+    const skinEnd=indices.length;
+    for(let y=-13;y<=8;y+=1.65) {
+      let height=-Infinity, surface, bary;
+      for(let i=0;i<skinEnd;i+=3) {
+        const ids=indices.slice(i,i+3);
+        const [[ax,ay,az],[bx,by,bz],[cx,cy,cz]]=ids.map(id=>pos.slice(3*id,3*id+3).map(v=>v*1000));
+        const det=(bx-ax)*(cy-ay)-(cx-ax)*(by-ay);
+        if(Math.abs(det)<1e-7) continue;
+        const u=(-ax*(cy-ay)-(cx-ax)*(y-ay))/det, v=((bx-ax)*(y-ay)+ax*(by-ay))/det;
+        if(u<0 || v<0 || u+v>1) continue;
+        const z=az+u*(bz-az)+v*(cz-az);
+        if(z>height) {
+          height=z;
+          surface=ids; bary=[1-u-v,u,v];
+        }
+      }
+      if(!surface) continue;
+      const weights=new Map();
+      surface.forEach((id,k)=>{
+        for(let a=id*4;a<id*4+4;a++) {
+          const bone=values[3][a], weight=values[2][a]*bary[k];
+          if(weight) weights.set(bone,(weights.get(bone)||0)+weight);
+        }
+      });
+      const influences=[...weights].sort((a,b)=>b[1]-a[1]).slice(0,4);
+      const total=influences.reduce((s,b)=>s+b[1],0);
+      while(influences.length<4) influences.push([0,0]);
+      const w=influences.map(b=>b[1]/total), j=influences.map(b=>b[0]);
+      const width=1.45+.42*Math.cos(y*.28);
+      const tint=mix(dna.coat,dna.bib,.32);
+      const point=(x,dy,dz,n,c)=>vertex([x,y+dy,height+dz],n,w,j,c,.18);
+      const root=point(0,-1,-.36,[0,-.45,.89],dna.coat);
+      const left=point(-width,.48,-.23,[-.52,0,.85],dna.coat);
+      const right=point(width,.48,-.23,[.52,0,.85],dna.coat);
+      const ridge=point(0,1.2,1.65,[0,-.25,.97],tint);
+      const tip=point(0,2.6,2.18,[0,.3,.95],mix(tint,dna.bib,.30));
+      indices.push(root,ridge,left,root,right,ridge,left,ridge,tip,ridge,right,tip);
+    }
+  }
   // Four solid cross-sections carry the chin and the darker inside lip.
   const jawStart=values[0].length/3, sidesOfJaw=8;
   const hinge=sculpt([0,-20.4,19.25+(girth-1)*1.56],[0,-20.4,19.25],shape);
@@ -279,7 +330,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
   }
   const shapes={
     // length, lateral fan, lift, thickness
-    plume:[24,17,9,3.35],mineral:[31,22,21,2.1],heavy:[15,0,0,3.9],
+    plume:[24,17,9,3.35],mineral:[31,22,21,2.1],heavy:[21,0,3,3.5],
     sail:[21,5,4,2.4],filament:[21,12,17,.57],brush:[20,0,3,4.1],
     brace:[17,12,6,2.1],streamer:[26,8,-2,.84]
   };
@@ -307,6 +358,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         return [Math.sign(side)*(1.35+width*dna.spread*spread),
           reach+(outer?0:-3)*spread,19.5+(outer?8:9)*arch+(outer?14:20)*spread];
       }
+      if(pandan) return [0,reach,19.5-4.4*arch+lift*t*t];
       if(bracken) {
         const sweep=Math.sin(.5*Math.PI*t);
         return [side*(1.15+fan*dna.spread*sweep),8+length*sweep,
@@ -345,7 +397,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
           : clamp(1-Math.abs(t-.77)*6.2)*
           (dna.form==='filament'?1:Math.max(0,x*side+.38*up)**3);
         const tip=mix(dna.coat,dna.bib,plumeColor*(.10+.25*(.5+.5*up)*t));
-        const pigment=mix(tip,dna.lumen,plumeColor*clamp(streak)*(dna.form==='brace'?.12:.72));
+        const pigment=pandan?mix(tip,dark,.90*clamp((t-.67)/.19)):mix(tip,dna.lumen,plumeColor*clamp(streak)*(dna.form==='brace'?.12:.72));
         vertex(p.map((v,k)=>v+axis[k]*radius*(plume?1+.06*Math.cos(3*angle+t*4):1)),n,
           [1-w,w,0,0],[31,joint,0,0],pigment,streak>.6 && dna.form!=='brace'?.5:1);
         const uv=groom.length-3;
@@ -449,7 +501,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         }
       }
     }
-    if(furred) {
+    if(furred && !pandan) {
       // A tapered sweep of guard hairs follows the skull above each lid.
       for(let i=0;i<11;i++) {
         const t=i/10, y=eye[1]-.79+1.55*t;

@@ -10,7 +10,7 @@ Use the class codex as the anatomy reference and the Tarn art guidance as an aut
 | --- | --- |
 | Rivergale | Four layered plumes with independent sway and mint light |
 | Bracken | Wolf-sized frame, tall ears, sandy guard hairs, pale chest and two arched tails with overlapping amber-lit scales |
-| Pandan | Broad build, short muzzle, heavy tail and warm paws |
+| Pandan | Broad shoulders, cream cheeks with dark eye patches, overlapping dorsal plates and one dark-tipped brush tail |
 | Pikelark | Pale coat, paired sweep and folded wrist-to-flank membranes |
 | Flicker | Long ears and nine narrow, amber-lit filaments |
 | Snowcap | Dense pale ruff, single brush and frosted paws |
