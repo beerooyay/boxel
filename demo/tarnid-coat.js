@@ -1,6 +1,6 @@
 // Small, opaque guard-hair tufts. Sample the finished skin once, then carry
 // its blended bone weights so the groom follows a stride or a spreading fan.
-export function addRivergaleCoat(values, indices, patches, seed, vertex) {
+export function addTarnidCoat(values, indices, patches, seed, vertex) {
   const [positions, normals, weights, joints, colours] = values;
   let state = (seed ^ 0x7621bcad) >>> 0;
   function random() {
