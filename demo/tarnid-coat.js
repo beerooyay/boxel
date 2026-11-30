@@ -49,6 +49,9 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, form, pand
         const ruff = Math.exp(-((y+12)**2)/32);
         const lay=face ? [x*.48,1,-.85] : tail ? [x,y-8,z-19.5] : [x*(.035+.12*ruff),1,-.4-1.3*ruff];
         const [leg,neck]=pandanBody?pandanRegions(y,z):[0,0];
+        const bib=form==='plume' && !tail
+          ? Math.exp(-((y+15.8)**2)/18-((z-16)**2)/32-x*x/32) : 0;
+        lay[2]-=3*bib;
         lay[1]*=1-.64*leg;
         lay[1]+=.82*neck;
         lay[2]-=2.7*leg+.52*neck;
@@ -65,8 +68,8 @@ export function addTarnidCoat(values, indices, patches, seed, vertex, form, pand
         // to grade the short dark guard hairs into the fuller tail groom.
         const baseWeight=tail?ids.reduce((sum,id,i)=>sum+bary[i]*weights[id*4],0):0;
         const rootMix=baseWeight**5;
-        const length=(tail ? 2.8-.95*rootMix : coat.length*(coatLength+coat.ruff*ruff*body)+(.45+.85*saturate((z-3)/6))*leg+1.20*neck)*(.62+random()*.72);
-        const width=length*(tail?.11+.07*random():.046+.040*random())*(1-.30*neck-.15*leg);
+        const length=(tail ? 2.8-.95*rootMix+(form==='plume'?.64*(1-baseWeight)**3:0) : coat.length*(coatLength+coat.ruff*ruff*body+2.4*bib)+(.45+.85*saturate((z-3)/6))*leg+1.20*neck)*(.62+random()*.72);
+        const width=length*(tail?.11+.07*random():.046+.040*random())*(1-.30*neck-.15*leg)*(1-.35*bib);
         const tone=tail?.90+random()*(1.12-.68*rootMix):.86+random()*.42;
         const pigment=pandanBody && y>-16 && z>18 ? pandanBackColor(x,y,z) : [0,1,2].map(k=>sample(colours,4,k)/65535);
         const color=pigment.map(c=>c*tone);

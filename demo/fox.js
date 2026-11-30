@@ -197,7 +197,8 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
     }
     if (index === neck) steerBone(world[index], -steering*0.48);
     else if (index === tail) steerBone(world[index], tailLag*0.82);
-    if (index === neck) pitchBone(world[index],neckPitch+(gesture?.nod??0));
+    if (index === neck) pitchBone(world[index],neckPitch+(gesture?.nod??0)-(rivergale?.15*(1-swim):0));
+    if (rivergale && index===skull) pitchBone(world[index],.10*(1-swim));
     const limb = limbs.get(index);
     if(dna && limb?.front && idleSupport>.001) {
       // Both the leg chain and independent paw control adopt the same
