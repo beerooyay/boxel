@@ -1,4 +1,5 @@
 import { addTarnidCoat, softenCoatNormals, UNDERCOAT, LONG_HAIR, CORNEA, PLUME_SKIN } from './tarnid-coat.js';
+import { addPlumeGuardHairs } from './rivergale-plumes.js';
 import { addPaw, sculptLeg, toeBoxes } from './tarnid-limbs.js';
 import { buildPandanBody } from './pandan-body.js';
 import { anatomyFor, sculpt } from './tarnid-anatomy.js';
@@ -440,7 +441,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
   for(let tail=0;tail<dna.tails;tail++) {
     const side=dna.tails===1?0:2*tail/(dna.tails-1)-1;
     const rings=bracken?32:20,sides=ajax?8:furred?16:8,base=values[0].length/3;
-    const coatStart=indices.length, tangents=[];
+    const coatStart=indices.length, tangents=[], dorsalRings=rivergale?[]:null;
     const center=t=>{
       const across=side*(1.35+fan*dna.spread*t**1.15), arch=Math.sin(Math.PI*t);
       if(dna.form==='brace'||dna.form==='filament') {
@@ -498,24 +499,20 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
       const slope=(profile(nextT)-profile(prevT))/((nextT-prevT)*length3*1000);
       const joint=32+tail,w=t*t*(3-2*t);
       const anchored=ajax?(1-w)*clamp(1-t/.24):0;
-      // The crown splits around the plume: the head-facing vein and its
-      // swept return face the two sides of the same fan.
-      const crownAngle=dna.form==='plume'?Math.atan2(-upAxis[1],-radial[1]):0;
-      const blend=clamp((t-.18)/.44);
-      const plumeColor=rivergale?blend*blend*(3-2*blend):1;
+      if(rivergale) {
+        // Project the back's upward direction onto each local cross-section.
+        // This frame stays attached to the tail as it streams back in water.
+        const angle=Math.atan2(upAxis[2]-.22*upAxis[1],radial[2]-.22*radial[1]);
+        dorsalRings.push({center:p,radial,up:upAxis,radius,angle});
+      }
       for(let a=0;a<sides;a++) {
         const angle=2*Math.PI*a/sides,x=Math.cos(angle),up=Math.sin(angle);
         const axis=radial.map((v,k)=>v*x+upAxis[k]*up);
         const n=axis.map((v,k)=>(v-slope*tangent[k])/Math.hypot(1,slope));
-        const veinAngle=angle-crownAngle-Math.sign(side)*.30*Math.sin(4*t);
-        const reverseAngle=veinAngle-Math.PI+Math.sign(side)*(.25+.77*Math.sin(2.7*t));
-        const streak=ajax?0:bracken ? clamp(1-Math.abs(t-.885)*10)*Math.abs(up)**3 : dna.form==='plume'
-          ? Math.sin(Math.PI*clamp((t-.22)/.78))**.88*Math.max(
-            Math.exp(-19*(1-Math.cos(veinAngle))),.86*Math.exp(-13*(1-Math.cos(reverseAngle))))
-          : clamp(1-Math.abs(t-.77)*6.2)*
-          (dna.form==='filament'?1:Math.max(0,x*side+.38*up)**3);
-        const tip=mix(dna.coat,dna.bib,plumeColor*(rivergale?.055+.14*(.5+.5*up)*t:.10+.25*(.5+.5*up)*t));
-        const pigment=pandan?mix(tip,dark,.96*clamp((t-.59)/.22)):mix(tip,dna.lumen,plumeColor*clamp(streak)*(dna.form==='brace'?.12:rivergale?.57:.72));
+        const streak=ajax||rivergale?0:bracken ? clamp(1-Math.abs(t-.885)*10)*Math.abs(up)**3
+          : clamp(1-Math.abs(t-.77)*6.2)*(dna.form==='filament'?1:Math.max(0,x*side+.38*up)**3);
+        const tip=rivergale?dna.coat:mix(dna.coat,dna.bib,.10+.25*(.5+.5*up)*t);
+        const pigment=pandan?mix(tip,dark,.96*clamp((t-.59)/.22)):mix(tip,dna.lumen,clamp(streak)*(dna.form==='brace'?.12:.72));
         const depth=pandan && up<0 ? 1-.39*up*up*Math.sin(Math.PI*t)**.5 : 1;
         vertex(p.map((v,k)=>v+axis[k]*radius*depth*(plume?1+.06*Math.cos(3*angle+t*4):1)),n,
           [1-w-anchored,w,anchored,0],[31,joint,dockBone,0],ajax?dna.coat:pigment,rivergale?PLUME_SKIN:streak>.6 && dna.form!=='brace'?.5:1);
@@ -530,7 +527,7 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
     }
     // Bracken's soft shaft ends where the first scales cover the skin.
     if(furred && !ajax) coatPatches.push({
-      start:coatStart,end:bracken?coatStart+21*sides*6:indices.length,tail:true,tangents,sides
+      start:coatStart,end:bracken?coatStart+21*sides*6:indices.length,tail:true,tangents,sides,dorsalRings
     });
     if(ajax) {
       // Overlapping tapered locks share one dock and its skin weights.
@@ -617,7 +614,8 @@ export function tarnidMesh(model,parts,read,dna,jawJoint) {
         contactIndices.push(prev+a,next+a,prev+j,prev+j,next+a,next+j);
       }
     }
-    if(dna.form==='plume'||dna.form==='brush') {
+    if(rivergale) addPlumeGuardHairs(dorsalRings,side,tail,dna,vertex,indices,groom);
+    if(dna.form==='brush') {
       // Overlapping locks break up the outer edge and carry the grain toward
       // each tip. Positions past the root follow the individual tail joint.
       for(let layer=0;layer<5;layer++) for(const edge of [-1,1]) {

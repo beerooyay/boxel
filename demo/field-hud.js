@@ -71,27 +71,24 @@ function surveyChart(heightAt, roofAt, ready) {
   requestAnimationFrame(sample);
 }
 
-// World north is -z and east is +x. Keep the active waypoint on the
-// twelve o'clock radius. At the centre, keep the last well-defined bearing.
+// The player looks along (sin(yaw), -cos(yaw)). Rotate the world under a
+// fixed arrow so moving the camera also turns the chart while standing still.
 function createChart(canvas, heightAt, roofAt) {
   const ctx = canvas.getContext('2d'), size = canvas.width, half = size / 2;
   const scale = size / 80;
-  let atlas, started = false, lastX = Infinity, lastZ = Infinity, lastYaw = Infinity, lastTarget, bearing = 0;
+  let atlas, started = false, lastX = Infinity, lastZ = Infinity, lastYaw = Infinity, lastTarget;
   return (x, z, yaw, target) => {
     if (!ctx) return;
     if (!started) {
       started = true;
       surveyChart(heightAt, roofAt, image => { atlas = image; lastX = Infinity; });
     }
-    if (Math.abs(lastX - x) + Math.abs(lastZ - z) < .16 && Math.abs(lastYaw - yaw) < .02 && target === lastTarget) return;
+    if (Math.abs(lastX - x) + Math.abs(lastZ - z) < .16 && yaw === lastYaw && target === lastTarget) return;
     lastX = x; lastZ = z; lastYaw = yaw; lastTarget = target;
-    const distance = target ? Math.hypot(target[0] - x, target[1] - z) : 0;
-    if (!target) bearing = yaw;
-    else if (distance > .6) bearing = Math.atan2(target[0] - x, z - target[1]);
 
     ctx.fillStyle = '#1b222b'; ctx.fillRect(0, 0, size, size);
     ctx.save(); ctx.translate(half, half);
-    ctx.save(); ctx.rotate(-bearing);
+    ctx.save(); ctx.rotate(-yaw);
     if (atlas) ctx.drawImage(atlas, -(x + WORLD_HALF) * scale, -(z + WORLD_HALF) * scale, WORLD_HALF * 2 * scale, WORLD_HALF * 2 * scale);
     for (const {point} of fieldSites) {
       const dx=(point[0]-x)*scale, dz=(point[1]-z)*scale;
@@ -103,22 +100,25 @@ function createChart(canvas, heightAt, roofAt) {
 
     ctx.beginPath(); ctx.arc(0, 0, half - 5, 0, Math.PI * 2); ctx.strokeStyle = '#a8dce96b'; ctx.lineWidth = 1; ctx.stroke();
     for (let i = 0; i < 24; i++) {
-      ctx.save(); ctx.rotate(i * Math.PI / 12 - bearing); ctx.beginPath(); ctx.moveTo(0, 5 - half); ctx.lineTo(0, (i % 6 === 0 ? 12 : 8) - half);
+      ctx.save(); ctx.rotate(i * Math.PI / 12 - yaw); ctx.beginPath(); ctx.moveTo(0, 5 - half); ctx.lineTo(0, (i % 6 === 0 ? 12 : 8) - half);
       ctx.strokeStyle = i % 6 === 0 ? '#f4f6f8' : '#a8dce987'; ctx.stroke(); ctx.restore();
     }
     const northRadius = half - 15;
-    const nx = -Math.sin(bearing) * northRadius, ny = -Math.cos(bearing) * northRadius;
+    const nx = -Math.sin(yaw) * northRadius, ny = -Math.cos(yaw) * northRadius;
     ctx.font = 'bold 17px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.lineWidth = 3; ctx.strokeStyle = '#101318'; ctx.strokeText('N',nx,ny);
     ctx.fillStyle = '#f4f6f8'; ctx.fillText('N',nx,ny);
 
     if (target) {
-      ctx.save(); ctx.translate(0,-Math.min(distance*scale, half-29)); ctx.rotate(Math.PI/4);
+      const dx = target[0] - x, dz = target[1] - z;
+      const relativeBearing = Math.atan2(dx, -dz) - yaw;
+      const radius = Math.min(Math.hypot(dx, dz) * scale, half - 29);
+      ctx.save(); ctx.translate(Math.sin(relativeBearing) * radius, -Math.cos(relativeBearing) * radius); ctx.rotate(Math.PI/4);
       ctx.fillStyle = '#101318'; ctx.fillRect(-6,-6,12,12);
       ctx.strokeStyle = '#a8dce9'; ctx.lineWidth = 2; ctx.strokeRect(-6,-6,12,12);
       ctx.fillStyle = '#a8dce9'; ctx.fillRect(-2,-2,4,4); ctx.restore();
     }
-    ctx.rotate(yaw-bearing); ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(8, 8); ctx.lineTo(0, 5); ctx.lineTo(-8, 8); ctx.closePath();
+    ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(8, 8); ctx.lineTo(0, 5); ctx.lineTo(-8, 8); ctx.closePath();
     ctx.fillStyle = '#f4f6f8'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#101318'; ctx.stroke();
     ctx.restore();
   };

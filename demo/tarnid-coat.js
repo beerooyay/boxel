@@ -125,7 +125,7 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
     const neck=Math.exp(-((y+17.1)**2)/19)*saturate((z-10)/4);
     return [leg,neck];
   }
-  for (const {start,end,tail,tangents,sides,ear} of patches) {
+  for (const {start,end,tail,tangents,sides,dorsalRings,ear} of patches) {
     const pandanBody=Boolean(pandan) && !tail;
     for (let tri=start; tri<end; tri+=3) {
       const ids=indices.slice(tri,tri+3);
@@ -162,12 +162,20 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
         // Both sides lie towards the belly. At the tail, follow its actual
         // centreline, including the turn down into Bracken's hanging pod.
         const lockWave=Math.sin(.53*y+.69*z+.32*Math.abs(x)+dna.phase);
-        let lay;
+        let lay, tailAlong, dorsalAngle;
         if(tail) {
-          const next=ids.reduce((s,id,i)=>s+bary[i]*groom[3*id+2]/255,0);
-          const blend=saturate(next*(tangents.length-1)-ring);
+          tailAlong=sample(groom,3,2)/255;
+          const blend=saturate(tailAlong*(tangents.length-1)-ring);
           lay=tangents[ring].map((v,k)=>v+(tangents[ring+1][k]-v)*blend);
-          if(form==='plume') lay[0]+=.48*normal[0]*(1-rootWeight)**3;
+          if(dorsalRings) {
+            const crown=dorsalRings[ring].angle+(dorsalRings[ring+1].angle-dorsalRings[ring].angle)*blend;
+            const angle=Math.atan2(sample(groom,3,1)-127,sample(groom,3,0)-127)-crown;
+            dorsalAngle=Math.atan2(Math.sin(angle),Math.cos(angle));
+            // Part the hair at the crest and comb it back and out on either side.
+            const across=cross(normal,lay), splay=.68*Math.sin(dorsalAngle*1.9)*saturate(1-Math.abs(dorsalAngle)/1.35);
+            lay=lay.map((v,k)=>v+splay*across[k]);
+            lay[0]+=.48*normal[0]*(1-rootWeight)**3;
+          }
         } else {
           const mantleFall=pandanBody?1.05*saturate(.35+.6*normal[0]*Math.sign(x)):0;
           const fall=mantleFall+1.65*ruff+2.55*lowerLimb+2.8*bib+2.0*leg+.47*neck;
@@ -205,6 +213,22 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
         const tipping=exposed*(.035+.36*variation**5)*(.65+.35*lockWave);
         const shaftColor=color.map((c,k)=>c+(coat.tipping[k]-c)*tipping*.40);
         const tipColor=color.map((c,k)=>c+(coat.tipping[k]-c)*tipping);
+        if(dorsalRings && Math.abs(dorsalAngle)<1.23) {
+          const part=Math.abs(dorsalAngle+.11*Math.sin(8*tailAlong+dna.phase));
+          const band=Math.sin(Math.PI*saturate((tailAlong-.21)/.74))**1.3;
+          const ice=Math.exp(-7*part*part), flax=Math.exp(-9*(part-.62)**2);
+          const blue=ice>.81*flax, density=(blue?ice:flax)*band;
+          // Separate pigmented guard hairs emerge from charcoal follicles.
+          // Even through a bright lock, dark hairs show between the light ends.
+          if(variation>1-(blue?.83:.77)*density) {
+            const gain=(blue?.68:.64)*density*(.84+.16*lockWave);
+            for(let k=0;k<3;k++) {
+              const shade=blue?.86*dna.lumen[k]+.14*dna.bib[k]:dna.bib[k];
+              shaftColor[k]+=(shade-shaftColor[k])*gain;
+              tipColor[k]+=(shade-tipColor[k])*gain*.68;
+            }
+          }
+        }
         const influence=new Map();
         ids.forEach((id,i)=>{
           for(let k=4*id;k<4*id+4;k++) if(weights[k]) influence.set(joints[k],(influence.get(joints[k])||0)+weights[k]*bary[i]);
@@ -214,9 +238,24 @@ export function addTarnidCoat(values, indices, patches, dna, vertex, groom, pand
         while(bones.length<4) bones.push([0,0]);
         const w=bones.map(b=>b[1]/sum), j=bones.map(b=>b[0]);
         const phase=Math.round(255*variation);
+        let alongPlume;
+        if(dorsalRings) {
+          // A wet plume folds and narrows. Its longer guard-hair tips must
+          // follow the skin farther down the shaft than their follicles do.
+          const delta=dorsalRings[ring+1].center.map((v,k)=>v-dorsalRings[ring].center[k]);
+          const arc=(dorsalRings.length-1)*delta.reduce((sum,v)=>sum+v*v,0);
+          alongPlume=length*delta.reduce((sum,v,k)=>sum+v*direction[k],0)/arc;
+        }
         function tuft(d,s,h,u,tint,surfaceNormal=normal) {
           const p=root.map((v,k)=>v+length*(d*direction[k]+h*normal[k])+s*width*side[k]);
-          const id=vertex(p,surfaceNormal,w,j,tint,tail && form==='plume'?PLUME_HAIR:GUARD_HAIR);
+          let skinWeights=w, skinJoints=j;
+          if(dorsalRings) {
+            const end=saturate(tailAlong+d*alongPlume);
+            const distal=saturate(1-rootWeight+end*end*(3-2*end)-tailAlong*tailAlong*(3-2*tailAlong));
+            skinWeights=[1-distal,distal,0,0];
+            skinJoints=[31,joints[4*ids[0]+1],0,0];
+          }
+          const id=vertex(p,surfaceNormal,skinWeights,skinJoints,tint,dorsalRings?PLUME_HAIR:GUARD_HAIR);
           groom[3*id]=Math.round(255*u);
           groom[3*id+1]=Math.round(255*d);
           groom[3*id+2]=phase;

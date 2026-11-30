@@ -1,5 +1,5 @@
 import { tarnidMesh } from './tarnids.js';
-import { softenCoatNormals, fibreTexture, GUARD_HAIR, UNDERCOAT, LONG_HAIR, CORNEA, PLUME_HAIR, PLUME_SKIN } from './tarnid-coat.js';
+import { softenCoatNormals, fibreTexture, GUARD_HAIR, UNDERCOAT, LONG_HAIR, CORNEA, PLUME_HAIR } from './tarnid-coat.js';
 // The Quaternius pack uses one skin per animal and flat-colour materials.
 const component = { 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const width = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
@@ -235,9 +235,8 @@ void main() {
     float glint=pow(max(0.,1.-along*along),12.);
     color+=(.010+.038*pigment)*uSunCol*sun*glint*(1.-uNight);
   }
-  if(plumeHair || abs(vCoat-${PLUME_SKIN})<.001) {
-    // Only aqua-pigmented fibres transmit lumen. Khaki tips and charcoal
-    // underfur remain lit by the sky, even on the camera-facing side.
+  if(plumeHair) {
+    // Local emission follows the pigment of the guard hair itself.
     float aqua=max(0.,min(pigment.g-pigment.r,pigment.b-pigment.r)-.024);
     color+=vec3(.21,.84,1.)*aqua*(.56+1.38*uNight);
   }
