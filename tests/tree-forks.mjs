@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { forestStands, highCanopyMesh, treeFieldMask, treeFieldTiles } from '../demo/high-canopy.js';
+import { walkingCorridor, walkingClearance, lowCanopyRadii } from '../demo/trail-clearance.js';
 import { FieldTexture } from '../demo/field-texture.js';
 import { barkTile } from '../demo/surface-texture.js';
 
@@ -130,4 +131,17 @@ test('a canopy draw can omit a field only when every root has zero bilinear cont
       }
     }
   }
+});
+
+test('low boughs block a tread at their own height, including on a raised crest', () => {
+  const mesh={
+    position:Float32Array.of(0,0,0, .1,.18,0, .1,.21,.05, 1,.65,0, .1,.80,0, 1,.85,.10),
+    index:Uint16Array.of(0,1,2,3,4,5), nearCount:6, radius:1.01,
+  };
+  const low=lowCanopyRadii(mesh), walk=[[-5,0],[5,0]], land=walkingCorridor([walk],[]), arch=walkingCorridor([],walk);
+  const height=(_x,_z,crest)=>crest?9:0;
+  assert.ok(walkingClearance(land,height,0,0,4.1,4,1,mesh,low)<1);
+  assert.ok(walkingClearance(land,height,0,0,4.1,9,1,mesh,low)>1);
+  assert.equal(walkingClearance(land,height,0,9,4.1,4,1,mesh,low),Infinity);
+  assert.ok(walkingClearance(arch,height,0,9,4.1,4,1,mesh,low)<1);
 });

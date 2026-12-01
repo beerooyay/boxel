@@ -1,8 +1,8 @@
 // These are ground locations, so the terrain, the player and the map share coordinates.
-import { spring, summit } from './landmarks.js';
+import { spring, summit, trailDistance } from './landmarks.js';
 import { lakeOutlets, outletPoint } from './lake-outlets.js';
 
-const rings = { id:'rings', name:'Amber Ring', point:[15,43], radius:12, cue:'Throw at the three amber stones' };
+const rings = { id:'rings', name:'Drumcap Hollow', point:[15,43], radius:12, cue:'Throw at the three drumcaps' };
 const lanterns = { id:'lanterns', name:'Lantern Grove', point:[-35,54], radius:13, cue:'Gather three blue lantern caps' };
 export const fieldSites = [rings, lanterns,
   { id:'spring', name:'Glass Spring', point:[spring.x,spring.z], radius:12, cue:'Swim in the headwater pool' },
@@ -18,19 +18,56 @@ export function clearingAt(x,z,padding=0) {
   return x < -25+padding && z>48-padding && caps.some(([cx,cz])=>Math.hypot(x-cx,z-cz)<1.55+padding);
 }
 
+// Keep the centre of the meadow open. Spores settle in two arcs around it.
+export const drumcapBeds=[];
+for(const [cx,cz,phase] of [[12,43,.4],[29,55,1.7]]) {
+  for(let i=0;i<32;i++) {
+    const angle=i*2.39996+phase, r=.97*Math.sqrt(i);
+    const x=cx+1.32*r*Math.cos(angle), z=cz+r*Math.sin(angle);
+    const scale=i===0?5.4+phase : i%9===0?1.5+.25*phase : .16+.62*(.5+.5*Math.sin(i*7.21+phase));
+    if(trailDistance(x,z)<.75+.48*scale || amberStones.some(([a,b])=>Math.hypot(x-a,z-b)<.95+.38*scale)) continue;
+    drumcapBeds.push({x,z,scale});
+  }
+}
 export function fieldActivities(heightAt, gathered, save) {
   const capsMask = 7;
   let picked = (Number(gathered) || 0) & capsMask, hits = 0;
   let wave=null, response=0;
   const items=[...amberStones,...caps].map(([x,z],i)=>({x,z,y:heightAt(x,z),index:i,cap:i>=amberStones.length}));
   const colonies=items.filter(item=>item.cap);
+  for(const site of drumcapBeds) items.push({...site,index:items.length,y:heightAt(site.x,site.z)});
+  const links=items.map(a=>items.filter(b=>b!==a && !a.cap && !b.cap && Math.hypot(b.x-a.x,b.z-a.z)<4.2));
+  const light=new Float32Array(72), arrival=new Float64Array(items.length).fill(-Infinity);
+  const fronts=new Float32Array(4*light.length);
+  for(const item of items) fronts[4*item.index]=-1;
+  const touching=new Set();
+  let clock=0;
+  function pulse(root,player) {
+    if(clock-arrival[root.index]<2.4) return;
+    // Earliest arrival along neighbouring stems. Each cap flashes once per wave.
+    const pending=[{node:root,time:clock,from:player}], seen=new Set();
+    while(pending.length) {
+      pending.sort((a,b)=>b.time-a.time);
+      const {node,time,from}=pending.pop();
+      if(seen.has(node.index)) continue;
+      seen.add(node.index);
+      arrival[node.index]=time;
+      const dx=node.x-from.x, dz=node.z-from.z, distance=Math.hypot(dx,dz);
+      const offset=4*node.index;
+      fronts[offset+1]=distance>.001 ? dx/distance : 1;
+      fronts[offset+2]=distance>.001 ? dz/distance : 0;
+      fronts[offset+3]=Math.min(1.8,.65+.17*(node.scale??1));
+      for(const peer of links[node.index]) if(!seen.has(peer.index))
+        pending.push({node:peer,from:node,time:time+.07+.14*Math.hypot(node.x-peer.x,node.z-peer.z)});
+    }
+  }
   const count=mask=>(mask&1)+((mask>>1)&1)+((mask>>2)&1);
   function visit(x,y,z) {
     if (Math.hypot(x-15,z-43) <= rings.radius) {
-      let cue=`Throw at amber stones · ${count(hits)}/3`;
+      let cue=`Throw at drumcaps · ${count(hits)}/3`;
       if (response>0) cue='Caught by the pulse · try again';
       else if (hits===7) cue='All three hit · leave to reset';
-      else if (wave) cue=`Jump the amber pulse · ${count(hits)}/3`;
+      else if (wave) cue=`Jump the spore pulse · ${count(hits)}/3`;
       return {...rings,cue};
     }
     hits=0; wave=null; response=0;
@@ -62,6 +99,18 @@ export function fieldActivities(heightAt, gathered, save) {
     return false;
   }
   function advance(dt,player) {
+    clock+=dt;
+    for(const item of items) {
+      if(item.cap) continue;
+      const scale=item.scale??1, radius=.36*scale+.55;
+      const inside=Math.abs(player.x-item.x)<radius && Math.hypot(player.x-item.x,player.z-item.z)<radius &&
+        player.y>item.y-.5 && player.y<item.y+1.5*scale+.45;
+      if(inside && !touching.has(item.index)) pulse(item,player);
+      if(inside) touching.add(item.index); else touching.delete(item.index);
+      const age=clock-arrival[item.index];
+      fronts[4*item.index]=age>=0 && age<2.4 ? age : -1;
+      light[item.index]=age>=0 && age<1.8 ? Math.min(1,age/.14)*Math.exp(-1.8*age)*(1-age/1.8) : 0;
+    }
     response=Math.max(0,response-dt);
     if(!wave) return;
     const previous=wave.radius;
@@ -73,29 +122,50 @@ export function fieldActivities(heightAt, gathered, save) {
       hits=0; wave=null; response=1.5;
     } else if(wave.radius>7.2) wave=null;
   }
-  return {items,visit,hit,advance,get wave(){return wave},get hits(){return hits},get picked(){return picked}};
+  return {items,light,fronts,visit,hit,advance,get wave(){return wave},get hits(){return hits},get picked(){return picked}};
 }
 
-// Build each landmark in place. Stone targets have a basalt foot and a split
-// amber crown. Each forage item is a colony of three fluted, gilled caps.
+// Practice drumcaps have a broad rust-coloured dome above a fluted stalk.
 export function fieldSpecimens(items) {
-  const pos=[], material=[];
+  const pos=[], material=[], pattern=[], normals=[];
   function stack(item,offsetX,offsetZ,steps,profile,angle) {
+    const shared=new Map(), corners=[];
     let previous, previousTissue;
     for(const [h,r,lean,tissue] of profile) {
       const ring=Array.from({length:steps},(_,i)=>{
         const a=i*2*Math.PI/steps+angle;
         const w=r*(1+.09*Math.sin(3*a+item.index));
-        return [item.x+offsetX+lean+Math.cos(a)*w,item.y+h,item.z+offsetZ+Math.sin(a)*w*.82];
+        const scale=item.scale??1;
+        const lip=item.cap?0:Math.min(1,r/scale)*Math.max(0,Math.min(1,(h/scale-.9)*6));
+        const scallop=lip*(.036*Math.sin(a*5+item.index)+.016*Math.sin(a*9-.8*item.index));
+        return [item.x+offsetX+lean+Math.cos(a)*w,item.y+h+scale*scallop,item.z+offsetZ+Math.sin(a)*w*.82];
       });
       if(previous) for(let i=0;i<steps;i++){
         const next=(i+1)%steps;
         for(const [vertex,value] of [[previous[i],previousTissue],[ring[i],tissue],[previous[next],previousTissue],
           [previous[next],previousTissue],[ring[i],tissue],[ring[next],tissue]]){
+          const scale=item.scale??1;
+          pattern.push((vertex[0]-item.x-offsetX)/scale,(vertex[2]-item.z-offsetZ)/scale,(vertex[1]-item.y)/scale);
+          corners.push(vertex);
           pos.push(...vertex);material.push(item.index,value);
         }
       }
       previous=ring; previousTissue=tissue;
+    }
+    // Share area-weighted normals across each ring and its wraparound seam.
+    for(let j=0;j<corners.length;j+=3) {
+      const [a,b,c]=corners.slice(j,j+3);
+      const x=b[0]-a[0], y=b[1]-a[1], z=b[2]-a[2];
+      const u=c[0]-a[0], v=c[1]-a[1], w=c[2]-a[2];
+      for(const corner of [a,b,c]) {
+        const sum=shared.get(corner)??[0,0,0];
+        sum[0]+=y*w-z*v; sum[1]+=z*u-x*w; sum[2]+=x*v-y*u;
+        shared.set(corner,sum);
+      }
+    }
+    for(const corner of corners) {
+      const [x,y,z]=shared.get(corner), k=127/(Math.hypot(x,y,z)||1);
+      normals.push(Math.round(x*k),Math.round(y*k),Math.round(z*k));
     }
   }
   for(const item of items){
@@ -106,10 +176,11 @@ export function fieldSpecimens(items) {
         stack(item,ox,oz,14,form.map(([h,r,l,c])=>[h*k,r*k,l*k,c]),.24*item.index);
       }
     }else{
-      stack(item,0,0,8,[[-.28,.71,0,0],[.2,.65,.04,0],[.83,.39,.08,.08],
-        [1.16,.36,.11,.28],[1.55,.31,.16,1],[1.86,0,.23,.7]],item.index*.81);
-      stack(item,-.36,.12,6,[[-.22,.31,0,0],[.42,.24,-.06,.1],[.85,.17,-.12,.72],[1.07,0,-.15,1]],.51);
+      const scale=item.scale??1, breadth=item.index<6?1:.87+.28*Math.sin(item.index*2.4);
+      stack(item,0,0,scale>3?48:24,[[-.18,.42,0,.12],[.13,.35,.01,.24],[.73,.20,.04,.32],
+        [1.09,.24,.06,.24],[1.02,.54,.08,.45],[1.12,.68,.08,.58],[1.28,.62,.08,.92],
+        [1.42,.42,.08,1],[1.47,.20,.08,.88],[1.48,0,.08,.8]].map(([h,r,l,t])=>[h*scale,r*breadth*scale,l*scale,t]),item.index*.81);
     }
   }
-  return {pos:new Float32Array(pos),material:new Float32Array(material)};
+  return {normals:new Int8Array(normals),pattern:new Float32Array(pattern),pos:new Float32Array(pos),material:new Float32Array(material)};
 }

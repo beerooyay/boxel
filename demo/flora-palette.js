@@ -68,7 +68,7 @@ vec4 meadowStand(vec2 p){
 
 // Linear reflectance and local tone at one-metre posts. The blades, litter and
 // nocturnal glow sample the same stand from either side of a tile boundary.
-export function writeMeadowColour(bytes, offset, variation, shade, water, dry, rose) {
+export function writeMeadowColour(bytes, offset, variation, shade, water, dry, rose, gold=0) {
   for (let c=0; c<3; c++) {
     const leaf = pigment.LEAF[c], newGrowth = pigment.NEW_GROWTH[c];
     let value = leaf + (newGrowth-leaf)*(0.33 + 0.42*variation);
@@ -76,6 +76,7 @@ export function writeMeadowColour(bytes, offset, variation, shade, water, dry, r
     value += (pigment.SEDGE[c]-value)*water*0.79;
     value += (pigment.STRAW[c]-value)*dry*0.77;
     value += (pigment.PRAIRIE_ROSE[c]-value)*rose;
+    value += (pigment.GOLD[c]-value)*gold;
     bytes[offset+c] = Math.round(255*value*(0.89+0.11*variation));
   }
   bytes[offset+3] = Math.round(255*variation);

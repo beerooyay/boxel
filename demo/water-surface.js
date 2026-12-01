@@ -75,8 +75,7 @@ export function createWaterSurface(grid, bedAt) {
       j = Math.floor((z - z0) / step);
     return i >= 0 && j >= 0 && i < width && j < height ? lookup[j * width + i] : 0;
   }
-  function touch(x, z, strength, emission = 0) {
-    const source = locate(x, z);
+  function touch(x, z, strength, emission = 0, source = locate(x,z)) {
     if (!source) return false;
     const radius = Math.max(0.3, Math.min(0.52, 0.3 + 0.11 * Math.abs(strength)));
     const minI = Math.max(0, Math.floor((x - x0 - radius) / step));
@@ -96,6 +95,24 @@ export function createWaterSurface(grid, bedAt) {
         active[(j >> 4) * tileCols + (i >> 4)] |= emission > 0 ? 3 : 1;
       }
     return true;
+  }
+  // A paw can enter the wet fraction of a boundary cell whose centre is dry.
+  // Keep the impact centred on the sole and deposit only on the nearby wet reach.
+  function touchShore(x,z,level,strength,emission) {
+    let source=locate(x,z);
+    if (!source || Math.abs(levels[source]-level)>=.35) {
+      source=0;
+      const col=Math.floor((x-x0)/step), row=Math.floor((z-z0)/step);
+      let closest=step*step;
+      for(let j=Math.max(0,row-1);j<=Math.min(height-1,row+1);j++)
+        for(let i=Math.max(0,col-1);i<=Math.min(width-1,col+1);i++) {
+          const cell=lookup[j*width+i];
+          if(!cell || Math.abs(levels[cell]-level)>=.35) continue;
+          const d=(x0+(i+.5)*step-x)**2+(z0+(j+.5)*step-z)**2;
+          if(d<=closest){closest=d;source=cell;}
+        }
+    }
+    return touch(x,z,strength,emission,source);
   }
   // A moving chest presses water down and out. Apply the discrete Laplacian of
   // its pressure footprint: every push down is balanced by a push into wet
@@ -288,7 +305,7 @@ export function createWaterSurface(grid, bedAt) {
     currentLayer = 1;
   }
   return {
-    touch,
+    touch, touchShore,
     swim,
     pressure,
     contactAt,

@@ -1,10 +1,12 @@
 import { aquaticMeadow, aquaticVertex, aquaticFragment } from './aquatic-meadow.js';
 import { createWaterfall, crestGLSL, fallsBounds, landingAt, lipZ, plungeGLSL, swimmerWaterlineGLSL } from './waterfall.js';
 import { basinGrid, createWaterSurface, waterTexture, waterSurfaceGLSL } from './water-surface.js';
+import { createPawContacts, createPawTracks, pawImpulse } from './paw-tracks.js';
+import { pawToeCount } from './tarnid-limbs.js';
 import { createSwimWake, swimmerWakeGLSL } from './swim-wake.js';
 import { advanceFlight, jumpDuration, requestJump, steerFox } from './fox-motion.js';
 import { foxController } from './gamepad.js';
-import { amberStones, clearingAt, fieldActivities, fieldSpecimens } from './field-sites.js';
+import { drumcapBeds, amberStones, clearingAt, fieldActivities, fieldSpecimens } from './field-sites.js';
 import { createFieldHud } from './field-hud.js';
 import { bladeStateGLSL, solveGLSL, stampGLSL, knotsFragment, stampFragment, createBladeContact } from './blade-contact.js';
 import { contactVolume, contactGLSL } from './fox-contact.js';
@@ -24,14 +26,16 @@ import { FieldTexture } from './field-texture.js';
 import { bakeMeadow, MEADOW_TILE, BLADE_HEIGHT_RANGE, CLUMP, clumpGLSL, meadowLodGLSL, SISTER_ONE, SISTER_TWO, GrassPulses, grassPulseGLSL } from './meadow.js';
 import { BrushField } from './brush.js';
 import { waterBounds } from './water-view.js';
+import { walkingCorridor, walkingClearance, lowCanopyRadii } from './trail-clearance.js';
 import { stoneBed, stoneDrop, stoneSpacing } from './stone-bed.js';
+import { mountainPatches, visibleMountainRuns } from './mountain-patches.js';
 import { coarsePatch } from './terrain-lod.js';
 import { matureHeight, matureTrunkScale, forestStands, highCanopySites, treeFieldMask, treeFieldTiles } from './high-canopy.js';
 import { createSailwings } from './fauna.js';
 import { cloudSky, createClouds } from './clouds.js?tablet=2';
 import { bakeCanopy, valleyAir, canopyShelter } from './atmosphere.js';
 import { createAudio } from './audio.js';
-import { bakeGroundLight, groundLight, localAirReach, mistFragment, shaftAngle, viewRay } from './valley-light.js';
+import { bakeGroundLight, groundLight, localAirReach, mistFragment, viewRay } from './valley-light.js';
 import { cameraJitter, depthRange, historyColor, temporalFragment } from './temporal.js';
 import { animalShade, createAnimalShadow, createShadows } from './shadows.js';
 // Tarn: sixteen acres of lake shore and highlands on Tarn, under a ringed giant.
@@ -44,8 +48,9 @@ import { animalShade, createAnimalShadow, createShadows } from './shadows.js';
 // that can still matter exist. The renderer sees the map through one R8 texture per field and
 // re-uploads exactly the blocks the engine holds, clearing the ones it lets go.
 
+import { scenicBeds, riverPlants } from './river-scenery.js';
 import { lakeOutlets, outletAt, outletPoint } from './lake-outlets.js';
-import { WORLD_HALF, VALLEY_HALF, archCrestOffset, archLookout, archPoint, archStrike, hollowArch, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverCurrent, waterLevel } from './landmarks.js';
+import { WORLD_HALF, VALLEY_HALF, groundTrails, crestWalk, meadowDistance, archCrestOffset, archLookout, archPoint, archStrike, hollowArch, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverCurrent, waterLevel } from './landmarks.js';
 import { createRidgeArch } from './ridge-landmark.js';
 import { companionWorlds, oceanAtlasFragment, skyBodies } from './worlds.js';
 import { load } from '../ffi/boxel.js';
@@ -57,6 +62,8 @@ const BOXEL = 0, DENSE = 1;
 const MODE_NAME = { 0: 'boxel', 1: 'dense' };
 const qs = new URLSearchParams(location.search);
 const TEST = qs.has('test');
+const preferReconstruction = !TEST && qs.has('reconstruct');
+let reconstruct = preferReconstruction;
 const GRASS_LAB = !TEST && qs.has('grass-lab');
 const PLOT = { x: 15, z: 42, half: 5 };
 const plotDistance = (x, z) => Math.max(Math.abs(x-PLOT.x), Math.abs(z-PLOT.z));
@@ -173,6 +180,18 @@ function normalAt(x, z, e = 0.15) {
 function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
 
 // ---------------------------------------------------------------- the field engine: boxel, Rust compiled to wasm
+// Surface events share a location. Each material response retains its own clock
+// and diffusion tolerance, and renderers can read just the channels they use.
+class TerrainState {
+  constructor(glow, moisture, wear) {
+    Object.assign(this, { glow, moisture, wear, layers: [glow, moisture, wear] });
+  }
+  contact(x, z, { glow = 0, moisture = 0, wear = 0 }) {
+    if (glow > 0) this.glow.contact(x, z, glow);
+    if (moisture > 0) this.moisture.contact(x, z, moisture);
+    if (wear > 0) this.wear.deposit(x, z, 0, wear);
+  }
+}
 const TOLERANCE = 1 / 255;
 const SPECS = {
   glow: { spread: 3 / 60, fade: 0.45 / 60, hz: 60, events: 1024 },
@@ -312,7 +331,10 @@ const depthSamples = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.DEPTH_COM
 const commonSamples = colorSamples.filter(n => n > 1 && n <= 4 && depthSamples.includes(n));
 const lightSamples = touch ? 0 : Math.max(0, ...commonSamples.filter(n => n <= 2));
 const preferredSamples = touch ? 0 : GRASS_LAB && lightSamples ? lightSamples : Math.max(0, ...commonSamples);
-let sceneSamples = preferredSamples;
+// Two coverage samples preserve thin leaf edges while reconstruction handles
+// the output pixels. Keep the preferred supported count if 2x is unavailable.
+const reconstructionSamples = lightSamples || preferredSamples;
+let sceneSamples = preferReconstruction ? reconstructionSamples : preferredSamples;
 
 // ---------------------------------------------------------------- shaders
 const HEAD = `#version 300 es
@@ -2107,19 +2129,24 @@ const WATERP = program(waterVertex, waterFragment);
 const WAKE_WATER = program(waterVertex, '#define SWIM_WAKE\n' + swimmerWakeGLSL + waterFragment);
 
 const SPECIMEN = GRASS_LAB || TEST ? null : program(WORLD_VS + `
-in vec3 aPos; in vec2 aMaterial; uniform int uPicked;
+in vec3 aPos; in vec2 aMaterial; in vec3 aPattern, aFleshNormal; out vec3 vFleshNormal; out vec3 vPattern; flat out vec4 vFront; uniform vec4 uFront[72]; uniform int uPicked;
 out vec3 vWP; out float vTissue; flat out int vItem;
 void main(){
-  vWP=aPos; vItem=int(aMaterial.x); vTissue=aMaterial.y;
-  bool picked=vItem>=3 && (uPicked & (1<<max(0,vItem-3)))!=0;
+  vWP=aPos; vFleshNormal=aFleshNormal; vPattern=aPattern; vItem=int(aMaterial.x); vFront=uFront[vItem]; vTissue=aMaterial.y;
+  bool picked=vItem>=3 && vItem<6 && (uPicked & (1<<max(0,vItem-3)))!=0;
   gl_Position=picked ? vec4(2.,2.,2.,1.) : project(aPos);
-}`, `in vec3 vWP; in float vTissue; flat in int vItem; uniform int uHits; uniform float uClip; out vec4 o;
+}`, `in vec3 vWP; in float vTissue; flat in int vItem; in vec3 vPattern, vFleshNormal; flat in vec4 vFront; uniform int uHits; uniform float uClip; out vec4 o;
 void main(){
   if(vWP.y<uClip) discard;
   vec3 n=normalize(cross(dFdx(vWP),dFdy(vWP)));
   if(dot(n,uCam-vWP)<0.) n=-n;
-  bool cap=vItem>=3, spent=!cap && (uHits & (1<<vItem))!=0;
-  vec3 pigment=cap ? vec3(.13,.71,.78) : vec3(.95,.43,.09);
+  bool cap=vItem>=3 && vItem<6, spent=vItem<3 && (uHits & (1<<vItem))!=0;
+  if(!cap && dot(vFleshNormal,vFleshNormal)>.001) {
+    vec3 soft=normalize(vFleshNormal);
+    if(dot(soft,n)<0.) soft=-soft;
+    n=normalize(mix(n,soft,.85));
+  }
+  vec3 pigment=cap ? vec3(.13,.71,.78) : vec3(.46,.22,.085);
   if(spent) pigment=vec3(.19,.14,.095);
   vec2 grainUV=vec2(dot(vWP.xz,vec2(.78,.63)),vWP.y);
   float grain=vnoise(grainUV*8.)+.38*vnoise(grainUV*27.);
@@ -2128,7 +2155,46 @@ void main(){
   vec3 albedo=mix(vec3(.16,.145,.13),pigment,colour)*(.72+.30*grain);
   albedo*=1.-(cap?.11:.28)*veins;
   vec3 c=albedo*(ambient(n)*1.8+uSunCol*directLight(vWP)*max(dot(n,uSunDir),0.));
-  if(!spent) c+=pigment*colour*(.12+.56*uNight)*(.60+.40*veins);
+  if(cap && !spent) c+=pigment*colour*(.12+.56*uNight)*(.60+.40*veins);
+  if(!cap){
+    vec2 q=vPattern.xy-vec2(.08,0.);
+    float radius=length(q), seed=float(vItem);
+    float capSkin=smoothstep(.92,1.09,vPattern.z);
+    float fleck=vnoise(q*48.+seed);
+    float grainBand=sin(28.*radius+3.*grain+seed);
+    // A fine continuous fibre runs up the stem and fans out into the rim.
+    float fibrePhase=15.*atan(q.y,q.x+.00001)+2.*grain+1.5*vPattern.z;
+    float fibre=sin(fibrePhase)*(1.-smoothstep(.5,2.,fwidth(fibrePhase)));
+    c*=1.+mix(.075,.025,capSkin)*fibre+capSkin*(.12*grainBand+.20*(fleck-.5));
+    if(capSkin>.01){
+      // Folds on the underside catch diffuse light even after the pulse fades.
+      float fold=sin(32.*atan(q.y,q.x)+.7*sin(12.*radius+seed));
+      float underside=smoothstep(.15,.75,-n.y)*smoothstep(.13,.33,radius);
+      c*=1.-.26*underside*(.5+.5*fold)*(1.-smoothstep(.35,1.6,fwidth(fold)));
+      // Trace a short distance beneath the opaque skin. The buried pattern
+      // shifts relative to the stationary freckles as the viewer moves.
+      vec3 view=normalize(uCam-vWP);
+      float thickness=mix(.057,.016,smoothstep(.16,.57,radius));
+      vec2 buried=q-thickness*view.xz/(.55+abs(dot(view,n)));
+      float r=length(buried), angle=atan(buried.y,buried.x);
+      float warp=.55*sin(3.*angle+7.*r+seed)+.38*sin(13.*r+seed);
+      float axis=(4.+mod(seed,3.))*angle+warp;
+      float depth=abs(sin(axis))*max(r,.09);
+      float branch=abs(sin(2.*axis+6.*r))*max(r,.09);
+      float tissue=exp(-depth*depth/.0011)+.43*exp(-branch*branch/.00038)*smoothstep(.23,.43,r);
+      float rim=smoothstep(.07,.22,r)*(1.-smoothstep(.58,.72,r));
+      float transmission=exp(-29.*thickness)*rim*capSkin;
+      // A local front enters from the previous stem, sweeps across the cap,
+      // then a weaker swell follows. A stationary animal lets the tissue rest.
+      float delay=vFront.w*(.55+.67*dot(buried,vFront.yz))+.15*r;
+      float t=vFront.x-delay;
+      float crest=exp(-38.*t*t)+.30*exp(-42.*(t-.44)*(t-.44));
+      float wave=vFront.x>=0. ? crest : 0.;
+      float tip=smoothstep(.38,.62,r)*smoothstep(.49,.79,fleck);
+      vec3 lumen=mix(mix(DUSK_ROSE,PRAIRIE_ROSE,.36)*vec3(1.,.52,.74),GOLD,tip*.8);
+      c+=lumen*tissue*transmission*(.02+.07*uNight+4.4*wave);
+    }
+  }
   c+=practiceLight(vWP.xz)*colour;
   o=vec4(tonemap(c),1.);
 }`);
@@ -2310,7 +2376,7 @@ function terrainFar() {
       packedNormals[k+3] = Math.round(32767*Math.max(-1,Math.min(1,bowl)));
     }
   }
-  return { pos, packedNormals, sectors, ...terrainPatches(pos, sectors, rings, true) };
+  return { pos, packedNormals, sectors, ...mountainPatches(pos, sectors, rings) };
 }
 function waterMesh(terrain) {
   const cols = 320, rows = 424, stride = cols + 1, tileCells = 16;
@@ -2529,7 +2595,7 @@ function scatter(near, fixed, meshes) {
     const reach = Math.max(sx, sz);
     // Keep the sightline from the rose meadow to the golden crown open.
     if (v === 2 && Math.hypot(x - 26, z - 44) < 3) return;
-    if (v !== 3 && (clearingAt(x,z,reach) || trailDistance(x,z) < 0.85+1.2*reach || inRestArea(x,z,reach))) return;
+    if (v !== 3 && (meadowDistance(x,z)<.92+reach/16 || clearingAt(x,z,reach) || trailDistance(x,z) < 0.85+1.2*reach || inRestArea(x,z,reach))) return;
     // A worn tread carries embedded grit. Leave ankle-high gravel in the verge.
     if (v===3 && sy>.065 && trailDistance(x,z)<.80+reach) return;
     const iz = z - ISLET[1], ix = x - ISLET[0] + 0.21*iz;
@@ -2795,6 +2861,19 @@ function scatter(near, fixed, meshes) {
     const x0 = macro(footprint.x0), x1 = macro(footprint.x1), z1 = macro(footprint.z1);
     for (let j = macro(footprint.z0); j <= z1; j++) fixed.fill(1, j*fixedWidth+x0, j*fixedWidth+x1+1);
   }
+  // Bedrock emerges from the outside of each bend. Bury its uphill side;
+  // these are stationary parts of the bank, not loose stones resting on top.
+  for(const [x,z,sx,sy,sz,yaw] of scenicBeds()) {
+    if(trailDistance(x,z) < 1.15+Math.max(sx,sz)) continue;
+    const tint=.16, ground=groundAt(x,z), level=waterLevel(x,z);
+    const y=Math.min(ground+.04,level+.50*sy)-.13*sy;
+    const footprint=drop(meshes[1],x,z,sx,sy,sz,yaw,tint,{gx:0,gz:0});
+    reserve(footprint,true);
+    rv[1].push(x,y,z,yaw); rs[1].push(sx,sy,sz,tint);
+    beds[1].push(0,0,-1,level);
+    const x0=macro(footprint.x0), x1=macro(footprint.x1), z1=macro(footprint.z1);
+    for(let j=macro(footprint.z0);j<=z1;j++) fixed.fill(1,j*fixedWidth+x0,j*fixedWidth+x1+1);
+  }
   // Point bars leave the swimming lane open. Queue these before seating
   // the stones, alongside the other boulders and small shingle.
   const runGravel=rng(812431);
@@ -2862,7 +2941,7 @@ function growRosettes(sc, near, leaves) {
       const x = cx + Math.cos(a) * offset, z = cz + Math.sin(a) * offset;
       const underCrown = nearby.some(([tx,tz,,height]) => height && (x-tx)**2 + (z-tz)**2 < (0.63*height)**2);
       const y = nearH(near, x, z), fullSize = (0.63 + 0.99 * r()) * (plant ? 0.83 : 1.24) * (underCrown ? 1 : 0.47);
-      if (!inMap(x, z) || y < waterLevel(x, z) + 0.12 || nearNy(near, x, z) < 0.84 ||
+      if (meadowDistance(x,z)<.93 || !inMap(x, z) || y < waterLevel(x, z) + 0.12 || nearNy(near, x, z) < 0.84 ||
           trailCover(x,z) > 0.12 || trailDistance(x, z) < 1.15 + fullSize || Math.hypot(x - START[0], z - START[1]) < 1.9) continue;
       // Leave room around boulders and tree trunks for every crown to open.
       if (nearby.some(([bx, bz, radius]) => (x - bx) ** 2 + (z - bz) ** 2 < (radius + 0.32 * fullSize) ** 2)) continue;
@@ -3040,6 +3119,13 @@ function plantScatter(sc, near, shelterAt) {
     }
     P[i+3]*=rootScale;
   }
+  riverPlants({
+    height:(x,z)=>nearH(near,x,z), level:waterLevel, slope:(x,z)=>nearNy(near,x,z),
+    clear:(x,z)=>trailDistance(x,z)>1.65, random:rng(714733), small:touch,
+    draw(x,y,z,scale,angle,length,width,kind,a,b,c,d) {
+      P.push(x,y-.035,z,scale); F.push(angle,length,width,kind); S2.push(a,b,c,d);
+    }
+  });
   return { P: new Float32Array(P), F: new Float32Array(F), S2: new Float32Array(S2) };
 }
 const VALLEY_MOTES = touch ? 520 : 840, MOTE_N = VALLEY_MOTES * 3;
@@ -3225,7 +3311,7 @@ const loc = (p, n) => gl.getAttribLocation(p, n);
 bootStatus('Building the valley terrain and trees…');
 const highSites = highCanopySites(H, vnoise, rng(914), VALLEY_HALF, trailCover, waterLevel);
 const ridgeArch = createRidgeArch(H);
-const { near, wm, pondweed, surface, boulderCells, sc, rocks, forest, leaves, grass, plants, coilView, lanternView, sailwings, wildlife, heightRange } = buildValley();
+const { near, terrainFloor, wm, pondweed, surface, boulderCells, sc, rocks, forest, leaves, grass, plants, coilView, lanternView, sailwings, wildlife, heightRange } = buildValley();
 const far = (() => {
   const mesh=terrainFar(), terrain=uploadTerrain(mesh);
   terrain.trees=uploadRidgeTrees(mesh);
@@ -3323,15 +3409,32 @@ function buildValley() {
     const y=Math.max(nearH(near,x,z),top ?? -Infinity);
     canopySites.push(x,y,z,vnoise(x*2.31,z*1.14),h);
   }
-  const [mx,mz]=archPoint(-7.6,archCrestOffset(-7.6)-2.0);
-  const lookoutMaple=[mx,ridgeArch.spanAt(mx,mz).top,mz,3.85,.7317];
+  // The western shoulder seats the lookout maple clear of the crest footway.
+  const [mx,mz]=archPoint(-18.8,archCrestOffset(-18.8)-4.2);
+  const lookoutMaple=[mx,ridgeArch.spanAt(mx,mz).top,mz,3.2,.7317];
+  const corridors=walkingCorridor(groundTrails,crestWalk), lowerBranches=new WeakMap();
+  const plantedRoots=new Set();
+  const treadHeight=(x,z,roof)=>roof ? ridgeArch.spanAt(x,z)?.top ?? nearH(near,x,z) : nearH(near,x,z);
   const stands = forestStands(canopySites, highSites.instances, [sx,nearH(near,sx,sz)-0.08,sz,5.65,0.7317], vnoise, rng,
     (x,z,plantedY) => {
       const soil=Math.max(Math.abs(x),Math.abs(z)) < NEAR.half ? nearH(near,x,z) : H(x,z);
       if (plantedY<soil+0.7) return soil;
       const roof=ridgeArch.spanAt(x,z);
       return roof && Math.abs(roof.top-plantedY)<1.5 ? Math.max(roof.top,soil) : soil;
-    },lookoutMaple);
+    },lookoutMaple,(x,y,z,h,spread,mesh)=>{
+      const radius=h*(mesh.radius*spread+.18)+.12;
+      if (meadowDistance(x,z)<1+radius/16) return false;
+      if (!lowerBranches.has(mesh)) lowerBranches.set(mesh,lowCanopyRadii(mesh));
+      if (walkingClearance(corridors,treadHeight,x,y,z,h,spread,mesh,lowerBranches.get(mesh))<1) return false;
+      plantedRoots.add(x+','+z);
+      return true;
+    });
+  // Understory and grove viewpoints use the roots that survived clearance.
+  let keptTreeValues=0;
+  for(let i=0;i<sc.trees.length;i+=5) if(plantedRoots.has(sc.trees[i]+','+sc.trees[i+2])){
+    sc.trees.copyWithin(keptTreeValues,i,i+5); keptTreeValues+=5;
+  }
+  sc.trees=sc.trees.subarray(0,keptTreeValues);
   const rosettes = { R: [], D: [], M: [], B: [] };
   growRosettes(sc,near,rosettes);
   for (const key of Object.keys(rosettes)) rosettes[key] = new Float32Array(rosettes[key]);
@@ -3372,7 +3475,16 @@ function buildValley() {
       const pocketsOfRose=1-sm(.24,1.18,Math.min(crestDrift,shoulderDrift)+.50*(tuftBed-.5));
       const scattered=sm(.72,.98,Math.sin(.45*across+.16*along+2.4*Math.sin(.18*along)+tuftBed-.5));
       const blush=Math.max(.74*scattered,pocketsOfRose)*arch;
-      writeMeadowColour(colours,k,0.60*stand+0.40*tuftBed,shade,Math.max(damp,0.76*landing),heath*(1-Math.max(hill,arch)),Math.max(blush,rose*(1-hill)));
+      // Strands follow the two beds, with irregular sheltered pockets and an open tread.
+      let bedGrass=0, petal=0, pollen=0;
+      if (!GRASS_LAB && x>0 && x<42 && z>31 && z<67) {
+        const radius=Math.min(Math.hypot((x-12)/10,(z-43)/8),Math.hypot((x-29)/10,(z-55)/8));
+        bedGrass=(1-sm(.58,1.12,radius+.17*(tuftBed-.5)))*sm(1.15,2.65,trailDistance(x,z));
+        const band=Math.sin(.62*x-.36*z+3.4*tuftBed+stand);
+        petal=.81*bedGrass*sm(.04,.86,band);
+        pollen=.72*bedGrass*sm(.1,.84,-band);
+      }
+      writeMeadowColour(colours,k,0.60*stand+0.40*tuftBed,shade,Math.max(damp,0.76*landing),heath*(1-Math.max(hill,arch)),Math.max(petal,blush,rose*(1-hill)),pollen);
       if (GRASS_LAB) {
         data[i] = 1;
         data[i+1] = 0.68 + 0.48*(1-sm(PLOT.z-2,PLOT.z+4,z)) + 0.17*tuftBed;
@@ -3410,7 +3522,8 @@ function buildValley() {
       const short = 0.72 + 0.16*tuftBed;
       const tall = 1.18 + 0.22*tuftBed + 0.11*stand;
       const meadow = Math.max(rose*0.95,opening*(0.46+0.54*stand));
-      data[i+1] = (clearingAt(x,z) ? .45 : 1)*(short+(tall-short)*meadow)*(1-0.17*tread)*(1-0.20*heath)*(1-0.58*landing+0.12*pockets);
+      const openGrass=.55+.45*sm(.82,1.16,meadowDistance(x,z));
+      data[i+1] = bedGrass*(.95+.87*tuftBed) + openGrass*(clearingAt(x,z) ? .45 : 1)*(short+(tall-short)*meadow)*(1-0.17*tread)*(1-0.20*heath)*(1-0.58*landing+0.12*pockets);
     },
   });
   const pl = plantScatter(sc, near, shelterAt);
@@ -3426,7 +3539,7 @@ function buildValley() {
   // Resident animals keep sampling these heights after the mesh is uploaded.
   // Release the staging arrays from the object their sampler holds.
   near.pos = near.nor = near.ground = near.idx = null;
-  return { surface, boulderCells, near: terrain, wm, pondweed, heightRange, sailwings, wildlife, sc, rocks,
+  return { surface, boulderCells, terrainFloor: (x,z)=>nearH(near,x,z), near: terrain, wm, pondweed, heightRange, sailwings, wildlife, sc, rocks,
     forest, leaves, grass, plants, coilView: plantView(pl, 3), lanternView: plantView(pl, 4) };
 }
 function uploadForest(stands) {
@@ -3456,7 +3569,7 @@ function uploadForest(stands) {
 }
 function drawTreeRun(group, firstTile, count, level, shade) {
   if (shade) {
-    const glow=glowF.textureCache, ground=groundF.textureCache;
+    const glow=terrainState.glow.textureCache, ground=terrainState.moisture.textureCache;
     // A shared mask never divides a draw. A run with any live root samples
     // the original texture, including the one-texel halo at a tile edge.
     const mask=mode===DENSE ? (night>0 ? 3 : 2) : treeFieldMask(forest.fieldTiles,firstTile.start,count,
@@ -3685,11 +3798,10 @@ void main(){
   c += texture(tMap, vUv + uTexel * vec2(1., 1.)).rgb + texture(tMap, vUv + uTexel * vec2(-1., 1.)).rgb + texture(tMap, vUv + uTexel * vec2(1., -1.)).rgb + texture(tMap, vUv + uTexel * vec2(-1., -1.)).rgb;
   o = vec4(c / 16. * 0.35, 1.); }`);
 const P_TEMPORAL = program(FSQ, temporalFragment), P_MIST = program(FSQ, mistFragment);
-const P_FINAL = program(FSQ, viewRay + historyColor + `uniform sampler2D tScene, tBloom, tMist; uniform float uBloom; uniform bool uMistActive; in vec2 vUv; out vec4 o;
+const P_FINAL = program(FSQ, viewRay + historyColor + `uniform sampler2D tScene, tBloom, tMist; uniform float uBloom; in vec2 vUv; out vec4 o;
 vec3 acesF(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0., 1.); }
 // Bilateral upsampling keeps air behind a nearby leaf or bank on its own side of the edge.
 vec4 valleyMist(){
-  if(!uMistActive) return vec4(0.,0.,0.,1.);
   vec4 local=texture(tMist,vUv);
   if(local.a==1. && dot(local.rgb,local.rgb)<1e-9) return vec4(0.,0.,0.,1.);
   vec2 size = vec2(textureSize(tMist, 0)), pixel = vUv * size - 0.5, f = fract(pixel);
@@ -3729,6 +3841,18 @@ void main(){
   c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.;
   o = vec4(c, 1.); }`);
 
+// Fitted on matched full- and three-quarter-resolution shore and waterfall renders.
+const P_RECONSTRUCT = !TEST && program(FSQ, `in vec2 vUv; uniform sampler2D tMap; out vec4 o;
+void main() {
+  vec2 texel = 1. / vec2(textureSize(tMap, 0));
+  vec3 center = texture(tMap, vUv).rgb;
+  vec3 neighbors = .25 * (texture(tMap, vUv + vec2(texel.x, 0.)).rgb
+                         + texture(tMap, vUv - vec2(texel.x, 0.)).rgb
+                         + texture(tMap, vUv + vec2(0., texel.y)).rgb
+                         + texture(tMap, vUv - vec2(0., texel.y)).rgb);
+  o = vec4(center + clamp(.5 * (center - neighbors), vec3(-.06), vec3(.06)), 1.);
+}`);
+
 function colorTex(w, h, format = CFMT, type = CTYPE) {
   const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, t);
   gl.texImage2D(gl.TEXTURE_2D, 0, format, w, h, 0, gl.RGBA, type, null);
@@ -3745,14 +3869,19 @@ function fboFor(t, depth) {
 }
 const post = { w: 0, h: 0, ms: null, previous: null, write: 0 };
 function ensurePost(w, h) {
-  if (post.w === w && post.h === h && post.samples === sceneSamples) return;
+  if (post.w === w && post.h === h && post.samples === sceneSamples && post.reconstruct === reconstruct) return;
   if (post.res) {
-    for (const f of [post.ms, post.resF, ...post.mips.map((m) => m.f), post.mist.f, post.under?.f, ...post.history.map(m => m.f)]) if (f) gl.deleteFramebuffer(f);
-    for (const t of [post.res, ...post.mips.map((m) => m.t), post.depth, post.mist.t, post.under?.t, ...post.history.map(m => m.t)]) if (t) gl.deleteTexture(t);
+    for (const f of [post.ms, post.resF, post.display?.f, ...post.mips.map((m) => m.f), post.mist.f, post.under?.f, ...post.history.map(m => m.f)]) if (f) gl.deleteFramebuffer(f);
+    for (const t of [post.res, post.display?.t, ...post.mips.map((m) => m.t), post.depth, post.mist.t, post.under?.t, ...post.history.map(m => m.t)]) if (t) gl.deleteTexture(t);
     for (const rb of [post.msC, post.msD]) if (rb) gl.deleteRenderbuffer(rb);
   }
   post.w = w; post.h = h; post.samples = sceneSamples; post.ms = post.msC = post.msD = null;
   post.res = colorTex(w, h);
+  post.reconstruct = reconstruct; post.display = null;
+  if (reconstruct) {
+    const t = colorTex(w, h, gl.RGBA8, gl.UNSIGNED_BYTE);
+    post.display = { t, f: fboFor(t) };
+  }
   if (sceneSamples > 1) {
     post.msC = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, post.msC); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, sceneSamples, CFMT, w, h);
     post.msD = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, post.msD); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, sceneSamples, gl.DEPTH_COMPONENT24, w, h);
@@ -3808,6 +3937,18 @@ function pass(prog, fbo, w, h, tex) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, w, h); gl.useProgram(prog);
   if (tex) { gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(prog.u('tMap'), 4); }
 }
+function outputViewport(w, h) {
+  if (canvas.width !== w || canvas.height !== h) {
+    // The recording keeps its initial dimensions even if the player rotates
+    // the phone or adaptive quality changes. CSS crops these bars in live play.
+    const fit = Math.min(canvas.width/w, canvas.height/h);
+    const pw = Math.max(1,Math.round(w*fit)), ph = Math.max(1,Math.round(h*fit));
+    if (pw < canvas.width || ph < canvas.height) {
+      gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    gl.viewport((canvas.width-pw)>>1,(canvas.height-ph)>>1,pw,ph);
+  }
+}
 function postProcess(VP, eye, b, w, h, t, tanX, tanY, jitter) {
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.depthMask(false); gl.bindVertexArray(null);
   pass(P_PRE, post.mips[0].f, post.mips[0].w, post.mips[0].h, post.res);
@@ -3818,14 +3959,7 @@ function postProcess(VP, eye, b, w, h, t, tanX, tanY, jitter) {
   gl.disable(gl.BLEND);
   gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_2D, post.depth);
   const history = post.history[post.write];
-  // If even the closest ray in the frustum misses the shaft cone, clear
-  // afternoon air has exactly unit transmission throughout this view.
-  const halfCone=Math.atan(Math.hypot(tanX,tanY));
-  const sunAngle=Math.acos(Math.min(1,Math.max(-1,b.f[0]*starDirection[0]+b.f[1]*starDirection[1]+b.f[2]*starDirection[2])));
-  const fair=(1-night)*(1-storm)*sm(0.055,0.34,starDirection[1])*(1-sm(0.02,0.35,sheet));
-  const mistActive=fair<0.98 || sunAngle < halfCone+shaftAngle+0.005;
   for (const p of [P_MIST, P_TEMPORAL]) {
-    if (p===P_MIST && !mistActive) continue;
     if (p === P_MIST) pass(p, post.mist.f, post.mist.w, post.mist.h);
     else pass(p, history.f, w, h, post.res);
     common(p, eye, VP, 1, t);
@@ -3841,25 +3975,23 @@ function postProcess(VP, eye, b, w, h, t, tanX, tanY, jitter) {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   post.write = 1 - post.write;
-  pass(P_FINAL, null, canvas.width, canvas.height, null);
-  if (canvas.width !== w || canvas.height !== h) {
-    // The recording keeps its initial dimensions even if the player rotates
-    // the phone or adaptive quality changes. CSS crops these bars in live play.
-    const fit = Math.min(canvas.width/w, canvas.height/h);
-    const pw = Math.max(1,Math.round(w*fit)), ph = Math.max(1,Math.round(h*fit));
-    if (pw < canvas.width || ph < canvas.height) {
-      gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT);
-    }
-    gl.viewport((canvas.width-pw)>>1,(canvas.height-ph)>>1,pw,ph);
+  if (reconstruct) pass(P_FINAL, post.display.f, w, h, null);
+  else {
+    pass(P_FINAL, null, canvas.width, canvas.height, null);
+    outputViewport(w, h);
   }
   gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, post.mist.t); gl.uniform1i(P_FINAL.u('tMist'), 3);
   gl.uniform1i(P_FINAL.u('tDepth'), 15); gl.uniform2fv(P_FINAL.u('uDepthRange'), depthRange);
   gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, history.t); gl.uniform1i(P_FINAL.u('tScene'), 4);
   gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, post.mips[0].t); gl.uniform1i(P_FINAL.u('tBloom'), 5);
   gl.uniform1f(P_FINAL.u('uNight'),night); gl.uniform1f(P_FINAL.u('uStorm'),storm);
-  gl.uniform1i(P_FINAL.u('uMistActive'),mistActive);
   gl.uniform1f(P_FINAL.u('uBloom'), 0.085); gl.uniform1f(P_FINAL.u('uHDR'), HDR ? 1 : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (reconstruct) {
+    pass(P_RECONSTRUCT, null, canvas.width, canvas.height, post.display.t);
+    outputViewport(w, h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
   gl.depthMask(true); gl.enable(gl.DEPTH_TEST);
 }
 
@@ -3867,7 +3999,7 @@ function postProcess(VP, eye, b, w, h, t, tanX, tanY, jitter) {
 let wind, uploadedWind = -1;
 const gustTexture = gl.createTexture();
 bakeTrailMaterial(gl, rng(440951));
-let engine, glowF, groundF, wearF, mode = BOXEL;
+let engine, terrainState, mode = BOXEL;
 const brush = new BrushField();
 const bendTex = gl.createTexture();
 gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, bendTex);
@@ -3877,14 +4009,39 @@ gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 const uploadSurfaceWaves = waterTexture(gl,surface,28);
 let simT = 0, denseUpload = null;
 const grassPulses = new GrassPulses(WORLD_HALF);
-const swimmerWake=createSwimWake(surface,waterLevel,(x,z,energy) => glowF.contact(x,z,energy));
+const pawTracks = !TEST && createPawTracks(gl,program,terrainFloor);
+let pawRipples = 0, lastPawRipple = null;
+const pawContacts = createPawContacts(terrainFloor,
+  (x,z,ground)=>stoneTop(x,z,player.y+.18,ground), waterLevel,
+  (x,z,depth,radius)=>{
+    const bank = -depth;
+    if (bank<-.055) return;
+    if (bank>=0) footstep(x,z,false,player.wet,Math.hypot(player.vx,player.vz)>2.6);
+    const sand = bank<=.49;
+    const slope = Math.hypot(terrainFloor(x+.10,z)-terrainFloor(x-.10,z),
+      terrainFloor(x,z+.10)-terrainFloor(x,z-.10))/.20;
+    const dirt = !sand && (trailCover(x,z)>.06 || bank<7 && outcrop(x,z)<.29);
+    if ((sand || dirt) && slope<.69) pawTracks.add(x,z,foxPose.yaw,radius,
+      pawToeCount(fox.species),sand?.93:.73,sand?'wet sand':'loose dirt');
+  },
+  (x,z,depth,radius)=>{
+    const level=waterLevel(x,z);
+    const load=pawImpulse(depth,radius);
+    if(surface.touchShore(x,z,level,load,.52)){
+      terrainState.glow.contact(x,z,.29); pawRipples++;
+      lastPawRipple={x,z,depth};
+    }
+  });
+const swimmerWake=createSwimWake(surface,waterLevel,(x,z,energy) => terrainState.glow.contact(x,z,energy));
 
 function setMode(m) {
   // Dense rows overwrite the whole image. All three layers can reuse the same staging buffer.
   denseUpload = m === DENSE ? (denseUpload ?? new Uint8Array(N * N)) : null;
   mode = m; sailwings.reset(); surface.reset(); swimmerWake.reset(); grassPulses.reset(); post.previous = null;
+  if (pawTracks) pawTracks.reset();
+  pawContacts.reset(); pawRipples = 0; lastPawRipple = null;
   acc = { frames: 0, t: 0, ms: 0, up: 0 }; wall = 0;
-  for (const f of [glowF, groundF, wearF]) f.set(m);
+  for (const layer of terrainState.layers) layer.set(m);
 }
 
 // events: what the world does to the fields
@@ -3893,18 +4050,17 @@ function footstep(x, z, inWater, wetFeet, run, depth = 0.35) {
     const load=(run?0.86:0.55)*(0.55+0.45*sm(0.02,0.42,depth));
     wetContact(x,z,load,0.58);
   } else {
-    glowF.contact(x,z,0.95); wearF.deposit(x,z,0,run?0.3:0.2);
+    terrainState.contact(x, z, { glow: .95, wear: run ? .3 : .2, moisture: .70 * wetFeet });
     if (night>0) grassPulses.touch(x,z,simT);
-    if (wetFeet>0) groundF.contact(x,z,0.70*wetFeet);
   }
 }
 function wetContact(x,z,strength,energy) {
-  if (surface.touch(x,z,strength,energy)) glowF.contact(x,z,0.55*energy);
+  if (surface.touch(x,z,strength,energy)) terrainState.glow.contact(x,z,0.55*energy);
 }
 function splash(x, z, water, strength = 1.4, at = simT) {
   sailwings.startle(x, water ? waterLevel(x,z) : H(x,z), z, at, strength);
   if (water) wetContact(x,z,strength,1);
-  else { glowF.contact(x,z,1); groundF.contact(x,z,0.25); wearF.deposit(x,z,0,0.5); }
+  else terrainState.contact(x, z, { glow: 1, moisture: .25, wear: .5 });
 }
 function advanceWater(dt) {
   const drift=0.085*windStrength();
@@ -3917,7 +4073,7 @@ function spore(r, cx, cz) {
   const x = Math.max(-margin, Math.min(margin, cx)) + (r() * 2 - 1) * radius;
   const z = Math.max(-margin, Math.min(margin, cz)) + (r() * 2 - 1) * radius, y = H(x, z);
   if (y < waterLevel(x,z)) wetContact(x,z,0.24,0.30);
-  else glowF.contact(x,z,0.5);
+  else terrainState.glow.contact(x,z,0.5);
 }
 
 // Pods ride the surface to the lip, then fall for the same flight time as the curtain.
@@ -3987,7 +4143,7 @@ function stepStorm(dt) {
   flash *= Math.exp(-dt * 7); boltLight *= Math.exp(-dt * 10);
   if (reflash > 0 && simT >= reflash) { flash = Math.max(flash, 0.8); boltLight = Math.max(boltLight, 0.85); reflash = -1; }
   if (storm > 0.65 && simT >= nextBolt) strike();
-  if (storm > 0.05 && groundF.sheet < 0.6) groundF.rain(dt * 0.03 * storm);
+  if (storm > 0.05 && terrainState.moisture.sheet < 0.6) terrainState.moisture.rain(dt * 0.03 * storm);
 }
 /** A jagged path from a to b by midpoint displacement, kinked more at the top than near the ground. */
 function boltPath(a, b, r, amp, levels) {
@@ -4018,7 +4174,7 @@ function strike(r = stormRng, at = null) {
   // Local organisms respond at the strike. The separate optical flash lights the valley.
   if (Math.abs(x) < EXTENT / 2 - 8 && Math.abs(z) < EXTENT / 2 - 8) {
     if (waterLevel(x,z)>y) wetContact(x,z,1.8,1);
-    else { glowF.contact(x,z,1); groundF.contact(x,z,0.6); }
+    else terrainState.contact(x, z, { glow: 1, moisture: .6 });
   }
   audio?.thunder(d, bearing(x, z));
 }
@@ -4062,6 +4218,8 @@ function indexBoulders(sc) {
       if(sy>=.38) insert(x,y,z,sx,sy,sz,yaw);
     }
   }
+  if(SPECIMEN) for(const {x,z,scale} of drumcapBeds) if(scale>=1)
+    insert(x,H(x,z)+.52*scale,z,.25*scale,.63*scale,.23*scale,0);
   if(SPECIMEN) for(const [x,z] of amberStones) insert(x+.07,H(x,z)+.76,z,.65,.99,.54,0);
   return cells;
 }
@@ -4243,7 +4401,7 @@ async function chooseAnimal(species, seed=Number(readPreference('individual.'+sp
     document.getElementById('animalGestures').hidden=!species.tarnid;
     previous?.dispose();
     bladeContact?.reset();
-    swimmerWake.reset();
+    swimmerWake.reset(); pawContacts.reset();
     post.previous = null;
     if (remember) savePreference('animal', species.id);
     if (species.tarnid) savePreference('individual.'+species.id,seed);
@@ -4265,6 +4423,8 @@ const activities = SPECIMEN && fieldActivities(H,readPreference('lantern-caps'),
 const specimens = activities && fieldSpecimens(activities.items);
 const specimenVao = specimens && vao([
   {loc:loc(SPECIMEN,'aPos'),size:3,data:specimens.pos},
+  {loc:loc(SPECIMEN,'aFleshNormal'),size:3,data:specimens.normals,type:gl.BYTE,normalized:true},
+  {loc:loc(SPECIMEN,'aPattern'),size:3,data:specimens.pattern},
   {loc:loc(SPECIMEN,'aMaterial'),size:2,data:specimens.material},
 ]);
 let stick = { x: 0, y: 0, id: null }, lookId = null, lookLast = null;
@@ -4372,7 +4532,7 @@ function stepPlayer(dt) {
       foxPose.impact = Math.min(1,impactSpeed/5);
       foxPose.landingTime = 0;
       const d=waterLevel(player.x,player.z)-target;
-      if (d<=0.015 && target<=H(player.x,player.z)+0.02) footstep(player.x,player.z,false,player.wet,true,d);
+      if (!fox && d<=0.015 && target<=H(player.x,player.z)+0.02) footstep(player.x,player.z,false,player.wet,true,d);
       player.stride=0;
     }
   }
@@ -4403,10 +4563,17 @@ function stepPlayer(dt) {
   const speed = distance / dt, strideLen = 0.48 + 0.49 * sm(1.9, 4.2, speed);
   const alongBody = (player.x-oldX)*Math.sin(foxPose.yaw) - (player.z-oldZ)*Math.cos(foxPose.yaw);
   updateFox(dt, target, distance, alongBody, run);
-  if (fox) swimmerWake.update(fox,[player.x,foxPose.height,player.z],foxBasis(),
-    (player.x-oldX)/dt,(player.z-oldZ)/dt,dt,simT,player.swimming,night);
+  if (fox) {
+    const basis=foxBasis();
+    const grounded=player.grounded && !player.swimming;
+    const pads=grounded ? fox.sampleGroundShadow(player.x,foxPose.height,player.z,basis).paws : null;
+    pawContacts.update(pads,grounded,
+      travel>.0001 || Math.abs(foxPose.turn)>.0001 || !wasGrounded);
+    swimmerWake.update(fox,[player.x,foxPose.height,player.z],basis,
+      (player.x-oldX)/dt,(player.z-oldZ)/dt,dt,simT,player.swimming,night,player.grounded);
+  }
   const phase = player.grounded ? player.stride + distance / strideLen : 0;
-  if (phase >= 1) {
+  if (phase >= 1 && !fox) {
     player.foot = -player.foot;
     const u = (1 - player.stride) * strideLen / distance;
     const x = oldX + (player.x - oldX) * u + Math.cos(foxPose.yaw) * 0.11 * player.foot;
@@ -4414,7 +4581,7 @@ function stepPlayer(dt) {
     const soil=H(x,z), support=player.onStone?stoneTop(x,z,player.y+0.15,soil):soil;
     const footDepth=waterLevel(x,z)-support;
     if (footDepth>0.015) {
-      if (!fox) footstep(x,z,true,player.wet,speed>2.6,footDepth);
+      footstep(x,z,true,player.wet,speed>2.6,footDepth);
     } else if (support<=soil+0.02) footstep(x,z,false,player.wet,speed>2.6);
   }
   player.stride = phase % 1;
@@ -4768,6 +4935,10 @@ function drawIndexedPatches(mesh, planes, eye, focalPixels, waterRegion, useWate
   }
   submitIndexedRuns(mesh,runs);
 }
+function drawMountainPatches(mesh, planes) {
+  const runs = visibleMountainRuns(mesh, planes);
+  submitIndexedRuns(mesh,runs);
+}
 function submitIndexedRuns(mesh,runs) {
   const { drawCounts, byteOffsets } = mesh;
   if (!runs) return;
@@ -4781,8 +4952,8 @@ function submitIndexedRuns(mesh,runs) {
 function meadowFields(tile) {
   const waves = night>0 ? grassPulses.tiles[tile]<<3 : 0;
   if(mode===DENSE) return waves | (night > 0 ? 7 : 6);
-  return waves | (night > 0 && glowF.textureCache.tileBlocks[tile] ? 1 : 0) |
-    (groundF.textureCache.tileBlocks[tile] ? 2 : 0) | (wearF.textureCache.tileBlocks[tile] ? 4 : 0);
+  return waves | (night > 0 && terrainState.glow.textureCache.tileBlocks[tile] ? 1 : 0) |
+    (terrainState.moisture.textureCache.tileBlocks[tile] ? 2 : 0) | (terrainState.wear.textureCache.tileBlocks[tile] ? 4 : 0);
 }
 function drawScene(eye, b, VP, mirror, t, opts) {
   const planes = prepareViewPlanes(VP, mirror, opts.crop);
@@ -4796,7 +4967,8 @@ function drawScene(eye, b, VP, mirror, t, opts) {
     gl.uniform4fv(TERRAIN.u('uPawShadow[0]'),shadow.paws);
   } else gl.uniform4f(TERRAIN.u('uFoxShadow'),0,0,0,0);
   drawIndexedPatches(near, planes, eye, opts.px * 400 / opts.tanY);
-  drawIndexedPatches(far, planes);
+  drawMountainPatches(far, planes);
+  if(pawTracks) pawTracks.draw(VP,mirror,mirror<0 ? reflectionLevel-.02 : -1e9);
   common(ROCK, eye, VP, mirror, t); drawRocks(VP, mirror, opts.px * 400 / opts.tanY, planes);
   gl.disable(gl.CULL_FACE);
   if (!outsideView(planes,fallsBounds,7.8,4.2)) {
@@ -4804,6 +4976,7 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   }
   if (activities && activities.items.some(item=>Math.hypot(item.x-eye[0],item.z-eye[2])<42)) {
     common(SPECIMEN,eye,VP,mirror,t);
+    gl.uniform4fv(SPECIMEN.u('uFront[0]'),activities.fronts);
     gl.uniform1i(SPECIMEN.u('uPicked'),activities.picked);
     gl.uniform1i(SPECIMEN.u('uHits'),activities.hits);
     gl.bindVertexArray(specimenVao);
@@ -4883,9 +5056,12 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   // Bound the combined scene, reflection and post-processing targets on tablets.
   const pixelCap = (touch || lightMode) ? Math.sqrt((lightMode ? 450_000 : 1_000_000) / Math.max(1, canvas.clientWidth * canvas.clientHeight)) : 2;
   const dpr = Math.min(devicePixelRatio || 1, touch ? 1.5 : 2, pixelCap) * renderScale;
-  const w = Math.max(1, Math.floor(canvas.clientWidth * dpr)), h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+  const outputWidth = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+  const outputHeight = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+  const w = reconstruct ? Math.max(1, Math.floor(outputWidth * .75)) : outputWidth;
+  const h = reconstruct ? Math.max(1, Math.floor(outputHeight * .75)) : outputHeight;
   const output = capture?.outputSize;
-  const outWidth = output?.width ?? w, outHeight = output?.height ?? h;
+  const outWidth = output?.width ?? outputWidth, outHeight = output?.height ?? outputHeight;
   if (canvas.width !== outWidth) canvas.width = outWidth;
   if (canvas.height !== outHeight) canvas.height = outHeight;
   const fov = started && thirdPerson && fox && !camOverride && !GRASS_LAB ? CHASE_FOV : 1.15;
@@ -4914,7 +5090,7 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, brush.size, brush.size, gl.RGBA, gl.UNSIGNED_BYTE, brush.bytes);
     brush.dirty = false;
   }
-  sheet = groundF ? groundF.sheet : 0;
+  sheet = terrainState?.moisture.sheet ?? 0;
   placeStar();
   // The eye opens a little while the sun slips behind the rim. Full night has
   // its own moonlit exposure, so the stars and vascular light keep their colour.
@@ -5031,14 +5207,14 @@ const fmt = (n) => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).
 const time = (ms) => ms < 0.1 ? Math.round(ms * 1000) + ' µs' : ms.toFixed(2) + ' ms';
 const bytes = (n) => n >= 1 << 20 ? (n / (1 << 20)).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
 let last = 0, wall = 0, acc = { frames: 0, t: 0, ms: 0, up: 0 }, sporeR = rng(77), sporeAcc = 0;
-const layers = () => [glowF, groundF, wearF];
+const layers = () => terrainState.layers;
 
 function advanceWorld(dt) {
   simT += dt;
   stepPlayer(dt); stepStones(dt);
   if(!menu.open && !gallery.open) activities?.advance(dt,player);
   riverEvents(simT, dt); advanceWater(dt); stepStorm(dt);
-  if (rain) { sporeAcc += dt * 30; while (sporeAcc >= 1) { spore(sporeR, player.x, player.z); sporeAcc -= 1; } if (groundF.sheet < 0.45) groundF.rain(dt * 0.025); }
+  if (rain) { sporeAcc += dt * 30; while (sporeAcc >= 1) { spore(sporeR, player.x, player.z); sporeAcc -= 1; } if (terrainState.moisture.sheet < 0.45) terrainState.moisture.rain(dt * 0.025); }
   const t0 = performance.now();
   for (const f of layers()) f.advance(dt);
   acc.ms += performance.now() - t0;
@@ -5047,6 +5223,9 @@ function advanceWorld(dt) {
 // Use a wall-clock window so a struggling phone gets relief within seconds.
 // A single long frame (returning to the tab or starting a clip) cannot trigger a cut.
 let perfT = [], renderScale = 1, warm = 0, windowTime = 0, coolUntil = 0;
+const savedLimit = Number(readPreference('frameLimit'));
+let frameLimit = [30, 40, 60].includes(savedLimit) ? savedLimit : 0;
+let nextFrameAt = 0;
 function adaptDensity(rawDt) {
   if (TEST || !started || document.hidden || rawDt <= 0 || rawDt > 1) return;
   warm += rawDt;
@@ -5057,9 +5236,15 @@ function adaptDensity(rawDt) {
   const ts = perfT.sort((a, b) => a - b);
   const med = ts[Math.floor(ts.length*0.5)], p90 = ts[Math.min(ts.length-2, Math.floor(ts.length*0.9))];
   perfT = []; windowTime = 0;
-  const slow = med > 1 / 50 || p90 > 1 / 33;
+  // A 40 fps cap on a 60 Hz monitor alternates one and two refreshes.
+  const cadence = 1 / (frameLimit || 60);
+  const slow = med > cadence * 1.20 + (frameLimit === 40 ? .005 : 0) || p90 > cadence * (60 / 33);
   if (slow) {
-    if (med > 1 / 32) {
+    if (!touch && !lightMode && !reconstruct && warm >= coolUntil) {
+      // Reduce shaded pixels while retaining the output size and foliage coverage.
+      reconstruct = true;
+      sceneSamples = reconstructionSamples;
+    } else if (med > cadence * (60 / 32)) {
       sceneSamples = lightSamples;
       renderScale = Math.max(0.72, renderScale * 0.86);
       grassDensity = Math.max(0.30, grassDensity * 0.85);
@@ -5068,15 +5253,26 @@ function adaptDensity(rawDt) {
     else if (renderScale > 0.72) renderScale = Math.max(0.72, renderScale * 0.9);
     else grassDensity = Math.max(0.30, grassDensity * 0.85);
     coolUntil = warm + 6;
-  } else if (med < 1 / 57 && p90 < 1 / 52 && warm > coolUntil) {
+  } else if (med < cadence * (60 / 57) && p90 < cadence * (frameLimit === 40 ? 1.40 : 60 / 52) && warm > coolUntil) {
     if (renderScale < 1) renderScale = Math.min(1, renderScale * 1.06);
     else if (grassDensity < 1) grassDensity = Math.min(1, grassDensity * 1.08);
-    else sceneSamples = preferredSamples;
+    else if (sceneSamples !== (reconstruct ? reconstructionSamples : preferredSamples)) sceneSamples = reconstruct ? reconstructionSamples : preferredSamples;
+    else if (reconstruct && !preferReconstruction) {
+      reconstruct = false;
+      sceneSamples = preferredSamples;
+      coolUntil = warm + 6;
+    }
   }
 }
 let capture, updateFieldHud;
 function frame(now) {
   requestAnimationFrame(frame);
+  if (frameLimit) {
+    const interval = 1000 / frameLimit;
+    if (now + .5 < nextFrameAt) return;
+    if (!nextFrameAt || now - nextFrameAt >= interval) nextFrameAt = now;
+    nextFrameAt += interval;
+  }
   const elapsed = Math.max(0, (now - last) / 1000);
   last = now;
   controller.poll(Math.min(0.1, elapsed), { started, menu, gallery, toggleMenu, look, jump, throwStone, toggleCamera });
@@ -5101,7 +5297,7 @@ function frame(now) {
   } else simT += dt;
   wind.update(dt, storm);
   const weatherSun = day === 'still' ? starDirection[1] : starAt(dayAngle)[1];
-  clouds.advance(skyDt, sm(0, 0.41, weatherSun), storm, simT + weatherLead, groundF.sheet);
+  clouds.advance(skyDt, sm(0, 0.41, weatherSun), storm, simT + weatherLead, terrainState.moisture.sheet);
   render(simT, undefined, texGlow, dt);
   capture?.frame(now);
   if (!started) return;
@@ -5304,6 +5500,14 @@ function bindInput() {
   document.getElementById('bRain').onclick = () => started && toggleRain();
   document.getElementById('bStorm').onclick = () => started && toggleStorm();
   document.getElementById('bMode').onclick = () => started && cycleMode();
+  const frameSelect = document.getElementById('frameLimit');
+  frameSelect.value = String(frameLimit);
+  frameSelect.onchange = () => {
+    frameLimit = Number(frameSelect.value);
+    savePreference('frameLimit', String(frameLimit));
+    nextFrameAt = 0;
+    perfT = []; windowTime = 0;
+  };
   document.getElementById('bHud').onclick = toggleHud;
   document.getElementById('bNight').onclick = () => started && toggleNight();
   if (GRASS_LAB) bindGrassLab();
@@ -5357,16 +5561,28 @@ function toggleHud() { hudOn = !hudOn; document.getElementById('hud').hidden = !
 function skyView(direction) {
   return { eye: [START[0], H(...START) + 1.7, START[1]], yaw: Math.atan2(direction[0], -direction[2]), pitch: Math.asin(direction[1]) };
 }
+function outletBankView(run, across, along) {
+  const bank = outletPoint(run, run.length - 11);
+  const [x,z] = [bank[0] + across, bank[1] + along];
+  const [poolX,poolZ] = outletPoint(run, run.length - 1);
+  return {eye:[x,H(x,z)+1.65,z], yaw:Math.atan2(poolX-x,z-poolZ), pitch:-.12};
+}
 const VIEWS = {
   amber: skyView(skyBodies.amber),
   rose: skyView(skyBodies.rose),
   ocean: skyView(skyBodies.ocean),
   ice: skyView(skyBodies.ice),
+  grove: { eye: [-62, H(-62,46)+1.65, 46], yaw: -.75, pitch: .09 },
+  mushrooms: { eye:[15.9,H(15.9,52)+1.65,52],yaw:0,pitch:.05 },
+  meadow: { eye: [21, H(21,57)+1.65, 57], yaw: Math.atan2(-17,26), pitch: -.03 },
+  shallows: { eye: [8, H(8,22.7)+1.65, 22.7], yaw: .85, pitch: -.35 },
   // Eye height on the lake-facing edge of the summit clearing.
   summit: { eye: [-39.8, H(-39.8,-34.2)+1.65, -34.2], yaw: Math.atan2(LAKE[0]+39.8,-34.2-LAKE[1]), pitch: -0.2 },
   trail: { eye: [trail[0][0], H(...trail[0]) + 1.65, trail[0][1]], yaw: Math.atan2(trail[1][0] - trail[0][0], trail[0][1] - trail[1][1]), pitch: 0.02 },
   falls: { eye: [-3.20,H(-3.20,-40.0)+1.65,-40.0],
     yaw: Math.atan2(riverX(falls.lip+0.75)+3.20,-40.0-falls.lip-0.75), pitch: 0.15 },
+  willow: outletBankView(lakeOutlets[0], 0, 4.3),
+  reedwater: outletBankView(lakeOutlets[1], 6.1, -1),
   river: { eye: [riverX(-40) + 2.6, H(riverX(-40) + 2.6, -40) + 2.4, -40], yaw: -0.66, pitch: -0.54 },
   stones: { eye: [OUTCROP[0] - 7, H(OUTCROP[0] - 7, OUTCROP[1] + 6) + 1.7, OUTCROP[1] + 6], yaw: Math.atan2(7, 6), pitch: -0.3 },
   boulder: { eye: [OUTCROP[0] - 7, H(OUTCROP[0] - 7, OUTCROP[1] + 6) + 1.7, OUTCROP[1] + 6], yaw: Math.atan2(7, 6) - 0.62, pitch: -0.52 },
@@ -5380,7 +5596,7 @@ const VIEWS = {
   galaxy: { eye: [START[0], H(...START) + 1.7, START[1]], yaw: 2.75, pitch: 0.48, motes: false },
   coil: coilView,
   lantern: lanternView,
-  get grove() { const x = sc.trees[7 * 5] + 2.2, z = sc.trees[7 * 5 + 2] + 2.2; return { eye: [x, H(x, z) + 1.1, z], yaw: -0.785, pitch: -0.3, motes: false }; },
+  get understory() { const x = sc.trees[7 * 5] + 2.2, z = sc.trees[7 * 5 + 2] + 2.2; return { eye: [x, H(x, z) + 1.1, z], yaw: -0.785, pitch: -0.3, motes: false }; },
 };
 /** A close look at the first plant of a species, from a metre and a half away. */
 function plantView(pl, type) {
@@ -5421,7 +5637,7 @@ function scripted(m, frames = 900, view = 'shore') {
       const depth=waterLevel(x,z)-H(x,z);
       footstep(x,z,depth>.035,1,false,depth);
     }
-    if (f > 300 && f < 600) { if (r() < 0.5) spore(r, px, pz); groundF.rain(0.0004); }
+    if (f > 300 && f < 600) { if (r() < 0.5) spore(r, px, pz); terrainState.moisture.rain(0.0004); }
     advanceWater(dt);
     for (const l of layers()) l.advance(dt);
   }
@@ -5466,9 +5682,11 @@ function scripted(m, frames = 900, view = 'shore') {
     sources: [[...LAKE, 1.27], [spring.x, spring.z, 0.55]] });
   bootStatus('Finishing the sky and lighting…');
   checkPrograms();
-  glowF = new Layer(engine.boxel, SPECS.glow, texGlow);
-  groundF = new Layer(engine.boxel, SPECS.moist, texGround);
-  wearF = new Layer(engine.boxel, SPECS.wear, texWear);
+  terrainState = new TerrainState(
+    new Layer(engine.boxel, SPECS.glow, texGlow),
+    new Layer(engine.boxel, SPECS.moist, texGround),
+    new Layer(engine.boxel, SPECS.wear, texWear)
+  );
   setMode(BOXEL);
   refreshModeUI();
   document.getElementById('status').textContent = '';
@@ -5484,11 +5702,15 @@ function scripted(m, frames = 900, view = 'shore') {
       foxPose.yaw = player.yaw; foxPose.reverseYaw = null; foxPose.pitch = foxPose.roll = 0;
       jumpBuffer = pushTime = 0; foxPose.impact = 0; foxPose.landingTime = 1;
       foxPose.height = chase.height = player.swimming ? player.y : terrain;
-      chase.arm = 3.55; chase.bankTilt = 0; swimmerWake.reset(); post.previous = null;
-    }, soak: (amount) => { groundF.rain(amount); sheet = groundF.sheet; }, strike: (x, z) => { strike(rng(7), [x, z]); flash = 1; boltLight = 1; }, hdr: HDR, get samples() { return sceneSamples; }, scripted, setMode, H, ready: true, engine: engine.kind, state: () => ({ player: { ...player }, pose: { ...foxPose }, camera: playerCamera(0), thirdPerson: Boolean(fox && thirdPerson), animal: fox?.species.id, gait: fox?.gait, started, wildlife: wildlife?.state() ?? [],
+      chase.arm = 3.55; chase.bankTilt = 0; swimmerWake.reset(); pawContacts.reset(); post.previous = null;
+    }, soak: (amount) => { terrainState.moisture.rain(amount); sheet = terrainState.moisture.sheet; }, strike: (x, z) => { strike(rng(7), [x, z]); flash = 1; boltLight = 1; }, hdr: HDR, get samples() { return sceneSamples; }, scripted, setMode, H, ready: true, engine: engine.kind, state: () => ({ player: { ...player }, pose: { ...foxPose }, camera: playerCamera(0), thirdPerson: Boolean(fox && thirdPerson), animal: fox?.species.id, gait: fox?.gait, started, pawTracks: pawTracks && {...pawTracks.state(),ripples:pawRipples,lastRipple:lastPawRipple}, wildlife: wildlife?.state() ?? [],
     ...(GRASS_LAB && { grassLab: { occupied: contactOn ? contactGrid.occupied : 0, contactMs: bladeContact.stats.cpuMs, activeRoots: bladeContact.stats.roots, uploadBytes: bladeContact.stats.uploadBytes, coupled, markContacts, stillGrass, contactOn, view: labView } }),
     blocks: layers().map((l) => l.stats().blocks), instances: { grass: grass.count, oaks: 0, ridgeTrees:far.trees.count, trees: forest.count, leaves: leaves.count + forest.shoots, plants: plants?.count ?? 0, grassDrawn } }) };
-  if (qs.has('falls')) window.__game.look('falls');
+  const entryView = qs.get('view');
+  if (entryView && Object.hasOwn(VIEWS, entryView)) {
+    window.__game.look(entryView);
+    if (entryView === 'grove') setCamera(false, false);
+  } else if (qs.has('falls')) window.__game.look('falls');
   else if(qs.has('oak')) {
     const [x,z]=[23.12,36.43];
     window.__game.look({eye:[x-2,H(x-2,z-1)+1.65,z-1],yaw:Math.atan2(2,-1),pitch:.20});

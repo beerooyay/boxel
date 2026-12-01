@@ -78,11 +78,12 @@ them. Peak allocations, event records and the certificate table also contribute 
 [Play Tarn in your browser](https://beerooyay.github.io/boxel/). [Performance audit and render measurements](docs/performance-audit.md)
 
 Tarn spans 256 × 256 metres, about 16 acres. Four connected upland walks add about 730 metres of trail
-around the original lake. Follow the river north to a spring, take the west walk through the coilferns,
+around the lake and its western inlet. A low meadow trail opens south of the starting shore.
+Follow the river north to a spring, take the west walk through the coilferns,
 climb the eastern rock shelf or look back across the lake from the arrowleaf groves on the southern ridge.
 Switchbacks cross the lake-facing hill with resting shelves on the way to the summit.
-Start as Rivergale, the four-tailed Tarnid. Open **Field menu → Player settings** to choose among eight Tarnids and twelve other animals.
-Choose first or third person there, or press **P** to switch while moving. Tarn remembers both preferences on this device.
+Start as Rivergale, the four-tailed Tarnid. Open **Field menu → Traveler** to choose among eight Tarnids and the unicorn.
+Choose first or third person there, or press **P** to switch while moving. Tarn remembers both preferences on this device. Under **Display → Frame rate**, choose display refresh (auto), 30, 40 or 60 fps.
 An animal paddles when its paws lose the bottom and plants its feet again in the shallows. Hold a direction to
 scramble up steep terrain and over boulders. A deer grazes in the pink meadow above the shore, a stag walks beyond the hillside grove,
 and nine more animals range from the headwaters to the southern pastures.
@@ -125,6 +126,10 @@ distant banks moving at different rates as the fox walks. The planets’ foregro
 moving shadows share the weather. Boxel reports its error bound for
 horizontal condensate against the dense solver, with a target of 1/255. A separate browser test compares all four
 rendered cloud channels with empty-space skipping enabled and disabled in three weather states.
+
+Paws disturb the shallows at each foot's water contact. Sand and loose dirt keep the latest 512 prints for the current session. The first-person grove walk shows sunlight passing between the crowns. Use `?view=grove`, `?view=shallows`, or `?view=summit` to start at these positions. `?view=meadow` looks across the new clearing. `?view=falls`, `?view=willow`, and `?view=reedwater` start at the cascade and the two receiving pools.
+
+On a desktop that slows down, the renderer can draw the scene at three quarters of its width and height, then reconstruct it at the output size. The spatial filter was fitted on paired Tarn shore and waterfall images. Add `&reconstruct` to a view URL to start in this mode. The playable game runs the filter in WebGL2 and uses two edge-coverage samples when the hardware supports them in reconstruction mode.
 
 The browser renderer uses WebGL2 and the Rust field engine compiled to WebAssembly.
 Pages builds the engine from the published revision with Rust 1.92.0 and checks its native replay before deployment.

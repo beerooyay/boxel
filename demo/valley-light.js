@@ -112,76 +112,54 @@ vec3 cameraRay(vec2 uv){
 }
 `;
 
-// The CPU frustum test and the shader share the outer limit of a daylight shaft.
 export const localAirReach = 32;
-export const shaftFloor = .025;
-export const shaftAngle = Math.acos(shaftFloor ** .25);
 export const mistFragment = viewRay + `
 in vec2 vUv; out vec4 o;
-float mistSun(vec3 wp, int layer) {
-  vec3 q = (uLightVP[layer] * vec4(wp, 1.)).xyz * 0.5 + 0.5;
-  if (any(lessThan(q, vec3(0.))) || any(greaterThan(q, vec3(1.)))) return 1.;
-  return texture(uShadows, vec4(q.xy, float(layer), q.z - 0.0005));
+float mistSun(vec3 wp,int layer){
+  vec3 q=(uLightVP[layer]*vec4(wp,1.)).xyz*.5+.5;
+  if(any(lessThan(q,vec3(0.))) || any(greaterThan(q,vec3(1.)))) return 1.;
+  return texture(uShadows,vec4(q.xy,float(layer),q.z-.0005));
+}
+float directSun(vec3 wp){
+  float sun=mistSun(wp,uSunLayers.x);
+  return uSunBlend>0. ? mix(sun,mistSun(wp,uSunLayers.y),uSunBlend) : sun;
 }
 void main(){
-  vec3 ray = cameraRay(vUv);
-  float reach = min(${localAirReach}., length(ray) * viewDepth(texture(tDepth, vUv).r));
-  vec3 dir = normalize(ray);
+  vec3 ray=cameraRay(vUv), dir=normalize(ray);
+  float reach=min(${localAirReach}.,length(ray)*viewDepth(texture(tDepth,vUv).r));
   float transmission = 1.;
   vec3 light = vec3(0.);
-  float forward = pow(max(dot(dir, uStarDir), 0.), 10.);
-  vec3 day = vec3(0.19, 0.29, 0.32) + forward * vec3(1., 0.68, 0.39) * uStarTint;
   // In daylight the low inversion burns off. Suspended droplets still pick
   // out a sun-facing gap in the canopy, and rain restores a shallow wet layer.
   float fair = clearAfternoon()*(1.-smoothstep(0.02,0.35,uSheet));
   vec2 densityRange=mix(vec2(0.002,0.025),vec2(0.00015,0.0017),fair);
-  float mu=max(dot(dir,uStarDir),0.);
-  float wing=mu*mu; wing*=wing;
-  float beam=wing*(.45+.55*wing)*(1.-uNight)*(1.-.90*uStorm)*smoothstep(-.015,.09,uStarDir.y);
-  float lowMist=1.-smoothstep(0.76,0.98,fair);
-  if(lowMist==0. && beam<=${shaftFloor}){ o=vec4(0.,0.,0.,1.); return; }
-  // One cloud sample suffices across a short sightline under a high deck.
+  float mu=dot(dir,uStarDir);
+  // Henyey-Greenstein phase, with forward scattering from suspended droplets.
+  const float g=.58;
+  float phase=(1.-g*g)/(4.*PI*pow(1.+g*g-2.*g*mu,1.5));
+  float lowMist=1.-smoothstep(.76,.98,fair);
   float daylight = uNight < .999 ? 1.-.62*cloudColumn(uCam+dir*(reach*.5),uStarDir).a : 0.;
-  float start = 0.;
-  for (int i = 1; i <= 10; ++i) {
-    float u = .1 * float(i);
-    float end = reach * u * (.65 + .35*u), stepLength = end - start;
-    vec3 wp = uCam + dir * ((start + end) * 0.5); start = end;
-    vec2 uv = fieldUV(wp.xz);
-    float footprint = atlasCoverage(uv);
-    if (footprint <= 0.) continue;
-    vec2 levels = textureLod(uValleyGround, uv, 0.).gb;
-    float bed = groundHeight(levels.x), water = groundHeight(levels.y);
-    float above = wp.y - max(water, bed);
-    if (above < -0.3 || above > (beam > ${shaftFloor} ? 11. : 3.8)) continue;
-    float shore = 1.-smoothstep(-.12,1.25,bed-water);
-    float aerosol = 0.;
-    if (beam > ${shaftFloor}) {
-      float cover=canopyCover(wp);
-      float particles=cover*(1.-smoothstep(4.5,11.,above))+.18*shore*(1.-smoothstep(1.,4.2,above));
-      aerosol=.011*smoothstep(${shaftFloor},.76,beam)*particles*smoothstep(.08,1.,above)*footprint;
-    }
-    if (lowMist==0. && aerosol<.000025) continue;
-    // Air moves through the fixed openings, with its density anchored to the
-    // valley. Walking or turning the camera cannot drag a shaft with it.
-    float drift = vnoise(wp.xz * .29 + vec2(-.095,.037)*uTime + above*.16);
-    aerosol *= mix(.38,1.28,smoothstep(.17,.83,drift));
-    float density = 0.;
-    if (lowMist>0. && above<3.8) {
-      float wet = clamp(textureLod(uGround, uv, 0.).r + uSheet + .53*shore, 0., 1.);
-      density = lowMist*footprint*mix(densityRange.x,densityRange.y,wet)*(.3+drift)*exp(-max(0.,above)*1.35);
-    }
-    float scatter = 1. - exp(-(density + aerosol) * stepLength);
-    if(scatter<0.00008) continue;
-    vec3 incident = vec3(0.021, 0.040, 0.068);
-    if (uNight < 0.999) {
-      float sun = mistSun(wp, uSunLayers.x);
-      if (uSunBlend > 0.) sun = mix(sun, mistSun(wp, uSunLayers.y), uSunBlend);
-      sun *= daylight;
-      incident = mix(day * (0.28 + 0.72 * sun), incident, uNight);
-      vec3 shaft = sun * uStarTint * vec3(1.65,1.26,0.75);
-      incident = mix(incident,shaft,aerosol / max(0.0001,density+aerosol));
-    }
+  const int samples=40;
+  float stepLength=reach/float(samples);
+  for(int i=0;i<samples;i++){
+    vec3 wp=uCam+dir*((float(i)+.5)*stepLength);
+    vec2 uv=fieldUV(wp.xz); float footprint=atlasCoverage(uv);
+    if(footprint<=0.) continue;
+    vec2 levels=textureLod(uValleyGround,uv,0.).gb;
+    float bed=groundHeight(levels.x), water=groundHeight(levels.y);
+    float above=wp.y-max(water,bed);
+    if(above<-.3 || above>15.) continue;
+    float shore=1.-smoothstep(-.12,1.25,bed-water);
+    float wet=clamp(textureLod(uGround,uv,0.).r+uSheet+.53*shore,0.,1.);
+    float drift=vnoise(wp.xz*.29+vec2(-.095,.037)*uTime+above*.16);
+    float density=lowMist*footprint*mix(densityRange.x,densityRange.y,wet)*(.3+drift)*exp(-max(0.,above)*1.35);
+    float shelter=canopyCover(wp);
+    float dust=footprint*shelter*(.009+.012*drift)*exp(-max(0.,above)*.12);
+    density+=dust;
+    float scatter=1.-exp(-density*stepLength);
+    if(scatter<.00008) continue;
+    vec3 incident=vec3(.021,.040,.068);
+    if(uNight<.999) incident=mix(vec3(.10,.14,.17)+uStarTint*vec3(3.95,3.03,2.02)*phase*directSun(wp)*daylight*(1.-.88*uStorm)*smoothstep(.01,.18,uStarDir.y),incident,uNight);
     if (uNight > 0.001) {
       float glow = glowI(textureLod(uGlow, uv, 0.).r);
       vec3 colony = textureLod(uFloraSpill, uv, 0.).rgb;

@@ -183,9 +183,13 @@ void main(){
   float rim=1.-smoothstep(0.91,1.,abs(s));
   if (rim*thickness<0.094+0.16*t*fines) discard;
   float air=smoothstep(0.10,0.80,t);
+  // Dense white ribbons peel away on either side of the bedrock notch. The
+  // thinner water between them keeps its reflected color as it accelerates.
+  float rib=0.5+0.5*cos(9.4*s+1.1*bend+0.48*sin(2.1*moving));
+  float veil=smoothstep(0.15,0.82,rib);
   float ropes=vnoise(vec2(16.*s+1.35*bend,3.6*moving));
   float pearl=smoothstep(0.29,0.77,0.36*ropes+0.32*threads+0.20*fines+0.12*coarse+0.10*air);
-  pearl*=0.65+0.35*smoothstep(0.18,0.82,fines);
+  pearl*=mix(0.54,1.14,veil)*(0.71+0.29*smoothstep(0.18,0.82,fines));
   vec3 N=normalize(cross(dFdx(vWP),dFdy(vWP)));
   if(dot(N,uCam-vWP)<0.) N=-N;
   N=normalize(N+vec3((threads-0.5)*0.65,(fines-0.5)*0.18,0.));
@@ -193,9 +197,9 @@ void main(){
   vec3 sky=skyBase(reflection);
   float sun=directLight(vWP);
   float glint=pow(max(0.,dot(N,normalize(V+uSunDir))),48.);
-  vec3 water=vec3(0.018,0.062,0.051)*(0.5+0.5*coarse)+sky*(0.10+0.18*pow(1.-abs(dot(N,V)),3.));
+  vec3 water=vec3(0.021,0.105,0.092)*(0.48+0.52*coarse)+sky*(0.10+0.18*pow(1.-abs(dot(N,V)),3.));
   vec3 white=vec3(0.78,0.84,0.80)*(0.06+2.75*ambient(N)+0.42*uSunCol*sun);
-  vec3 lit=mix(water*(1.-0.88*uNight),white,pearl*(0.55+0.44*air))+uSunCol*sun*glint*0.40;
+  vec3 lit=mix(water*(1.-0.88*uNight),white,min(1.,pearl*(0.58+0.45*air)))+uSunCol*sun*glint*0.40;
   o=vec4(tonemap(fogged(lit,vWP)),0.);
 }`
   );
@@ -236,7 +240,7 @@ void main(){
   vec3 p=vec3(x+spread*u,${bottom.toFixed(3)}+0.055,z+0.02+downstream*u);
   float size;
   if(vKind==0){
-    p.y+=0.12*u+(0.055+0.08*r.y)*sin(3.14159*u);
+    p.y+=(0.14+0.22*burst.y)*u+(0.09+0.15*r.y)*sin(3.14159*u);
     p.xz+=WIND_DIR*(0.10+0.32*max(0.,windWave(vec2(x,z))*uWind))*u*u;
     size=(0.23+0.23*r.y)*(0.68+1.30*u);
     vFade=0.085+0.105*burst.y;

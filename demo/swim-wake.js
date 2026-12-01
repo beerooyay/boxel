@@ -77,7 +77,7 @@ export function createSwimWake(surface, levelAt, emitLight) {
   const contact={};
   let lastForced=-Infinity;
 
-  function update(fox, origin, basis, xSpeed, zSpeed, dt, t, swimming, night) {
+  function update(fox, origin, basis, xSpeed, zSpeed, dt, t, swimming, night, grounded = false) {
     const [x,y,z]=origin, level=levelAt(x,z);
     const nearby=y<level+0.22;
     const centreWet=nearby && surface.contactAt(x,z,water);
@@ -103,7 +103,8 @@ export function createSwimWake(surface, levelAt, emitLight) {
     bowForce=0;
     for (let i=0; i<PARTS; i++) {
       const part=parts[i], k=4*i;
-      const found=nearby && Number.isFinite(bounds[k]);
+      // Grounded feet have discrete sole strikes, while swimming limbs push continuously.
+      const found=nearby && !(grounded && i>=1 && i<=4) && Number.isFinite(bounds[k]);
       const a=found ? (bounds[k+1]-bounds[k])/2 : 0;
       const length=found ? (bounds[k+2]+bounds[k+3])/2 : 0;
       const side=found ? (bounds[k]+bounds[k+1])/2 : 0;

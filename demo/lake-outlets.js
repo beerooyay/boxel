@@ -33,11 +33,11 @@ for (const r of lakeOutlets) {
   }
 }
 
-export function outletAt(x,z) {
+export function outletAt(x,z,terrain=false) {
   // The two bounding boxes are disjoint, including the full bank skirts.
   let r;
   if (x>=-89 && x<=-15 && z>=-24 && z<=9) r=lakeOutlets[0];
-  else if(x>=-32 && x<=16 && z>=18 && z<=92) r=lakeOutlets[1];
+  else if(x>= (terrain?-52:-32) && x<=(terrain?36:16) && z>=18 && z<=(terrain?112:92)) r=lakeOutlets[1];
   else return null;
   const axis=r.west?r.x-x:z-r.z;
   const s=Math.min(r.length,Math.max(0,axis));
@@ -47,18 +47,45 @@ export function outletAt(x,z) {
   const d=Math.hypot(x-cx,z-cz);
   const side=r.west?z-cz:x-cx;
   // An inside bar alternates banks through successive bends.
-  const width=(a.width+(b.width-a.width)*t)*(1+.19*Math.sin(.21*s)*Math.tanh(side));
-  if(d>=width+8) return null;
-  return {x:cx,z:cz,d,width,depth:a.depth+(b.depth-a.depth)*t,
+  let width=(a.width+(b.width-a.width)*t)*(1+.19*Math.sin(.21*s)*Math.tanh(side));
+  // At the end of each run the current loses its grip. Willow scours a pocket
+  // beneath its north bank. At Reedwater a broad, two-lobed backwater opens
+  // on the eastern side of a lower bar. Both outer banks taper to the valley.
+  const terminal=smooth(r.length-17,r.length-6,s);
+  if(terminal>0) {
+    const outward=Math.tanh(side*.65);
+    const lobe=r.west ? .55-1.05*outward+.52*Math.cos((s-r.length+4)*.33)
+      : 1.40+1.26*outward+1.03*Math.cos((s-r.length+2)*.48);
+    width+=terminal*lobe;
+  }
+  const skirt=8+(terrain && !r.west ? 19*terminal*smooth(r.length-2,r.length+8,axis) : 0);
+  if(d>=width+skirt) return null;
+  return {x:cx,z:cz,d,width,skirt,depth:a.depth+(b.depth-a.depth)*t,
     level:a.level+(b.level-a.level)*t,dx:a.dx+(b.dx-a.dx)*t,dz:a.dz+(b.dz-a.dz)*t,
-    mouth:smooth(1,11,axis)};
+    mouth:smooth(1,11,axis),terminal,bankSide:side,west:r.west,station:s};
 }
 export function outletBed(site,ground,distanceFromTrail) {
   const {level,depth,width,d,mouth}=site;
-  const bed=level-depth+depth*smooth(.12,1.,d/width)
+  let bed=level-depth+depth*smooth(.12,1.,d/width)
     +.62*smooth(.87,1.45,d/width);
+  if (site.terminal>0) {
+    const edge=d/width, side=Math.tanh(site.bankSide);
+    if(site.west) {
+      // Outside the swimming lane the north side rises in two bedrock benches.
+      const bench=smooth(.65,.84,edge)*(1-smooth(1.19,1.50,edge));
+      const beds=.38+.74*smooth(.79,.88,edge)+.48*smooth(1.01,1.08,edge);
+      bed+=site.terminal*bench*(.5-.5*side)*beds;
+    } else {
+      // A shallow shelf breaks up the east bank; light reaches its bed.
+      const shelf=smooth(.38,.72,edge)*(1-smooth(.88,1.22,edge));
+      bed+=site.terminal*shelf*(.52+.46*side)*(.58+.36*Math.cos(.43*site.station));
+    }
+  }
   // Feather the mouths into the old lake bed and leave the graded treads clear.
   const profile=bed+Math.min(0,ground-bed)*(1-mouth);
-  const land=(1-smooth(width+1.2,width+8,d))*smooth(1.25,3.4,distanceFromTrail);
+  const shoulder=smooth(1.25,3.4,distanceFromTrail);
+  const original=(1-smooth(width+1.2,width+8,d))*shoulder;
+  const extended=(1-smooth(width+1.2,width+(site.skirt??8),d))*shoulder;
+  const land=original+(extended-original)*smooth(6,16,distanceFromTrail);
   return ground+(profile-ground)*land;
 }

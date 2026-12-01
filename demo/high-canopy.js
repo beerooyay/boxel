@@ -512,7 +512,7 @@ export function highCanopySites(heightAt, noise, random, half, pathCover, waterL
 
 // Group trunks by shape and position once. This instance list also places the
 // real foliated shoots in the ground shelter bake and supplies the water reflection.
-export function forestStands(localTrees, uplandTrees, isletTree, noise, random, groundAt, lookoutMaple) {
+export function forestStands(localTrees, uplandTrees, isletTree, noise, random, groundAt, lookoutMaple, clearSite) {
   const width = 16,
     clusters = new Map();
   const meshes = treeSeeds.map((seed, i) => highCanopyMesh(random(seed), i));
@@ -552,6 +552,8 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
     const variant = maple || roseMaple ? 6 : islet ? 3 : form + (r() < 0.5 ? 3 : 0);
     const az = islet ? 2.73 : r() * 2 * Math.PI,
       spread = islet ? 1.23 : 0.86 + 0.38 * r();
+    const mesh = meshes[variant];
+    if (clearSite && !clearSite(x,y,z,h,spread,mesh)) return;
     const ix = Math.floor(x / width),
       iz = Math.floor(z / width),
       key = [variant, ix, iz].join(',');
@@ -572,7 +574,7 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
       };
       clusters.set(key, tile);
     }
-    const mesh = meshes[variant], c=Math.cos(az), s=Math.sin(az);
+    const c=Math.cos(az), s=Math.sin(az);
     let gx=0, gz=0;
     if (groundAt) {
       const r=Math.max(0.15,h*spread*0.10);

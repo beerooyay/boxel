@@ -27,3 +27,16 @@ test('gathering a lantern cap is local, height-aware and survives a reload', () 
   assert.deepEqual(saves,[1]);
   assert.equal(restored.picked,1);
 });
+
+test('one touch lights nearby drumcaps in sequence and settles while the player stays still',()=>{
+  const field=fieldActivities(()=>0,0,()=>{}),root=field.items[0];
+  const player={x:root.x,y:root.y,z:root.z},onsets=new Map();
+  for(let tick=0;tick<360;tick++){
+    field.advance(1/30,player);
+    field.light.forEach((v,i)=>{if(v>.04 && !onsets.has(i))onsets.set(i,tick)});
+  }
+  assert.ok(onsets.size>6);
+  assert.ok([...onsets.values()].some(t=>t>onsets.get(0)+5));
+  assert.ok(field.light.every(v=>v===0));
+  assert.ok([3,4,5].every(i=>!onsets.has(i)));
+});

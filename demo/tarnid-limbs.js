@@ -9,6 +9,11 @@ const profiles = {
   streamer: { forearm:.26, thigh:.44, hock:.37, toes:4, reach:.53, arch:1.12, nail:.27 }
 };
 
+export function pawToeCount(species) {
+  if (species.id === 'Horse_White') return 0;
+  return profiles[species.form]?.toes ?? 3;
+}
+
 export function sculptLeg(p,x,y,z,weight,form) {
   if(!weight || z<=2 || z>=16) return;
   const leg=profiles[form], front=y<0;

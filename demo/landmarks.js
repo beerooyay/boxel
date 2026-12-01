@@ -26,14 +26,14 @@ export const spring = { x: -18, z: -99, level: 5.5 };
 // the same height. Their inner ends pick up a walk in the original valley.
 export const rangeWalks = {
   headwaters: [[-12, -52, 5], [-16, -63, 7], [-18, -73, 7.7], [-26, -83, 7.4], [-34, -94, 6.9], [-37, -103, 7.5],
-    [-47, -109, 9.8], [-62, -110, 12], [-74, -99, 13.8], [-86, -86, 14], [-96, -71, 12]],
-  west: [[-49, 30, 7.6], [-58, 35, 8.7], [-70, 38, 9], [-82, 31, 8], [-93, 17, 6.8], [-101, 4, 6],
-    [-105, -10, 6.2], [-97, -24, 7.6], [-90, -40, 9.4], [-99, -55, 11], [-96, -71, 12]],
-  south: [[36, 43, 7], [43, 53, 8.3], [49, 68, 9], [56, 81, 11.4], [45, 94, 13.6], [30, 104, 14.9],
+    [-47, -109, 9.8], [-62, -110, 12], [-74, -99, 12.55], [-86, -86, 12.45], [-96, -71, 12]],
+  west: [[-49, 30, 3.8], [-58, 35, 5.5], [-70, 38, 7.6], [-82, 31, 8], [-93, 17, 5.8], [-101, 4, 2.2],
+    [-105, -10, 3.4], [-97, -24, 5.0], [-90, -40, 7.7], [-99, -55, 11], [-96, -71, 12]],
+  south: [[36, 43, 5.2], [43, 53, 6.5], [49, 68, 7.7], [56, 81, 9.0], [45, 94, 13.6], [30, 104, 14.9],
     [11, 111, 15.8], [-10, 106, 14], [-31, 94, 11], [-52, 86, 10], [-69, 72, 10], [-82, 55, 9.1], [-82, 31, 8]],
-  east: [[39, -29, 7.4], [50, -31, 8.3], [63, -29, 9.8], [75, -38, 12], [86, -45, 15],
-    [100, -39, 18], [109, -23, 21], [112, -5, 22.4], [105, 15, 20], [92, 32, 16.5],
-    [78, 44, 14.5], [71, 63, 12.8], [56, 81, 11.4]],
+  east: [[39, -29, 7.4], [50, -31, 8.3], [63, -29, 9.8], [75, -38, 10.9], [86, -45, 12.7],
+    [100, -39, 15.9], [109, -23, 15.4], [111, -5, 16.7], [104, 14, 13.5], [93, 28, 11.2],
+    [78, 44, 9.4], [71, 63, 9.1], [56, 81, 9.0]],
 };
 
 function springRadius(x, z) {
@@ -60,17 +60,17 @@ export const trail = [[-15, -21, 1.65], [-20, -18, 2.6], [-27, -16, 4.1], [-35, 
 export const shoreWalk = [[2,35], [8,30], [13,28], [19,27], [24,25], [29,23], [31,19],
   [32.5,13], [33,9], [31.5,5], [28,2], [26,-1], [25,-5], [22,-7], [19,-11]];
 export const valleyWalks = {
-  fern: [[-32, 4, 1], [-36, 7, 1.8], [-40, 10, 2.8], [-41, 14, 3.9], [-40, 18, 4.6], [-42, 22, 5.5], [-46, 25, 6.3], rangeWalks.west[0]],
-  terrace: [[20, 31, 1.3], [25, 33, 2.8], [28, 37, 4.4], [30, 42, 5.7], rangeWalks.south[0], [40, 43, 7.7], [43, 39, 8.3], [40, 36, 7.6], [35, 35, 6.1], [30, 36, 4.9], [28, 37, 4.4]],
+  fern: [[-23,30,.85], [-28,30.6,1.05], [-33,31.4,1.3], [-39,31.4,1.55], [-44,29.7,2.13], rangeWalks.west[0]],
+  terrace: [[20, 31, 1.3], [25, 33, 2.1], [28, 37, 2.8], [30, 42, 4.1], rangeWalks.south[0], [40, 43, 5.6], [43, 39, 5.9], [40, 36, 5.35], [35, 35, 4.45], [31, 35.8, 3.55], [28, 37, 2.8]],
   shelf: [[19, -11, 0.8], [23, -13, 1.9], [27, -16, 3.3], [29, -20, 4.8], [...hollowArch, 5.7], [30, -28, 6.3], [34, -30, 7.0], rangeWalks.east[0]],
   springSpur: [[34, -30, 7], [31, -37, 7.2], [24, -39, 6.1], [20, -44, 6.6], [17, -50, 7.6], [12, -51, 8], [11, -44, 8.5]],
-  southKnoll: [[-32, 4, 1], [-35, 0, 1.2], [-39, 2, 2.4], [-45, 9, 3.8], [-49, 18, 5.5], [-49, 30, 7.6]],
-  heath: [[-49, 30, 7.6], [-44, 36, 7], [-36, 41, 6.5], [-31, 48, 7.1], [-25, 51, 7.7], [-21, 47, 8.0]],
+  southKnoll: [[-23,30,.85], [-25,34,1.3], [-31,37,2.25], [-38,38,3.1], [-45,35,3.85], rangeWalks.west[0]],
+  heath: [rangeWalks.west[0], [-45, 39, 5.0], [-36, 41, 6.5], [-31, 48, 7.1], [-25, 51, 7.7], [-21, 47, 8.0]],
   archAscent: [rangeWalks.east[2], ...[
     [36,-13,10.7], [41,-9.8,12.0], [45,-6,13.1], [46,-2.5,13.8], [44,-0.2,14.5],
     [38,0.9,15.8], [33,1.1,16.9], [31.6,3.2,17.5], [34.2,6.3,18.3],
-    [37.2,8.6,19.0], [36.8,11,19.6], [32.1,11.1,20.5], [27,8.8,21.4],
-    [23.6,6.2,22.1], [22,3.4,22.25], [22,archCrestOffset(22),22.25],
+    [37.2,8.6,19.0], [36.8,11,19.6], [32.1,11.1,20.0], [27,8.8,20.30],
+    [23.6,6.2,21.45], [22,3.4,22.25], [22,archCrestOffset(22),22.25],
   ].map(([along, across, y])=>[...archPoint(along,across),y])],
 };
 // Survey the low routes along the existing ground. The crossing uses the
@@ -80,6 +80,7 @@ const poolZ = falls.lip+3.45;
 const fallsBank = [riverX(poolZ)+3.45, poolZ];
 const fordBank = [riverX(-25)+4.4, -25];
 export const approachWalks = {
+  meadow: [shoreWalk[0], [5.5,42], [8,48.8], [13,52], [20,53], [27,50], [25,44.5], [24,39], valleyWalks.terrace[1].slice(0,2)],
   terrace: [shoreWalk[3], [19.3,29], valleyWalks.terrace[0].slice(0,2)],
   ford: [shoreWalk.at(-1), [17,-15], [13,-18], [7,-22], [2,-24.5], fordBank,
     [riverX(-25),-25], [-8.8,-25], [-11,-24], trail[0].slice(0,2)],
@@ -93,9 +94,9 @@ export const approachWalks = {
 // long and short axes of its level centre and gently blended shoulders.
 export const overlooks = [
   [-47, -21, 8.0, 3.3, 2.4], [-22, -29, 12.0, 3.4, 2.5], [-41, -35, 19.9, 4.0, 3.0],
-  [-43, 15, 4.0, 2.6, 2.0], [45, 39, 8.3, 3.0, 2.3], [35, -32, 7.0, 2.6, 2.3],
+  [-39, 31.4, 1.55, 2.6, 2.0], [45, 39, 5.9, 3.0, 2.3], [35, -32, 7.0, 2.6, 2.3],
   [11, -44, 8.5, 3.1, 2.2], [-21, 47, 8.0, 3.1, 2.3], [-100, -55, 11, 3.2, 2.4],
-  [14, 113, 15.8, 3.3, 2.5], [115, -5, 22.4, 3.2, 2.5], [-87, -88, 14, 2.9, 2.1],
+  [14, 113, 15.8, 3.3, 2.5], [114, -5, 16.7, 3.2, 2.5], [-87, -88, 14, 2.9, 2.1],
 ];
 // Terrain, grazing cover and tree placement all query these treads. Index only
 // segments that can affect each eight-metre square, including room for boulders.
@@ -179,6 +180,7 @@ function gradeWalks(x, z, base) {
   // Settle excess fill back into the hillside. Ease into the surveyed
   // crest and outer crossings where the path joins a fixed-height surface.
   const settled = (1-smooth(46,62,Math.max(Math.abs(x),Math.abs(z))))
+    * smooth(21,32,Math.hypot(x+38,z-27)) * smooth(1.02,1.65,meadowDistance(x,z))
     * smooth(0,11,Math.hypot(x-hollowArch[0],z-hollowArch[1]))
     * smooth(0,13,Math.hypot(x-valleyWalks.archAscent.at(-1)[0],z-valleyWalks.archAscent.at(-1)[1]));
   let nearest = reach, total = 0, height = 0;
@@ -255,6 +257,31 @@ function joinBank(base, bed, bankTop, d, z) {
   const bank=bed+(Math.min(base,bed)-bed)*smooth(-18,-14,z);
   return base+(bank-base)*(1-smooth(bankTop,7.5,d))*smooth(spring.z,spring.z+10,z);
 }
+// The broad south field runs from the landing up to a gently rising bench.
+export const southMeadow = {x:15,z:49,rx:19,rz:16};
+export function meadowDistance(x,z) {
+  return Math.hypot((x-southMeadow.x)/southMeadow.rx,(z-southMeadow.z)/southMeadow.rz);
+}
+function settleBasinAndMeadow(x,z,base) {
+  if (x>-76 && x<-4 && z>-11 && z<45) {
+    // A shallow apron curves around the new west arm. Its inner end overlaps
+    // the original basin below lake level so swimmers can cross the join.
+    const dx=(x+36)/25.5, dz=(z-14.5-.08*(x+36))/15.6;
+    const r=Math.hypot(dx,dz);
+    if (r<1.42) {
+      const bed=-3.9+3.62*smooth(.23,.93,r)+1.18*smooth(.83,1.23,r);
+      base+=Math.min(0,bed-base)*(1-smooth(1.04,1.42,r));
+    }
+  }
+  if (x>-12 && x<44 && z>25 && z<73) {
+    const r=meadowDistance(x,z);
+    if (r<1.40) {
+      const ground=1.62+.034*(z-35)+.035*(x-6)+.19*Math.sin(.19*z+.07*x)+.09*Math.cos(.33*x-.11*z);
+      base+=(ground-base)*(1-smooth(.89,1.40,r))*smooth(3,8,Math.hypot(x-8,z-30));
+    }
+  }
+  return base;
+}
 export function terrainHeight(x, z, base, shapedBanks=true) {
   // A talus shoulder supports the winding approach at the solid eastern toe.
   // Keep the suspended centre and the southern view through the arch open.
@@ -270,6 +297,8 @@ export function terrainHeight(x, z, base, shapedBanks=true) {
     if (radius<1) {
       const shoulder=19.6-0.19*(along-29)+0.68*Math.sin(along*.31+across*.23)+2.75*ribs*south;
       base+=Math.max(0,shoulder-base)*(1-smooth(0.20,1,radius));
+      // Scree fans out below the rock landing and supports its narrow tread.
+      base+=1.25*(1-smooth(0,1,Math.hypot((along-21.5)/7,(across-1.2)/5)));
     }
   }
   for (const [cx, cz, rx, rz, height, phase] of hills) {
@@ -294,8 +323,9 @@ export function terrainHeight(x, z, base, shapedBanks=true) {
     // The outer treads cross existing terraces. Within the old valley the
     // clearing is the destination and gets the final, level cut.
     if (edge > 56) base = restSurface(x,z,base,false);
+    if (shapedBanks) base=settleBasinAndMeadow(x,z,base);
     base = gradeWalks(x,z,base);
-    const outlet=shapedBanks && outletAt(x,z);
+    const outlet=shapedBanks && outletAt(x,z,true);
     if(outlet) base=outletBed(outlet,base,trailDistance(x,z));
     if (edge <= 56) base = restSurface(x,z,base,false);
   }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { approachWalks, archCrestOffset, archPoint, crestWalk, groundTrails, hollowArch, inRestArea, overlooks, rangeWalks, riverFlow, riverX, shoreWalk, spring, terrainHeight, trail, trailCover, trailDistance, valleyWalks, waterLevel } from '../demo/landmarks.js';
+import { approachWalks, archCrestOffset, archPoint, crestWalk, groundTrails, hollowArch, meadowDistance, inRestArea, overlooks, rangeWalks, riverFlow, riverX, shoreWalk, spring, terrainHeight, trail, trailCover, trailDistance, valleyWalks, waterLevel } from '../demo/landmarks.js';
 import { createRidgeArch } from '../demo/ridge-landmark.js';
 
 test('the full tread of every valley walk survives spatial bin boundaries', () => {
@@ -163,6 +163,23 @@ test('the level centre of each inner overlook stays clear of trees and boulders'
       const px = x + rx * 0.55 * Math.cos(angle), pz = z + rz * 0.55 * Math.sin(angle);
       assert.ok(Math.abs(terrainHeight(px, pz, 8) - y) < 0.01);
       assert.ok(inRestArea(px, pz));
+    }
+  }
+});
+
+test('the west arm carries swimming depth across the join and the south meadow reaches both walks', () => {
+  for (let x=-51; x<=-21; x+=.25)
+    assert.ok(waterLevel(x,15)-terrainHeight(x,15,5)>1.5);
+  const route=approachWalks.meadow;
+  assert.deepEqual(route[0],shoreWalk[0]);
+  assert.deepEqual(route.at(-1),valleyWalks.terrace[1].slice(0,2));
+  assert.ok(route.some(([x,z])=>meadowDistance(x,z)<.25));
+  for (let i=1; i<route.length; i++) {
+    const [x,z]=route[i-1], [tx,tz]=route[i];
+    for (let j=0;j<=24;j++) {
+      const px=x+(tx-x)*j/24,pz=z+(tz-z)*j/24;
+      assert.ok(terrainHeight(px,pz,5)-waterLevel(px,pz)>.5);
+      assert.ok(trailDistance(px,pz)<1e-6);
     }
   }
 });
