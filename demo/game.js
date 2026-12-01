@@ -3983,7 +3983,7 @@ const pawTracks = !TEST && createPawTracks(gl,program,terrainFloor);
 let pawRipples = 0, lastPawRipple = null;
 const pawContacts = createPawContacts(terrainFloor,
   (x,z,ground)=>stoneTop(x,z,player.y+.18,ground), waterLevel,
-  (x,z,depth,radius)=>{
+  (x,z,depth,radius,leg)=>{
     const bank = -depth;
     if (bank<-.055) return;
     if (bank>=0) footstep(x,z,false,player.wet,Math.hypot(player.vx,player.vz)>2.6);
@@ -3992,7 +3992,7 @@ const pawContacts = createPawContacts(terrainFloor,
       terrainFloor(x,z+.10)-terrainFloor(x,z-.10))/.20;
     const dirt = !sand && (trailCover(x,z)>.06 || bank<7 && outcrop(x,z)<.29);
     if ((sand || dirt) && slope<.69) pawTracks.add(x,z,foxPose.yaw,radius,
-      pawToeCount(fox.species),sand?.93:.73,sand?'wet sand':'loose dirt');
+      pawToeCount(fox.species),sand?.93:.73,sand?'wet sand':'loose dirt',fox.species.id==='Rivergale' ? (leg%2===0 ? 1 : -1) : 0);
   },
   (x,z,depth,radius)=>{
     const level=waterLevel(x,z);
@@ -4938,7 +4938,7 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   } else gl.uniform4f(TERRAIN.u('uFoxShadow'),0,0,0,0);
   drawIndexedPatches(near, planes, eye, opts.px * 400 / opts.tanY);
   drawMountainPatches(far, planes);
-  if(pawTracks) pawTracks.draw(VP,mirror,mirror<0 ? reflectionLevel-.02 : -1e9);
+  if(pawTracks) pawTracks.draw(VP,mirror,mirror<0 ? reflectionLevel-.02 : -1e9,lightDirection);
   common(ROCK, eye, VP, mirror, t); drawRocks(VP, mirror, opts.px * 400 / opts.tanY, planes);
   gl.disable(gl.CULL_FACE);
   if (!outsideView(planes,fallsBounds,7.8,4.2)) {

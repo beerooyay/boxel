@@ -37,15 +37,16 @@ export function createPawContacts(groundAt, supportAt, levelAt, step, ripple) {
 // A bounded world-space history survives turning around and returning to a
 // print. Stamp geometry conforms to the same terrain triangles as the beach.
 export function createPawTracks(gl, program, heightAt) {
-  const capacity = 512, stride = 7, vertices = 24;
+  const capacity = 512, stride = 8, vertices = 24;
   const vertex = `
     layout(location=0) in vec3 aPos;
     layout(location=1) in vec4 aPad;
+    layout(location=2) in float aThumb; flat out float vThumb; out vec2 vXZ;
     uniform mat4 uVP; uniform float uMirror;
     out vec2 vPad; out float vHeight; flat out float vToes, vPress;
-    void main(){ vPad=aPad.xy; vHeight=aPos.y; vToes=aPad.z; vPress=aPad.w;
+    void main(){ vXZ=aPos.xz; vThumb=aThumb; vPad=aPad.xy; vHeight=aPos.y; vToes=aPad.z; vPress=aPad.w;
       gl_Position=uVP*vec4(aPos.x,aPos.y*uMirror,aPos.z,1.); }`;
-  const fragment = `in vec2 vPad; in float vHeight; uniform float uClip; flat in float vToes, vPress; out vec4 o;
+  const fragment = `flat in float vThumb; in vec2 vXZ, vPad; in float vHeight; uniform float uClip; flat in float vToes, vPress; out vec4 o;
     float oval(vec2 p,vec2 r){ return length(p/r)-1.; }
     void main(){
       if(vHeight<uClip) discard;
@@ -58,21 +59,36 @@ export function createPawTracks(gl, program, heightAt) {
       }else{
         float heel=oval(vec2(p.x,p.y+.28+.16*p.x*p.x),vec2(.57,.42));
         d=heel;
+        float front=vToes-abs(vThumb);
         for(int i=0;i<5;i++){
-          if(float(i)>=vToes) break;
-          float lane=(2.*float(i)+1.-vToes)/(vToes-1.);
+          if(float(i)>=front) break;
+          float lane=(2.*float(i)+1.-front)/(front-1.);
           vec2 q=p-vec2(.64*lane,.54-.29*lane*lane);
           q.x-=.23*lane*q.y;
-          d=min(d,oval(q,vec2(.59/vToes,.235)));
+          d=min(d,oval(q,vec2(.59/front,.235)));
+        }
+        if(vThumb!=0.){
+          vec2 q=p-vec2(.75*vThumb,-.20);
+          q.x-=.36*vThumb*q.y;
+          d=min(d,oval(q,vec2(.14,.19)));
         }
       }
       float aa=clamp(fwidth(d),.035,.62);
-      float pad=1.-smoothstep(-aa,aa,d);
-      float rim=(1.-smoothstep(.03,.44+aa,abs(d-.17)))*(1.-pad);
-      if(pad+rim<.012) discard;
-      // Multiply the already-lit soil, retaining sand grains and shadow.
-      float press=vPress*(.60*pad-.095*rim);
-      o=vec4(vec3(1.)-press*vec3(1.,.96,.89),1.);
+      float bowl=1.-smoothstep(-.85-aa,.40+aa,d);
+      float lip=1.-smoothstep(.0,.45+aa,abs(d-.30));
+      // Millimetres of compressed soil. Recover the relief slope in world
+      // coordinates so the lit inner wall follows the sun as the camera turns.
+      float h=vPress*(-.0045*bowl+.0008*lip);
+      vec2 dx=dFdx(vXZ),dy=dFdy(vXZ);
+      float det=dx.x*dy.y-dx.y*dy.x;
+      vec2 slope=vec2(0.);
+      if(abs(det)>1e-12)
+        slope=(dFdx(h)*vec2(dy.y,-dy.x)+dFdy(h)*vec2(-dx.y,dx.x))/det;
+      float light=dot(normalize(vec3(-slope.x,1.,-slope.y)),uSunDir)-uSunDir.y;
+      float relief=clamp(light,-.32,.30)*.80*(1.-smoothstep(.30,.9,fwidth(d)));
+      if(bowl+lip<.006) discard;
+      float tint=.13*vPress*bowl-relief;
+      o=vec4(vec3(max(-tint,0.)),max(tint,0.));
     }`;
   const shader = program(vertex,fragment);
   const vao = gl.createVertexArray(), buf = gl.createBuffer();
@@ -80,29 +96,30 @@ export function createPawTracks(gl, program, heightAt) {
   gl.bufferData(gl.ARRAY_BUFFER,capacity*vertices*stride*4,gl.DYNAMIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,3,gl.FLOAT,false,stride*4,0);
   gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1,4,gl.FLOAT,false,stride*4,12);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2,1,gl.FLOAT,false,stride*4,28);
   gl.bindVertexArray(null);
   const patch=new Float32Array(vertices*stride), recent=new Array(capacity);
   let next=0, size=0;
-  function add(x,z,yaw,radius,toes,strength,material){
+  function add(x,z,yaw,radius,toes,strength,material,thumb=0){
     let k=0; const sin=Math.sin(yaw), cos=Math.cos(yaw);
     for(let v=-1;v<1;v++) for(let u=-1;u<1;u++){
       for(const [du,dv] of [[0,0],[1,0],[0,1],[1,0],[1,1],[0,1]]){
         const side=u+du, forward=v+dv;
         const px=x+radius*(cos*side+sin*forward), pz=z+radius*(sin*side-cos*forward);
         patch[k++]=px; patch[k++]=heightAt(px,pz)+.0018; patch[k++]=pz;
-        patch[k++]=side; patch[k++]=forward; patch[k++]=toes; patch[k++]=strength;
+        patch[k++]=side; patch[k++]=forward; patch[k++]=toes; patch[k++]=strength; patch[k++]=thumb;
       }
     }
     gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferSubData(gl.ARRAY_BUFFER,next*patch.byteLength,patch);
-    recent[next]={x,z,radius,toes,yaw,material};
+    recent[next]={x,z,radius,toes,yaw,material,thumb};
     next=(next+1)%capacity; size=Math.min(capacity,size+1);
   }
-  function draw(vp,mirror,clip){
+  function draw(vp,mirror,clip,sun){
     if(!size) return;
     gl.useProgram(shader); gl.uniformMatrix4fv(shader.u('uVP'),false,vp); gl.uniform1f(shader.u('uMirror'),mirror);
-    gl.uniform1f(shader.u('uClip'),clip);
+    gl.uniform1f(shader.u('uClip'),clip); gl.uniform3fv(shader.u('uSunDir'),sun);
     gl.bindVertexArray(vao); gl.depthMask(false); gl.enable(gl.BLEND);
-    gl.blendFuncSeparate(gl.DST_COLOR,gl.ZERO,gl.ZERO,gl.ONE);
+    gl.blendFuncSeparate(gl.DST_COLOR,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1,-1);
     gl.drawArrays(gl.TRIANGLES,0,size*vertices);
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.BLEND); gl.depthMask(true);

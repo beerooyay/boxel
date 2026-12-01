@@ -3,7 +3,7 @@ import { UNDERCOAT } from './tarnid-coat.js';
 // Width changes follow the load-bearing muscles of the existing rig. The paw
 // and toe joints keep their authored hinges through walking and paddling.
 const profiles = {
-  plume:    { forearm:.33, thigh:.25, hock:.26, toes:4, reach:.65, arch:.96, nail:.52 },
+  plume:    { forearm:.33, thigh:.25, hock:.26, toes:4, innerThumb:true, reach:.65, arch:.96, nail:.52 },
   mineral:  { forearm:.43, thigh:.41, hock:.43, toes:4, reach:.72, arch:1.04, nail:.49 },
   heavy:    { forearm:.21, thigh:.24, hock:.24, toes:5, reach:1.05, arch:.86, nail:.73 },
   streamer: { forearm:.26, thigh:.44, hock:.37, toes:4, reach:.53, arch:1.12, nail:.27 }
@@ -11,7 +11,8 @@ const profiles = {
 
 export function pawToeCount(species) {
   if (species.id === 'Horse_White') return 0;
-  return profiles[species.form]?.toes ?? 3;
+  const paw=profiles[species.form];
+  return paw ? paw.toes+Number(Boolean(paw.innerThumb)) : 3;
 }
 
 export function sculptLeg(p,x,y,z,weight,form) {
@@ -66,18 +67,20 @@ export function addPaw(box,joint,form,bib,vertex,indices,contactIndices) {
     const j=id-k+(k+1)%sides;
     indices.push(id-sides,j-sides,id,j-sides,j,id);
   }
-  for(let toe=0;toe<count;toe++) {
+  for(let toe=0;toe<count+Number(Boolean(leg.innerThumb));toe++) {
+    const thumb=toe===count, inward=-Math.sign(centre);
     const lane=toe-(count-1)/2, outer=Math.abs(lane)/((count-1)/2);
-    const rootX=centre+lane*step*.84;
-    const tipY=box.front-leg.reach*(1.48-.78*outer);
-    const sweep=lane*step*(form==='heavy'?.30:.22);
-    const height=box.top*leg.arch*(1-.14*outer), width=.53*step;
+    const rootX=centre+(thumb ? inward*step*1.77 : lane*step*.84);
+    const startY=thumb ? rootY+.17*(box.back-box.front) : rootY;
+    const tipY=thumb ? startY-.46*(box.back-box.front) : box.front-leg.reach*(1.48-.78*outer);
+    const sweep=thumb ? inward*.57*step : lane*step*(form==='heavy'?.30:.22);
+    const height=box.top*leg.arch*(1-.14*outer), width=(thumb?.40:.53)*step;
     const start=indices.length;
     for(let r=0;r<toeRings.length;r++) {
       const [t,radius,low,high]=toeRings[r];
       for(let k=0;k<sides;k++) {
         const a=2*Math.PI*k/sides, nx=Math.cos(a), nz=Math.sin(a);
-        const p=[rootX+t*t*sweep+width*radius*nx,rootY+(tipY-rootY)*t,
+        const p=[rootX+t*t*sweep+width*radius*nx,startY+(tipY-startY)*t,
           height*(low+(high-low)*(.5+.5*nz))];
         const tint=pigment.map((v,c)=>v*(.70+.30*(1-Math.abs(nx)))+.07*bib[c]*Math.max(0,nz));
         const id=vertex(p,[nx,-.55*t*t,nz],skin,bones,tint,UNDERCOAT);
