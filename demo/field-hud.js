@@ -1,22 +1,15 @@
 // North is -z in the valley. The chart uses the same height and water surfaces as the player.
-import { WORLD_HALF, approachWalks, groundTrails, valleyWalks, shoreWalk, crestWalk, waterLevel, summit, hollowArch } from './landmarks.js';
+import { WORLD_HALF, approachWalks, groundTrails, valleyWalks, shoreWalk, crestWalk, waterLevel, summit, caveMouth } from './landmarks.js';
 
 import { fieldSites } from './field-sites.js';
 
 const switchbacks = valleyWalks.archAscent;
-const crown = { name:'Crown Lookout', cue:'Cross the stone crown', point:crestWalk.at(-1) };
+const crown = { name:'Meadow Hill', cue:'Follow the hillside trail', point:crestWalk.at(-1) };
 const route = [
-  { name: 'Hollow Arch', cue: 'Follow the shore trail', point: hollowArch },
+  { name: 'Moss Hollow', cue: 'Follow the shore trail', point: caveMouth },
   crown,
   { name: 'River Falls', cue: 'Find the eastern bank', point: approachWalks.falls.at(-1) },
   { name: 'Summit Lookout', cue: 'Climb the switchbacks', point: summit },
-];
-// The lookout sits over its own approach. Guide by elevation so the marker
-// leads around the bluff and up each traverse before pointing across the cap.
-const ascentMarkers = [
-  [9.15,switchbacks[0],'Follow the eastern shelf'], [13.3,switchbacks[4],'Climb the first switchback'],
-  [16.9,switchbacks[8],'Turn back toward the bluff'], [19.1,switchbacks[11],'Follow the lake-side bend'],
-  [21.9,switchbacks.at(-1),'Take the upper traverse'],
 ];
 const crests = {
   rivergale: ['plume', '#a5e8eb'], bracken: ['mineral', '#f3ca87'],
@@ -58,7 +51,7 @@ function surveyChart(heightAt, roofAt, ready) {
     pen.scale(size / span, size / span);
     pen.translate(WORLD_HALF, WORLD_HALF);
     pen.lineJoin = 'round'; pen.lineCap = 'round';
-    for (const walk of [...groundTrails, crestWalk]) {
+    for (const walk of groundTrails) {
       pen.beginPath();
       for (const [x, z] of walk) pen.lineTo(x, z);
       const marked = walk === shoreWalk || walk === switchbacks || walk === crestWalk;
@@ -137,7 +130,6 @@ export function createFieldHud(heightAt, roofAt) {
     selectedSite = fieldSites.find(site => site.id === destination.value);
   });
   let visited = 0, lastVisit = -1, lastMetres, lastAnimal, lastGait, lastCue, lastTitle;
-  const crownFloor = heightAt(...hollowArch) + 18;
   let enabled = true;
   try { enabled = localStorage.getItem('tarn.field-instruments') !== 'off'; } catch {}
   const apply = () => {
@@ -151,14 +143,13 @@ export function createFieldHud(heightAt, roofAt) {
   });
   return ({x, y, z, yaw, animal = 'Explorer', gait = 'Idle', activity}) => {
     let target = selectedSite ?? route[visited];
-    if (!selectedSite && target && (target !== crown || y >= crownFloor) && Math.hypot(x-target.point[0],z-target.point[1]) <= 3.2) {
+    if (!selectedSite && target && Math.hypot(x-target.point[0],z-target.point[1]) <= 3.2) {
       target = route[++visited];
     }
     if (!enabled || pad.hidden) return;
-    const marker = target === crown && ascentMarkers.find(([ceiling])=>y<ceiling);
-    const point = marker ? marker[1] : target?.point;
+    const point = target?.point;
     const atSite = selectedSite && Math.hypot(x-point[0],z-point[1]) <= selectedSite.radius;
-    const cue = activity?.cue ?? (atSite ? 'At destination' : marker ? marker[2] : target?.cue ?? 'All landmarks reached');
+    const cue = activity?.cue ?? (atSite ? 'At destination' : target?.cue ?? 'All landmarks reached');
     if (cue !== lastCue) { hint.textContent = cue; lastCue = cue; }
     const name = activity?.name ?? target?.name ?? 'Valley surveyed';
     if (lastTitle !== name) { title.textContent = name; lastTitle = name; }

@@ -1,91 +1,44 @@
-import { archCrestOffset, archLookout, archStrike, hollowArch } from './landmarks.js';
+import { caveCenter } from './landmarks.js';
 
-// A remnant of tilted beds on the eastern shelf. Each station is a cut across
-// the strike: distance, crest, ceiling of the eroded opening, half thickness.
-const sections = [
-  [-25.4,-2,-8,.55], [-24.6,1.5,-8,1.4], [-23.5,4.2,-8,2.8], [-22.4,7.5,-8,4.2],
-  [-21,10.3,-8,5.0], [-19.4,14.5,-8,5.7], [-17.2,15.3,-8,6.1],
-  [-16.3,22.5,-7,5.6], [-13.5,22,-6,5.1], [-12.2,21.9,-3,4.7],
-  [-11.8,21.4,5.5,4.1], [-11.0,20.9,11.5,3.9], [-10.1,20.7,13.4,3.8],
-  [-8.7,20.6,13.2,3.9], [-7.3,21.0,15.3,3.7], [-3.3,20.7,15.1,3.5],
-  [-2.6,19.4,14.5,3.8], [1.6,19.3,14.7,3.4], [4.7,18.8,14.5,3.1],
-  [5.5,18.7,13.4,3.2], [9.7,18.4,13.3,3.8], [11.8,18.6,11.2,4.0],
-  [14.1,18.0,10.7,4.1], [15.8,16.4,7.4,4.7], [17.4,16.6,6.2,5.3],
-  [19.4,15.3,2.8,5.6], [20.6,15.0,-3.5,6.2], [22.7,16.7,-7,6.5],
-  [24.2,16.8,-8,6.5], [25.0,13.7,-8,6.0], [28.2,13.2,-8,5.1],
-  [30,10.1,-8,4.6], [34,9.2,-8,4.8], [36.2,5.1,-8,4], [39,4.5,-8,3.4], [43,-2,-8,2.2],
-];
-// The front lip projects over an undercut, the cap tips away and the back
-// face fractures differently. The two walls do not mirror each other.
-const contour = [
-  [0.49,0.00], [0.83,0.07], [0.97,0.26], [0.89,0.46], [1.09,0.50],
-  [0.99,0.63], [0.90,0.79], [0.98,0.82], [0.68,0.96], [0.26,1.00], [0,0.996],
-  [-0.35,0.97], [-0.70,0.92], [-0.99,0.75], [-0.91,0.53],
-  [-1.02,0.46], [-0.99,0.26], [-0.76,0.12], [-0.39,0.045], [0,-0.02],
-];
-const [centerX,centerZ] = hollowArch;
-const [strikeX,strikeZ] = archStrike;
+const [centerX,centerZ] = caveCenter;
+const northReach=17, southReach=8;
+export const caveAxis = depth => .44*Math.sin(.36*depth)-.35*Math.sin(.18*depth);
 
-export function createRidgeArch(groundAt) {
-  const base = groundAt(centerX,centerZ);
-  const positions = [], faces = [];
-  function cut(u, crest, ceiling, depth) {
-    const bend = Math.sin(0.155*u+0.4)*1.2 + u*0.055;
-    for (const [across,h] of contour) {
-      const fracture = Math.sin(u*1.48+across*0.78+h*1.12);
-      const bedding = 0.35*Math.sin(0.42*crest*h+u*0.21) + 0.29*Math.sin(u*0.67+h*4.8);
-      // The cap projects lakeward at the western abutment. Grow only its
-      // upper beds so the opening and the talus below keep their old shape.
-      const apron=Math.max(0,1-((u-archLookout.along)/7.2)**2);
-      const cap=Math.max(0,(h-.72)/.28)*apron;
-      // Soil fans out below the crest of each solid pier. The suspended
-      // span has a thinner mantle above the channel.
-      const mantle=(ceiling<0 ? 6.4 : 2.0)*(1-h)*Math.min(1,Math.max(0,(u+19)/5))*Math.max(0,1-Math.abs(u-2)/42);
-      const d = bend + across*(depth + mantle + 0.23*fracture + bedding + cap*(across>0 ? 4.0 : 1.9)) + 0.56*(h-0.45);
-      const x = strikeX*u-strikeZ*d, z = strikeZ*u+strikeX*d;
-      // Buried feet reach into the actual hillside, even where the slope
-      // falls away into water. Only the arch itself has a suspended soffit.
-      const bottom = ceiling < -1 ? Math.min(ceiling,groundAt(centerX+x,centerZ+z)-base-1.4) : ceiling;
-      let y = bottom+(crest-bottom)*h + fracture*0.23 + 0.27*across
-              + 0.18*Math.sin(2.3*u-3.1*h+across);
-      // Weathering cut a continuous bench near the upper edge of the main
-      // bed. The edges and overhangs retain their fractured cross-section.
-      if (h>0.90 && u>-18 && u<26) {
-        const side=d-archCrestOffset(u), width=2.85+apron*(side>0 ? 4.9 : 2.8);
-        const lateral=Math.max(0,Math.min(1,(width-Math.abs(side))/1.1));
-        const weight=lateral*Math.min(1,(u+18)/1.7,(26-u)/3);
-        const tread=16.55+0.152*(26-Math.max(0,u+4))+0.08*Math.sin(u*.49)+0.035*d;
-        y+=(tread-y)*weight;
+// The south opening stays at the mushroom beds. The long side of the hill
+// shelters the passage until it emerges onto the northern shelf.
+export function createCaveHill(groundAt) {
+  const base = groundAt(centerX,centerZ), positions=[], faces=[];
+  const rings=12, slices=64;
+  const addSurface = underside => {
+    const first=positions.length/3;
+    for (let i=0;i<=rings;i++) {
+      const r=i/rings;
+      for (let j=0;j<slices;j++) {
+        const a=j*2*Math.PI/slices;
+        const outline=1+.045*Math.sin(3*a+.6)+.03*Math.sin(5*a);
+        const x=13*r*Math.cos(a)*outline, z=(Math.sin(a)<0?northReach:southReach)*r*Math.sin(a)*outline;
+        const floor=groundAt(centerX+x,centerZ+z)-base;
+        const wall=Math.max(0,1-((x-caveAxis(z))/3.2)**2);
+        const vault=3.9*Math.sqrt(wall);
+        const roof=6.6*(1-r*r)**1.4+.23*(1-r)*Math.sin(.8*x+.34*z);
+        const ceiling=floor-1+vault;
+        const y=underside ? ceiling : Math.max(floor-.7+roof,ceiling+.42+.70*wall);
+        positions.push(x,y,z);
       }
-      // The western toe weathers into the meadow above
-      // the bank. Bury the end ring so the player sees a taper at ground level.
-      if (u < -22) {
-        const taper=Math.min(1,(-22-u)/3.4);
-        const grade=groundAt(centerX+x,centerZ+z)-base-0.45;
-        y+=(Math.min(y,grade)-y)*taper*taper*(3-2*taper);
-      }
-      positions.push(x,y,z);
     }
+    for(let i=0;i<rings;i++) for(let j=0;j<slices;j++){
+      const a=first+i*slices+j,b=first+i*slices+(j+1)%slices;
+      const c=a+slices,d=b+slices;
+      if(i) faces.push(...(underside?[a,c,b]:[a,b,c]));
+      faces.push(...(underside?[b,c,d]:[b,d,c]));
+    }
+    return first+rings*slices;
+  };
+  const rim=addSurface(false), lip=addSurface(true);
+  for(let j=0;j<slices;j++){
+    const k=(j+1)%slices;
+    faces.push(rim+j,rim+k,lip+j,rim+k,lip+k,lip+j);
   }
-  function sheet(stations) {
-    const first = positions.length/3, size = contour.length;
-    for (let i=0; i<stations.length-1; i++) {
-      const a=stations[i], b=stations[i+1], steps=Math.ceil((b[0]-a[0])/1.25);
-      for (let j=0; j<steps; j++) cut(...a.map((v,k) => v+(b[k]-v)*j/steps));
-    }
-    cut(...stations[stations.length-1]);
-    const end = positions.length/3;
-    for (let start=first; start<end-size; start+=size) {
-      for (let j=0; j<size; j++) {
-        const a=start+j, b=start+(j+1)%size;
-        faces.push(a,a+size,b, b,a+size,b+size);
-      }
-    }
-    for (let j=1; j<size-1; j++) {
-      faces.push(first,first+j,first+j+1, end-size,end-size+j+1,end-size+j);
-    }
-  }
-  sheet(sections);
   const normals = new Float32Array(positions.length), bins = new Map();
   const binKey = (x,z) => Math.floor(x/2)+1024*Math.floor(z/2);
   for (let i=0; i<faces.length; i+=3) {
@@ -113,7 +66,7 @@ export function createRidgeArch(groundAt) {
   // the sloping ends can be scrambled over. Farther locations cost one AABB.
   function spanAt(x,z) {
     x-=centerX; z-=centerZ;
-    if (Math.abs(x)>46 || z< -24 || z>40) return null;
+    if (Math.abs(x)>15 || z < -northReach-2 || z > southReach+1) return null;
     const candidates=bins.get(binKey(x,z));
     if (!candidates) return null;
     let bottom=Infinity, top=-Infinity, up=0;
@@ -131,28 +84,15 @@ export function createRidgeArch(groundAt) {
   // below has its own surface. Only tiles overlapping the crown query it.
   function crownGrass(x,z,roll,stand) {
     const dx=x-centerX, dz=z-centerZ;
-    const along=dx*strikeX+dz*strikeZ, side=dz*strikeX-dx*strikeZ-archCrestOffset(along);
-    if (along < -24 || along > 36 || Math.abs(side)>15) return false;
-    const turnout=Math.hypot((along-archLookout.along)/archLookout.length,(side-archLookout.across)/archLookout.width);
-    const tread=Math.hypot(Math.max(0,archLookout.along-along),side);
-    const edge=Math.min(1,(tread-.78)/.55,(turnout-.78)/.33);
-    if (edge<=0) return false;
-    // Wind scours strips along the grain. Fescue collects off the tread
-    // in drifts with short, sparse blades at their ragged margins.
-    const seam=.50+.30*Math.sin(.73*along+.48*side)+.21*Math.sin(1.64*side-.29*along)+.13*Math.sin(2.05*along-1.31*side);
-    const cover=edge*Math.max(0,Math.min(.94,.50+.65*seam));
-    if (roll>=cover) return false;
+    const cover=.55+.2*Math.sin(.63*dx+.34*dz);
+    if(roll>cover) return false;
     const roof=spanAt(x,z);
-    if (!roof || roof.up<.22 || roof.top<groundAt(x,z)+.10 || roll>=cover*Math.min(1,(roof.up-.22)/.23)) return false;
-    const outward=Math.sign(side)*.43, lip=spanAt(x-strikeZ*outward,z+strikeX*outward);
-    if (!lip || Math.abs(lip.top-roof.top)>1.75) return false;
-    stand.y=roof.top; stand.blade=.52+.52*cover;
+    if(!roof || roof.up<.64 || roof.top<groundAt(x,z)+.15) return false;
+    stand.y=roof.top; stand.blade=.55+.3*cover;
     return true;
   }
   function crownGrassTile(x,z,size) {
-    const dx=x+size*.5-centerX, dz=z+size*.5-centerZ, reach=(strikeX+strikeZ)*size*.5;
-    const along=dx*strikeX+dz*strikeZ, across=dz*strikeX-dx*strikeZ;
-    return along+reach>=-24 && along-reach<=36 && Math.abs(across)<=16+reach ? crownGrass : null;
+    return x<=centerX+15 && x+size>=centerX-15 && z<=centerZ+southReach+1 && z+size>=centerZ-northReach-2 ? crownGrass : null;
   }
   const pos = Float32Array.from(positions), idx = Uint16Array.from(faces);
   return {

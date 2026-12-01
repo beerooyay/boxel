@@ -6,7 +6,7 @@ import { pawToeCount } from './tarnid-limbs.js';
 import { createSwimWake, swimmerWakeGLSL } from './swim-wake.js';
 import { advanceFlight, jumpDuration, requestJump, steerFox } from './fox-motion.js';
 import { foxController } from './gamepad.js';
-import { drumcapBeds, amberStones, clearingAt, fieldActivities, fieldSpecimens } from './field-sites.js';
+import { specimenCount, caveDrumcaps, drumcapBeds, amberStones, clearingAt, fieldActivities, fieldSpecimens } from './field-sites.js';
 import { createFieldHud } from './field-hud.js';
 import { bladeStateGLSL, solveGLSL, stampGLSL, knotsFragment, stampFragment, createBladeContact } from './blade-contact.js';
 import { contactVolume, contactGLSL } from './fox-contact.js';
@@ -50,8 +50,8 @@ import { animalShade, createAnimalShadow, createShadows } from './shadows.js';
 
 import { scenicBeds, riverPlants } from './river-scenery.js';
 import { lakeOutlets, outletAt, outletPoint } from './lake-outlets.js';
-import { WORLD_HALF, VALLEY_HALF, groundTrails, crestWalk, meadowDistance, archCrestOffset, archLookout, archPoint, archStrike, hollowArch, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverCurrent, waterLevel } from './landmarks.js';
-import { createRidgeArch } from './ridge-landmark.js';
+import { WORLD_HALF, VALLEY_HALF, groundTrails, meadowDistance, archCrestOffset, caveCenter, archPoint, archStrike, hollowArch, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverCurrent, waterLevel } from './landmarks.js';
+import { createCaveHill, caveAxis } from './ridge-landmark.js';
 import { companionWorlds, oceanAtlasFragment, skyBodies } from './worlds.js';
 import { load } from '../ffi/boxel.js';
 
@@ -1375,16 +1375,9 @@ void main(){
       vec3 weathered=mix(alb,vec3(.23,.24,.205)*(.47+.82*mineral),.49);
       alb=mix(weathered*(1.-.33*joint),vec3(.085,.145,.047)*(.61+.85*n2),cap);
       if (vBed.w>1.5) {
-        const vec2 strike=vec2(${archStrike[0].toFixed(6)},${archStrike[1].toFixed(6)});
-        float along=dot(vLoc.xz,strike), across=dot(vLoc.xz,vec2(-strike.y,strike.x));
-        float spine=1.2*sin(0.155*along+0.4)+0.055*along+0.65;
-        float path=length(vec2(max(${archLookout.along}-along,0.)+max(along-22.,0.),across-spine));
-        float turnout=length(vec2((along-(${archLookout.along}))/${archLookout.length},(across-spine-${archLookout.across})/${archLookout.width}));
-        float scuffed=max(1.-smoothstep(.36,1.06+.36*(humus-.5),path),1.-smoothstep(.55,1.06+.12*(humus-.5),turnout));
-        float wear=scuffed*smoothstep(.67,.91,Nl.y)*smoothstep(14.,16.,vLoc.y);
         vec3 grassNormal;
-        vec3 grass=archMeadow(uFloorScan,vWP,Nl,archDx,archDy,wear,grassNormal);
-        float sod=smoothstep(-.82,-.54,Nl.y);
+        vec3 grass=archMeadow(uFloorScan,vWP,Nl,archDx,archDy,0.,grassNormal);
+        float sod=smoothstep(.18,.72,Nl.y);
         alb=mix(alb,grass,sod);
         N=normalize(mix(N,grassNormal,sod));
       }
@@ -2129,7 +2122,7 @@ const WATERP = program(waterVertex, waterFragment);
 const WAKE_WATER = program(waterVertex, '#define SWIM_WAKE\n' + swimmerWakeGLSL + waterFragment);
 
 const SPECIMEN = GRASS_LAB || TEST ? null : program(WORLD_VS + `
-in vec3 aPos; in vec2 aMaterial; in vec3 aPattern, aFleshNormal; out vec3 vFleshNormal; out vec3 vPattern; flat out vec4 vFront; uniform vec4 uFront[72]; uniform int uPicked;
+in vec3 aPos; in vec2 aMaterial; in vec3 aPattern, aFleshNormal; out vec3 vFleshNormal; out vec3 vPattern; flat out vec4 vFront; uniform vec4 uFront[${specimenCount}]; uniform int uPicked;
 out vec3 vWP; out float vTissue; flat out int vItem;
 void main(){
   vWP=aPos; vFleshNormal=aFleshNormal; vPattern=aPattern; vItem=int(aMaterial.x); vFront=uFront[vItem]; vTissue=aMaterial.y;
@@ -2192,7 +2185,7 @@ void main(){
       float wave=vFront.x>=0. ? crest : 0.;
       float tip=smoothstep(.38,.62,r)*smoothstep(.49,.79,fleck);
       vec3 lumen=mix(mix(DUSK_ROSE,PRAIRIE_ROSE,.36)*vec3(1.,.52,.74),GOLD,tip*.8);
-      c+=lumen*tissue*transmission*(.02+.07*uNight+4.4*wave);
+      c+=lumen*tissue*transmission*((vItem>=${specimenCount-caveDrumcaps.length}?.32:.02)+.07*uNight+4.4*wave);
     }
   }
   c+=practiceLight(vWP.xz)*colour;
@@ -2593,6 +2586,10 @@ function scatter(near, fixed, meshes) {
   };
   const place = ([v,x,z,sx,sy,sz,yaw,tint]) => {
     const reach = Math.max(sx, sz);
+    // Keep the tunnel tread and both exit landings free of protruding blocks.
+    const depth=z-caveCenter[1];
+    if(sy>.10 && depth>-21-reach && depth<11+reach &&
+       Math.abs(x-caveCenter[0]-caveAxis(depth))<1.45+1.25*reach) return;
     // Keep the sightline from the rose meadow to the golden crown open.
     if (v === 2 && Math.hypot(x - 26, z - 44) < 3) return;
     if (v !== 3 && (meadowDistance(x,z)<.92+reach/16 || clearingAt(x,z,reach) || trailDistance(x,z) < 0.85+1.2*reach || inRestArea(x,z,reach))) return;
@@ -2819,7 +2816,7 @@ function scatter(near, fixed, meshes) {
   // formerly dry trunk site underwater, including outside the plunge pool.
   for (let i=trees.length-5;i>=0;i-=5) {
     const x=trees[i], z=trees[i+2];
-    const ground = nearH(near,x,z), roof = ridgeArch.spanAt(x,z);
+    const ground = nearH(near,x,z), roof = caveHill.spanAt(x,z);
     if (clearingAt(x,z,trees[i+4]*.18) || ground<waterLevel(x,z)+0.09 || (roof && ground+trees[i+4]>=roof.bottom && ground<=roof.top)) trees.splice(i,5);
   }
   // Roots keep their space. Reserve the larger stone landmarks before scattering
@@ -2895,18 +2892,6 @@ function scatter(near, fixed, meshes) {
   gravel.forEach(place);
   // Exposed flakes along the bed strike sit on the actual crown triangles.
   // The flatter, finer chips drift onto the margin of the worn strip.
-  const crownRand=rng(4141), crownHeight=(x,z)=>ridgeArch.spanAt(x,z)?.top ?? -100;
-  for (const [station,side] of [[-8,1],[-5,-1],[1.5,1],[3,-1],[9,1],[12.5,-1],[18,-1]]) {
-    for (let i=0;i<9;i++) {
-      const u=station+(crownRand()-.5)*2.4;
-      const [x,z]=archPoint(u,archCrestOffset(u)+side*(1.10+crownRand()*1.15));
-      const size=i===0 ? .44 : .07+crownRand()**2*.23, sz=size*(.42+.30*crownRand()), sy=size*.33;
-      const yaw=.19+.43*crownRand(), seat=stoneBed(crownHeight,x,z,size,sy,sz,yaw,3);
-      if (!seat) continue;
-      rv[3].push(x,crownHeight(x,z),z,yaw); rs[3].push(size,sy,sz,crownRand());
-      beds[3].push(seat.gx,seat.gz,.38,0);
-    }
-  }
   return { rv: rv.map((a) => new Float32Array(a)), rs: rs.map((a) => new Float32Array(a)), beds: beds.map(a => new Float32Array(a)), trees: new Float32Array(trees) };
 }
 
@@ -3090,32 +3075,16 @@ function plantScatter(sc, near, shelterAt) {
       }
     }
   }
-  // Short spiral fronds live in sheltered seams. Only a few wind-pruned
-  // clumps reach above the skyline at the edge of the shelf.
-  const groundParts=P.length;
-  const crestRand=rng(34182);
-  for (const [station,side] of [[-8.6,1],[-7,-1],[-4.6,-1],[-1,1],[4.2,-1],[8.5,-1],[14,1],[18.7,-1]]) {
-    for (let i=0;i<9;i++) {
-      const along=station+(crestRand()-.5)*1.15;
-      const [x,z]=archPoint(along,archCrestOffset(along)+side*(1.65+.68*crestRand()));
-      const span=ridgeArch.spanAt(x,z);
-      if (!span) continue;
-      const length=.22+.23*crestRand(), yaw=crestRand()*6.2832;
-      for (const angle of [yaw,yaw+1.5708]) {
-        P.push(x,span.top-.035,z,1); F.push(angle,length,.04,3); S2.push(.24,.85,0,0);
-      }
-    }
-  }
   // Established colonies here hug the exposed bank, including the waxy cups
   // and their filaments. The same size reaches their shadows and light bake.
   let rootScale=1;
   for (let i=0; i<P.length; i+=4) {
     // Leaves share a root. Shorten the whole rosette near the tread so its
     // outer leaves stop hiding the edge, and keep full height in the meadow.
-    if (i===0 || P[i]!==P[i-4] || P[i+2]!==P[i-2] || i===groundParts) {
+    if (i===0 || P[i]!==P[i-4] || P[i+2]!==P[i-2]) {
       const x=P[i], z=P[i+2];
-      const verge=i<groundParts ? .48+.52*sm(.85,2.35,trailDistance(x,z)) : 1;
-      rootScale=verge*(1-.47*southLanding(x,z));
+      const verge=.48+.52*sm(.85,2.35,trailDistance(x,z));
+      rootScale=verge*(1-.47*southLanding(x,z))*caveFloorGrowth(x,z);
     }
     P[i+3]*=rootScale;
   }
@@ -3310,7 +3279,16 @@ function outsideView(planes, tile, width, depth = width) {
 const loc = (p, n) => gl.getAttribLocation(p, n);
 bootStatus('Building the valley terrain and trees…');
 const highSites = highCanopySites(H, vnoise, rng(914), VALLEY_HALF, trailCover, waterLevel);
-const ridgeArch = createRidgeArch(H);
+function caveFloorGrowth(x,z) {
+  const depth=z-caveCenter[1], dx=x-caveCenter[0];
+  if(depth < -21 || depth > 11 || Math.abs(dx)>5) return 1;
+  const side=Math.abs(dx-caveAxis(depth));
+  // Damp clumps gather along each wall. Leave a dry lane down the middle.
+  const pockets=.35+.50*sm(-.6,.7,Math.sin(depth*1.45+dx*.9));
+  const verge=sm(.85,1.8,side)*pockets;
+  return Math.max(verge,sm(2.8,4.2,side),sm(7,11,depth),1-sm(-21,-16,depth));
+}
+const caveHill = createCaveHill(H);
 const { near, terrainFloor, wm, pondweed, surface, boulderCells, sc, rocks, forest, leaves, grass, plants, coilView, lanternView, sailwings, wildlife, heightRange } = buildValley();
 const far = (() => {
   const mesh=terrainFar(), terrain=uploadTerrain(mesh);
@@ -3388,7 +3366,7 @@ function buildValley() {
     bed.level=level; bed.vx=speed*current[0]; bed.vz=speed*current[1];
   });
   const rocks = stoneMeshes.map((mesh, k) => rockBatches(mesh, sc.rv[k], sc.rs[k], sc.beds[k]));
-  rocks.push(rockBatches(ridgeArch.mesh, ridgeArch.site, Float32Array.of(1,1,1,0.31), Float32Array.of(0,0,-2,0)));
+  rocks.push(rockBatches(caveHill.mesh, caveHill.site, Float32Array.of(1,1,1,0.31), Float32Array.of(0,0,-2,0)));
   Object.assign(near, terrainPatches(near.pos, NEAR.S, NEAR.S, false, fixed));
   const sx = ISLET[0]-1.15, sz = ISLET[1]+0.55;
   // Wind-pruned crowns break the skyline at the switchbacks. Grow them on
@@ -3400,28 +3378,16 @@ function buildValley() {
     if (nearNy(near,x,z) > 0.74 && trailDistance(x,z) > 2.5 && !rockAt(x,y+0.12,z,0.22,boulderCells))
       canopySites.push(x,y,z,vnoise(x*2.31,z*1.14),h);
   }
-  // A sheltered grove below the hairpins dwindles to two wind-pruned
-  // crowns rooted in the stone. Leave the south-facing lake view open.
-  for (const [along,across,h] of [[39.9,-7.5,4.3],[37.1,-2.1,3.7],[29.9,4.55,2.25],
-    [26.55,11,2.9],[21.65,7.1,3.1],[19,23.8,3.6],[20.9,23.3,1.7],[36.8,24.3,4.2],
-    [39.3,24.8,2.3],[42.2,17.7,3.1],[9.3,-.30,2.55]]) {
-    const [x,z]=archPoint(along,across), top=ridgeArch.spanAt(x,z)?.top;
-    const y=Math.max(nearH(near,x,z),top ?? -Infinity);
-    canopySites.push(x,y,z,vnoise(x*2.31,z*1.14),h);
-  }
-  // The western shoulder seats the lookout maple clear of the crest footway.
-  const [mx,mz]=archPoint(-18.8,archCrestOffset(-18.8)-4.2);
-  const lookoutMaple=[mx,ridgeArch.spanAt(mx,mz).top,mz,3.2,.7317];
-  const corridors=walkingCorridor(groundTrails,crestWalk), lowerBranches=new WeakMap();
+  const corridors=walkingCorridor(groundTrails,[]), lowerBranches=new WeakMap();
   const plantedRoots=new Set();
-  const treadHeight=(x,z,roof)=>roof ? ridgeArch.spanAt(x,z)?.top ?? nearH(near,x,z) : nearH(near,x,z);
+  const treadHeight=(x,z)=>nearH(near,x,z);
   const stands = forestStands(canopySites, highSites.instances, [sx,nearH(near,sx,sz)-0.08,sz,5.65,0.7317], vnoise, rng,
     (x,z,plantedY) => {
       const soil=Math.max(Math.abs(x),Math.abs(z)) < NEAR.half ? nearH(near,x,z) : H(x,z);
       if (plantedY<soil+0.7) return soil;
-      const roof=ridgeArch.spanAt(x,z);
+      const roof=caveHill.spanAt(x,z);
       return roof && Math.abs(roof.top-plantedY)<1.5 ? Math.max(roof.top,soil) : soil;
-    },lookoutMaple,(x,y,z,h,spread,mesh)=>{
+    },null,(x,y,z,h,spread,mesh)=>{
       const radius=h*(mesh.radius*spread+.18)+.12;
       if (meadowDistance(x,z)<1+radius/16) return false;
       if (!lowerBranches.has(mesh)) lowerBranches.set(mesh,lowCanopyRadii(mesh));
@@ -3443,7 +3409,7 @@ function buildValley() {
   const shelterAt = bakeCanopy(gl, rosettes, stands, EXTENT);
   const forest = uploadForest(stands);
   const grass = bakeMeadow({ gl, shader: GRASS, half: WORLD_HALF, density: GRASS_LAB ? (touch ? 85 : 150) : GRASS_DENSITY, heightRange: near.heightRange,
-    heightAt: (x,z)=>nearH(near,x,z), elevatedTile: GRASS_LAB ? null : ridgeArch.crownGrassTile, outsideView, rng, touch, contact: !TEST, plot: GRASS_LAB ? PLOT : null,
+    heightAt: (x,z)=>nearH(near,x,z), elevatedTile: GRASS_LAB ? null : caveHill.crownGrassTile, outsideView, rng, touch, contact: !TEST, plot: GRASS_LAB ? PLOT : null,
     habitatAt(x, z, data, i, colours, k) {
       const y = nearH(near,x,z), water = waterLevel(x, z);
       const stand = sm(0.28,0.68,fbm(x*0.035+21,z*0.035-9,3));
@@ -3515,7 +3481,7 @@ function buildValley() {
       const grow = sm(0.13, 0.68, y - water) * (1 - sm(16 + 12 * upland + 8*hill, 25 + 16 * upland + 8*hill, y))
         * soil * (0.81 + 0.32 * patch);
       const mapEdge = 1 - sm(WORLD_HALF - 5 - 10 * stand, WORLD_HALF, edge);
-      data[i] = Math.min(1, grow * 1.47) * (0.08 + 0.92 * moisture) * mapEdge * (1-sm(0.12,0.96,tread));
+      data[i] = Math.min(1, grow * 1.47) * (0.08 + 0.92 * moisture) * mapEdge * (1-sm(0.12,0.96,tread))*caveFloorGrowth(x,z);
       const distance = trailDistance(x,z);
       data[i + 2] = 1 - sm(0.9,2.7,distance);
       const opening = (1-0.77*shade)*sm(1.1,3.8,distance)*sm(0.58,0.88,grade);
@@ -4225,7 +4191,7 @@ function indexBoulders(sc) {
 }
 
 function rockAt(x, y, z, padding, cells=boulderCells) {
-  const arch = ridgeArch.spanAt(x,z);
+  const arch = caveHill.spanAt(x,z);
   if (arch && y+padding>=arch.bottom && y-padding<=arch.top) return arch;
   const stones = cells.get(Math.floor(x/4) + 4096*Math.floor(z/4));
   if (!stones) return null;
@@ -4239,7 +4205,7 @@ function rockAt(x, y, z, padding, cells=boulderCells) {
 }
 
 function stoneTop(x, z, ceiling, floor) {
-  const arch = ridgeArch.spanAt(x,z);
+  const arch = caveHill.spanAt(x,z);
   if (arch && arch.top<=ceiling) floor=Math.max(floor,arch.top);
   const stones = boulderCells.get(Math.floor(x/4) + 4096*Math.floor(z/4));
   if (!stones) return floor;
@@ -4259,7 +4225,7 @@ function stoneTop(x, z, ceiling, floor) {
 // paw's reach wide. The rounded cap inside is the same one used for landings.
 function climbingSupport(x, z, terrain = H(x,z)) {
   const stones = boulderCells.get(Math.floor(x/4) + 4096*Math.floor(z/4));
-  const arch = ridgeArch.spanAt(x,z);
+  const arch = caveHill.spanAt(x,z);
   let support = arch && arch.bottom<=Math.max(terrain,player.y)+0.55 ? Math.max(terrain,arch.top) : terrain;
   if (!stones) return support;
   for (const rock of stones) {
@@ -4974,13 +4940,17 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   if (!outsideView(planes,fallsBounds,7.8,4.2)) {
     common(cascade.curtain,eye,VP,mirror,t); cascade.sheet();
   }
-  if (activities && activities.items.some(item=>Math.hypot(item.x-eye[0],item.z-eye[2])<42)) {
+  const nearCaveCaps=activities && Math.hypot(eye[0]-caveCenter[0],eye[2]-caveCenter[1]-5)<45;
+  const nearMeadowCaps=activities && activities.items.some(item=>item.index<specimenCount-caveDrumcaps.length && Math.hypot(item.x-eye[0],item.z-eye[2])<42);
+  if (nearCaveCaps || nearMeadowCaps) {
     common(SPECIMEN,eye,VP,mirror,t);
     gl.uniform4fv(SPECIMEN.u('uFront[0]'),activities.fronts);
     gl.uniform1i(SPECIMEN.u('uPicked'),activities.picked);
     gl.uniform1i(SPECIMEN.u('uHits'),activities.hits);
     gl.bindVertexArray(specimenVao);
-    gl.drawArrays(gl.TRIANGLES,0,specimens.pos.length/3);
+    const first=nearMeadowCaps ? 0 : specimens.caveFirst;
+    const end=nearCaveCaps ? specimens.pos.length/3 : specimens.caveFirst;
+    gl.drawArrays(gl.TRIANGLES,first,end-first);
   }
   if (opts.avatar) drawFox(eye, VP, mirror, t);
   wildlife?.draw(planes, eye, t, p => common(p, eye, VP, mirror, t));
@@ -5371,7 +5341,7 @@ function toggleMenu() {
   }
 }
 function bindInput() {
-  if (!GRASS_LAB && !TEST) updateFieldHud = createFieldHud(H, (x,z) => ridgeArch.spanAt(x,z)?.top);
+  if (!GRASS_LAB && !TEST) updateFieldHud = createFieldHud(H, (x,z) => caveHill.spanAt(x,z)?.top);
   document.getElementById('menuOpen').onclick = toggleMenu;
   document.getElementById('menuClose').onclick = toggleMenu;
   menu.addEventListener('focusin', resetMovement);
@@ -5573,6 +5543,7 @@ const VIEWS = {
   ocean: skyView(skyBodies.ocean),
   ice: skyView(skyBodies.ice),
   grove: { eye: [-62, H(-62,46)+1.65, 46], yaw: -.75, pitch: .09 },
+  cave: { eye:[caveCenter[0],H(caveCenter[0],-7)+1.65,-7],yaw:0,pitch:.06 },
   mushrooms: { eye:[15.9,H(15.9,52)+1.65,52],yaw:0,pitch:.05 },
   meadow: { eye: [21, H(21,57)+1.65, 57], yaw: Math.atan2(-17,26), pitch: -.03 },
   shallows: { eye: [8, H(8,22.7)+1.65, 22.7], yaw: .85, pitch: -.35 },

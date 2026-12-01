@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { approachWalks, archCrestOffset, archPoint, crestWalk, groundTrails, hollowArch, meadowDistance, inRestArea, overlooks, rangeWalks, riverFlow, riverX, shoreWalk, spring, terrainHeight, trail, trailCover, trailDistance, valleyWalks, waterLevel } from '../demo/landmarks.js';
-import { createRidgeArch } from '../demo/ridge-landmark.js';
+import { approachWalks, caveCenter, caveMouth, archCrestOffset, archPoint, crestWalk, groundTrails, hollowArch, meadowDistance, inRestArea, overlooks, rangeWalks, riverFlow, riverX, shoreWalk, spring, terrainHeight, trail, trailCover, trailDistance, valleyWalks, waterLevel } from '../demo/landmarks.js';
+import { createCaveHill, caveAxis } from '../demo/ridge-landmark.js';
 
 test('the full tread of every valley walk survives spatial bin boundaries', () => {
   for (const route of groundTrails) {
@@ -40,18 +40,11 @@ test('the shore track follows the bank and joins the shelf beneath the arch', ()
   const [x,z] = shoreWalk[1];
   assert.equal(terrainHeight(x,z,1.2),1.2);
   assert.equal(terrainHeight(x,z,2.6),2.6);
-  const ground = (px,pz) => terrainHeight(px,pz,1.2);
-  const arch = createRidgeArch(ground);
-  const [cx,cz] = hollowArch;
-  for (let offset=-2; offset<=2; offset+=.5) {
-    const span = arch.spanAt(cx,cz+offset);
-    assert.ok(span.bottom > ground(cx,cz+offset)+4);
-    assert.ok(span.top > span.bottom);
-  }
+  assert.deepEqual(valleyWalks.cave.at(-1).slice(0,2),caveMouth);
 });
 
 test('the arch leaves the falls channel and both gravel banks clear', () => {
-  const arch = createRidgeArch((x,z) => terrainHeight(x,z,6));
+  const arch = createCaveHill((x,z) => terrainHeight(x,z,6));
   const oldSpur = archPoint(-20.7, archCrestOffset(-20.7)+5.6);
   assert.equal(arch.spanAt(...oldSpur), null, 'the isolated western fin should leave clear ground');
   // The shaped channel extends 5.45 m from its centre. Keep another metre
@@ -75,32 +68,18 @@ test('both banks of the shallow ford stay below the uphill walking limit', () =>
   }
 });
 
-test('the eastern switchbacks meet a continuous paw-width tread on the actual arch roof', () => {
-  const ground = (x,z) => terrainHeight(x,z,8), arch = createRidgeArch(ground);
-  assert.deepEqual(valleyWalks.archAscent[0],rangeWalks.east[2]);
+test('the hill cave has a continuous animal-width passage between two open ends', () => {
+  const ground=(x,z)=>terrainHeight(x,z,4), hill=createCaveHill(ground);
   assert.deepEqual(valleyWalks.archAscent.at(-1).slice(0,2),crestWalk[0]);
-  const walk=[...valleyWalks.archAscent,...crestWalk.slice(1)];
-  for (let i=1; i<walk.length; i++) {
-    const [x,z]=walk[i-1], dx=walk[i][0]-x, dz=walk[i][1]-z;
-    const length=Math.hypot(dx,dz), steps=Math.ceil(length*10);
-    for (const side of [-0.55,0,0.55]) {
-      let last;
-      for (let j=0; j<=steps; j++) {
-        const px=x+dx*j/steps-side*dz/length, pz=z+dz*j/steps+side*dx/length;
-        const y=Math.max(ground(px,pz),arch.spanAt(px,pz)?.top ?? -Infinity);
-        if (j) assert.ok(Math.abs(y-last)*steps/length < 0.7, `excessive grade along arch segment ${i}`);
-        last=y;
-      }
-    }
+  const [cx,cz]=caveCenter;
+  for (const lane of [-.55,0,.55]) for(let depth=-17;depth<=7;depth+=.25){
+    const x=cx+caveAxis(depth)+lane,z=cz+depth,span=hill.spanAt(x,z);
+    assert.ok(span.bottom-ground(x,z)>2 && span.top>span.bottom+.25);
   }
-  // The tunnel needs headroom under its span. The new lookout is farther
-  // west, on the solid abutment where the bottom meets the terrain.
-  const [x,z]=hollowArch, span=arch.spanAt(x,z);
-  assert.ok(span.top > ground(x,z)+17 && span.bottom > ground(x,z)+7);
-  const [lx,lz]=crestWalk.at(-1), lookout=arch.spanAt(lx,lz);
-  assert.ok(lookout.top>ground(lx,lz)+17);
-  for(const dx of [-1,0,1]) for(const dz of [-1,0,1]) {
-    assert.ok(Math.abs(arch.spanAt(lx+dx,lz+dz).top-lookout.top)<.45);
+  for (const depth of [-20,10]) assert.equal(hill.spanAt(cx,cz+depth),null);
+  for(let x=cx-14;x<cx+14;x+=.5) for(let z=cz-19;z<cz+9;z+=.5){
+    const span=hill.spanAt(x,z);
+    if(span) assert.ok(span.top-ground(x,z)<7);
   }
 });
 

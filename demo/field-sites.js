@@ -1,5 +1,5 @@
 // These are ground locations, so the terrain, the player and the map share coordinates.
-import { spring, summit, trailDistance } from './landmarks.js';
+import { caveCenter, spring, summit, trailDistance } from './landmarks.js';
 import { lakeOutlets, outletPoint } from './lake-outlets.js';
 
 const rings = { id:'rings', name:'Drumcap Hollow', point:[15,43], radius:12, cue:'Throw at the three drumcaps' };
@@ -29,15 +29,28 @@ for(const [cx,cz,phase] of [[12,43,.4],[29,55,1.7]]) {
     drumcapBeds.push({x,z,scale});
   }
 }
+// Small shelves flank the cave floor. The deepest caps stay short as the vault narrows.
+export const caveDrumcaps = [
+  [-1.8,7.4,.72],[-2.3,7.8,.28],[-1.7,6.65,.39],
+  [1.65,6.8,.85],[2.35,7.1,.32],[2.12,6.15,.25],
+  [-1.58,5.1,.90],[-2.24,5.35,.35],[-1.93,4.55,.28],
+  [1.6,3.95,.65],[2.05,4.45,.31],[1.58,3.28,.24],
+  [-1.17,2.65,.39],[-1.64,2.95,.22],
+  [-2.50,7.42,.13],[-2.22,8.04,.18],[-1.39,6.30,.16],
+  [2.48,6.73,.16],[1.86,5.89,.12],[1.57,5.66,.19],
+  [-2.38,5.02,.15],[-2.26,4.37,.17],[-1.63,4.20,.12],
+  [1.90,3.65,.14],[1.27,3.07,.17],[-1.42,2.39,.13],
+].map(([dx,dz,scale])=>({x:caveCenter[0]+dx,z:caveCenter[1]+dz,scale}));
+export const specimenCount=amberStones.length+caps.length+drumcapBeds.length+caveDrumcaps.length;
 export function fieldActivities(heightAt, gathered, save) {
   const capsMask = 7;
   let picked = (Number(gathered) || 0) & capsMask, hits = 0;
   let wave=null, response=0;
   const items=[...amberStones,...caps].map(([x,z],i)=>({x,z,y:heightAt(x,z),index:i,cap:i>=amberStones.length}));
   const colonies=items.filter(item=>item.cap);
-  for(const site of drumcapBeds) items.push({...site,index:items.length,y:heightAt(site.x,site.z)});
+  for(const site of [...drumcapBeds,...caveDrumcaps]) items.push({...site,index:items.length,y:heightAt(site.x,site.z)});
   const links=items.map(a=>items.filter(b=>b!==a && !a.cap && !b.cap && Math.hypot(b.x-a.x,b.z-a.z)<4.2));
-  const light=new Float32Array(72), arrival=new Float64Array(items.length).fill(-Infinity);
+  const light=new Float32Array(items.length), arrival=new Float64Array(items.length).fill(-Infinity);
   const fronts=new Float32Array(4*light.length);
   for(const item of items) fronts[4*item.index]=-1;
   const touching=new Set();
@@ -130,24 +143,32 @@ export function fieldSpecimens(items) {
   const pos=[], material=[], pattern=[], normals=[];
   function stack(item,offsetX,offsetZ,steps,profile,angle) {
     const shared=new Map(), corners=[];
+    const heading=item.index*2.39996+offsetX*13+offsetZ*7;
+    const dx=Math.cos(heading), dz=Math.sin(heading);
+    const tilt=.055+.10*(.5+.5*Math.sin(heading*1.73));
+    const scale=item.scale??1, height=profile.at(-1)[0];
     let previous, previousTissue;
     for(const [h,r,lean,tissue] of profile) {
+      const tip=Math.max(0,h/height);
+      const bend=.5*tilt*height*tip*tip+lean*.55;
       const ring=Array.from({length:steps},(_,i)=>{
         const a=i*2*Math.PI/steps+angle;
         const w=r*(1+.09*Math.sin(3*a+item.index));
-        const scale=item.scale??1;
         const lip=item.cap?0:Math.min(1,r/scale)*Math.max(0,Math.min(1,(h/scale-.9)*6));
         const scallop=lip*(.036*Math.sin(a*5+item.index)+.016*Math.sin(a*9-.8*item.index));
-        return [item.x+offsetX+lean+Math.cos(a)*w,item.y+h+scale*scallop,item.z+offsetZ+Math.sin(a)*w*.82];
+        const x=Math.cos(a)*w, z=Math.sin(a)*w*.82;
+        const y=h+scale*scallop;
+        // Tip each ring with its stem. Keep pigment coordinates in the unbent tissue.
+        return [item.x+offsetX+x+dx*bend,item.y+y-tilt*tip*(x*dx+z*dz),item.z+offsetZ+z+dz*bend,
+          (x+lean)/scale,z/scale,y/scale];
       });
       if(previous) for(let i=0;i<steps;i++){
         const next=(i+1)%steps;
         for(const [vertex,value] of [[previous[i],previousTissue],[ring[i],tissue],[previous[next],previousTissue],
           [previous[next],previousTissue],[ring[i],tissue],[ring[next],tissue]]){
-          const scale=item.scale??1;
-          pattern.push((vertex[0]-item.x-offsetX)/scale,(vertex[2]-item.z-offsetZ)/scale,(vertex[1]-item.y)/scale);
+          pattern.push(vertex[3],vertex[4],vertex[5]);
           corners.push(vertex);
-          pos.push(...vertex);material.push(item.index,value);
+          pos.push(vertex[0],vertex[1],vertex[2]);material.push(item.index,value);
         }
       }
       previous=ring; previousTissue=tissue;
@@ -168,7 +189,9 @@ export function fieldSpecimens(items) {
       normals.push(Math.round(x*k),Math.round(y*k),Math.round(z*k));
     }
   }
+  let caveFirst=0;
   for(const item of items){
+    if(item.index===specimenCount-caveDrumcaps.length) caveFirst=pos.length/3;
     if(item.cap){
       for(const [ox,oz,k] of [[0,0,1],[-.32,.16,.7],[.28,.19,.54]]){
         const form=[[-.14,.11,0,0],[.15,.055,.025,0],[.51,.064,.08,.2],[.50,.12,.08,.66],
@@ -177,10 +200,10 @@ export function fieldSpecimens(items) {
       }
     }else{
       const scale=item.scale??1, breadth=item.index<6?1:.87+.28*Math.sin(item.index*2.4);
-      stack(item,0,0,scale>3?48:24,[[-.18,.42,0,.12],[.13,.35,.01,.24],[.73,.20,.04,.32],
+      stack(item,0,0,scale>3?48:scale<.21?12:24,[[-.18,.42,0,.12],[.13,.35,.01,.24],[.73,.20,.04,.32],
         [1.09,.24,.06,.24],[1.02,.54,.08,.45],[1.12,.68,.08,.58],[1.28,.62,.08,.92],
         [1.42,.42,.08,1],[1.47,.20,.08,.88],[1.48,0,.08,.8]].map(([h,r,l,t])=>[h*scale,r*breadth*scale,l*scale,t]),item.index*.81);
     }
   }
-  return {normals:new Int8Array(normals),pattern:new Float32Array(pattern),pos:new Float32Array(pos),material:new Float32Array(material)};
+  return {caveFirst,normals:new Int8Array(normals),pattern:new Float32Array(pattern),pos:new Float32Array(pos),material:new Float32Array(material)};
 }
