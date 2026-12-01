@@ -1377,7 +1377,9 @@ void main(){
       if (vBed.w>1.5) {
         vec3 grassNormal;
         vec3 grass=archMeadow(uFloorScan,vWP,Nl,archDx,archDy,0.,grassNormal);
-        float sod=smoothstep(.18,.72,Nl.y);
+        // Keep soil on the rock shelf even where the rounded lighting normals wrap over its edge.
+        float faceUp=abs(normalize(cross(archDx,archDy)).y);
+        float sod=smoothstep(.28,.76,min(Nl.y,faceUp)+.24*(humus-.5)+.13*(mineral-.5));
         alb=mix(alb,grass,sod);
         N=normalize(mix(N,grassNormal,sod));
       }
@@ -2819,6 +2821,8 @@ function scatter(near, fixed, meshes) {
     const ground = nearH(near,x,z), roof = caveHill.spanAt(x,z);
     if (clearingAt(x,z,trees[i+4]*.18) || ground<waterLevel(x,z)+0.09 || (roof && ground+trees[i+4]>=roof.bottom && ground<=roof.top)) trees.splice(i,5);
   }
+  // Seat the north-exit erratic before the procedural stones and trees reserve space.
+  place([0,45.0492,-37.1499,3.0451,3.6918,4.2538,5.15255,.44487]);
   // Roots keep their space. Reserve the larger stone landmarks before scattering
   // extra desktop gravel, so quality settings agree on where the boulders sit.
   for (let i = 0; i < trees.length; i += 5) {

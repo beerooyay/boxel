@@ -83,6 +83,23 @@ test('the hill cave has a continuous animal-width passage between two open ends'
   }
 });
 
+test('both shoulders of the shelf bypass clear the cave roof and exit boulder', () => {
+  const hill=createCaveHill(()=>0);
+  for(const route of [valleyWalks.shelf,valleyWalks.springSpur,rangeWalks.east]){
+    for(let i=1;i<route.length;i++){
+      const [a,b]=route[i-1],[c,d]=route[i],length=Math.hypot(c-a,d-b);
+      for(let step=0;step<=Math.ceil(length*4);step++){
+        const t=step/Math.ceil(length*4);
+        for(const side of [-1.1,0,1.1]){
+          const x=a+(c-a)*t+side*(d-b)/length,z=b+(d-b)*t-side*(c-a)/length;
+          assert.equal(hill.spanAt(x,z),null);
+          assert.ok(Math.hypot(x-45.05,z+37.15)>4.26);
+        }
+      }
+    }
+  }
+});
+
 test('outer treads stay below walking grade and meet at the same elevation', () => {
   for (const [name, route] of Object.entries(rangeWalks)) {
     for (let i = 1; i < route.length; i++) {

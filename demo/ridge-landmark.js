@@ -1,7 +1,7 @@
 import { caveCenter } from './landmarks.js';
 
 const [centerX,centerZ] = caveCenter;
-const northReach=17, southReach=8;
+const northReach=18.3, southReach=8;
 export const caveAxis = depth => .44*Math.sin(.36*depth)-.35*Math.sin(.18*depth);
 
 // The south opening stays at the mushroom beds. The long side of the hill
@@ -16,13 +16,19 @@ export function createCaveHill(groundAt) {
       for (let j=0;j<slices;j++) {
         const a=j*2*Math.PI/slices;
         const outline=1+.045*Math.sin(3*a+.6)+.03*Math.sin(5*a);
-        const x=13*r*Math.cos(a)*outline, z=(Math.sin(a)<0?northReach:southReach)*r*Math.sin(a)*outline;
+        const x=13*r*Math.cos(a)*outline, side=Math.sin(a);
+        // Oblique bedding leaves one projecting cheek and a recessed opposite lip.
+        const overhang=side<0 ? r*r*side*side*(1.2*Math.sin(.41*x+.55)+.95*Math.sin(.18*x)) : 0;
+        const z=(side<0?northReach:southReach)*r*side*outline+overhang;
         const floor=groundAt(centerX+x,centerZ+z)-base;
         const wall=Math.max(0,1-((x-caveAxis(z))/3.2)**2);
-        const vault=3.9*Math.sqrt(wall);
-        const roof=6.6*(1-r*r)**1.4+.23*(1-r)*Math.sin(.8*x+.34*z);
+        const seam=.42*Math.sin(.59*x+.22*z)+.22*Math.sin(.98*x-.43*z);
+        const vault=(3.95+seam)*Math.sqrt(wall);
+        const spur=Math.exp(-((x+4.3)**2/30+(z+9)**2/65));
+        const shoulder=3.2*Math.exp(-((x+5.8)**2/16+(z+11)**2/45))*(1-r*r);
+        const roof=shoulder+(5.7+.42*Math.sin(.34*x+.18*z))*(1-r*r)**1.3+1.65*spur;
         const ceiling=floor-1+vault;
-        const y=underside ? ceiling : Math.max(floor-.7+roof,ceiling+.42+.70*wall);
+        const y=underside ? ceiling : Math.max(floor-.7+roof,ceiling+.48+wall*(.56+.29*Math.sin(.62*x+.17*z))+1.1*spur);
         positions.push(x,y,z);
       }
     }
