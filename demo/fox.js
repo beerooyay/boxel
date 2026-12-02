@@ -5,8 +5,9 @@ import { individual, poseFan } from './tarnids.js';
 // GLB conversion: https://github.com/trebeljahr/quaternius-showcase/blob/5b491b755c6d2aaa263aaaf8671b30b559a380a4/public/glb/animals_pack/Fox.glb
 import { interpolate, loadAnimal } from './animal-rig.js';
 import { sampleWaterline, waterlineEdges, waterPart } from './swim-wake.js';
+import { forelimbRecovery, recoveryProfile, WALK_SAMPLES } from './forelimb-recovery.js';
 
-export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
+export async function loadPlayerAnimal(gl, shader, species, seed = 0, { forelimbRecoveryEnabled = true } = {}) {
   const { scale } = species;
   const dna = species.tarnid ? individual(species,seed) : null;
   const stature = dna?.height ?? 1;
@@ -36,7 +37,12 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
       limbs.set(paw, limb);
       if(foxRig) {
         pawEnds.set(paw,nodeIndex(end+'LowerLeg.'+side+'_end'));
-        if(front) elbows.set(nodeIndex('FrontLowerLeg.'+side),limb);
+        if(front) {
+          limb.paw=paw;
+          limb.end=pawEnds.get(paw);
+          limb.elbow=nodeIndex('FrontLowerLeg.'+side);
+          elbows.set(limb.elbow,limb);
+        }
       }
     }
   }
@@ -56,6 +62,27 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
   rig.apply(pose);
   const heightOf = name => rig.world[nodeIndex(name)][13] * scale * stature;
   const shoulderHeight = heightOf('FrontShoulder.L');
+  // Calibrate both forelegs against the source walk once per Rivergale.
+  // Do not assume that the clip starts at a particular footfall.
+  const recoveryHeight=shoulderHeight/(scale*stature);
+  const recoveryLegs=rivergale && forelimbRecoveryEnabled
+    ? legChains.filter(leg=>leg.front && leg.paw>=0 && leg.end>=0 && leg.elbow>=0) : [];
+  if (recoveryLegs.length) {
+    for (const leg of recoveryLegs) { leg.recoverySamples=[]; leg.floor=Infinity; }
+    for (let i=0;i<WALK_SAMPLES;i++) {
+      rig.sample(pose,clips.Walk,i*clips.Walk.duration/WALK_SAMPLES);
+      rig.apply(pose);
+      for (const leg of recoveryLegs) {
+        const end=rig.world[leg.end], elbow=rig.world[leg.elbow];
+        const y=end[13];
+        leg.floor=Math.min(leg.floor,y);
+        leg.recoverySamples.push({rise:y,lean:end[14]-elbow[14]});
+      }
+    }
+    for (const leg of recoveryLegs) for (const sample of leg.recoverySamples) sample.rise-=leg.floor;
+    rig.sample(pose,clips.Idle,0);
+    rig.apply(pose);
+  }
   const head = heightOf('Head');
   const eyeHeight = nodeIndex('Head_end') < 0 ? head + 0.12*shoulderHeight : 0.78*head+0.22*heightOf('Head_end');
   // Seat Rivergale to mid-rib depth with the underside of his level chin at the surface.
@@ -147,6 +174,14 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
         }
       }
     }
+    // Start with forward walking only: swimming, reverse, jumping, scrambling
+    // and sprinting retain their authored movement.
+    const recoveryDrive=gait==='Walk' && distance>0 && push<0
+      ? strideWeight*fade*(1-swim)*(1-Math.min(1,Math.abs(climb)))*(1-Math.min(1,settle)) : 0;
+    for (const leg of recoveryLegs) {
+      const {rise,lean}=recoveryProfile(leg.recoverySamples,time/clip.duration);
+      leg.recovery=forelimbRecovery(rise,recoveryHeight,lean,recoveryDrive,leg.side);
+    }
     dirty = true;
   }
   // Rotate in the asset's upright frame. Its joints have different bind axes,
@@ -173,6 +208,14 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
     }
     m[13] += oy*(1-c)+oz*s;
     m[14] += oz*(1-c)-oy*s;
+  }
+  // Roll the forearm about its elbow rather than translating the paw.
+  function rollBone(m, angle) {
+    const c=Math.cos(angle),s=Math.sin(angle);
+    for(let k=0;k<12;k+=4) {
+      const x=m[k],y=m[k+1];
+      m[k]=c*x-s*y; m[k+1]=s*x+c*y;
+    }
   }
   function steer(index, world) {
     // The pelvis follows the heading after the chest. Independent paw
@@ -211,7 +254,12 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
     if(foxRig && limb && limb.swing) pitchBone(world[index],limb.swing,world[limb.shoulder]);
     const elbow=elbows.get(index);
     if(foxRig && limb?.front && preload>0) pitchBone(world[index],-0.24*preload,world[limb.shoulder]);
-    if(elbow) pitchBone(world[index],elbow.fold+0.46*preload+0.34*swim*Math.cos(cycle+elbow.phase));
+    if(elbow) {
+      pitchBone(world[index],elbow.fold+0.46*preload+0.34*swim*Math.cos(cycle+elbow.phase));
+      const recovery=elbow.recovery;
+      if(recovery?.fold) pitchBone(world[index],recovery.fold);
+      if(recovery?.roll) rollBone(world[index],recovery.roll);
+    }
     const hip = hipJoints.get(index);
     if (hip) pitchBone(world[index],hip.gain*(hipFold+hip.limb.fold+hip.sign*hipSwing));
     if (limb && !limb.front && hindDrive > 0) pitchBone(world[index],0.48*hindDrive,world[limb.shoulder]);
@@ -237,6 +285,9 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
     if(end!==undefined) {
       const weight=Math.min(1,swim+Math.abs(steering)*3+strideWeight+Number(airborne));
       for(let j=12;j<15;j++) world[index][j]+=(world[end][j]-world[index][j])*weight;
+      // The separate paw control follows the wrist position as before, but
+      // now also flexes around that pivot. Its toe descendants follow naturally.
+      if(limb?.recovery?.wrist) pitchBone(world[index],limb.recovery.wrist);
     }
   }
   function palette() {
