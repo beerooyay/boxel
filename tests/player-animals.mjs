@@ -258,3 +258,27 @@ test('the resting Tarnid foreankles support the shoulders through the idle cycle
     animal.dispose();
   }
 });
+
+test('Rivergale forward walk articulates the forepaws without altering the idle pose', async t => {
+  t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
+  const gl=new Proxy({}, {get:()=>()=>{}});
+  const species=animalById('Rivergale');
+  const articulated=await loadPlayerAnimal(gl,{},species,0);
+  const authored=await loadPlayerAnimal(gl,{},species,0,{forelimbRecoveryEnabled:false});
+  assert.deepEqual(articulated.contactSurfaces()[0].positions,authored.contactSurfaces()[0].positions);
+  let changed=false;
+  for(let frame=0;frame<120;frame++) {
+    for(const actor of [articulated,authored]) actor.advance(1/60,.02,false,0,-1,false,false,0);
+    const a=articulated.contactSurfaces()[0], b=authored.contactSurfaces()[0];
+    assert.ok(a.positions.every(Number.isFinite));
+    let max=0;
+    for(let i=0;i<a.positions.length/3;i++) {
+      const joint=a.joints[4*i];
+      if(joint!==44 && joint!==48) continue;
+      for(let k=0;k<3;k++) max=Math.max(max,Math.abs(a.positions[3*i+k]-b.positions[3*i+k]));
+    }
+    changed ||= max>.001;
+  }
+  assert.ok(changed,'the forepaw changes during swing');
+  articulated.dispose(); authored.dispose();
+});
