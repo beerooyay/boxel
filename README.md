@@ -75,7 +75,8 @@ them. Peak allocations, event records and the certificate table also contribute 
 
 ## Tarn
 
-[Play Tarn in your browser](https://beerooyay.github.io/boxel/). [Performance audit and render measurements](docs/performance-audit.md)
+[Play Tarn in your browser](https://beerooyay.github.io/boxel/). [Performance audit and render measurements](docs/performance-audit.md).
+[Rivergale motion package for Unity and Unreal](integrations/tarn/rivergale/)
 
 Tarn spans 256 × 256 metres, about 16 acres. Four connected upland walks add about 730 metres of trail
 around the lake and its western inlet. A low meadow trail opens south of the starting shore.

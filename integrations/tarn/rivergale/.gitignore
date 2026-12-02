@@ -1,0 +1,14 @@
+/Build/
+/unity/Library/
+/unity/Logs/
+/unity/Temp/
+/unity/UserSettings/
+/unity/Assets/Tarn/Generated/
+/unity/Assets/Tarn/Generated.meta
+/unity/Assets/Tarn/Rivergale.glb*
+/unity/Assets/Tarn/RivergaleSoles.json*
+/unity/Assets/Tarn/RivergaleTiming.g.cs*
+__pycache__/
+.DS_Store
+
+/.venv/
