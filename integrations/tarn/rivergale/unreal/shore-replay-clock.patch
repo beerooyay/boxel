@@ -1,0 +1,68 @@
+--- a/Source/TarnShore/ShoreMode.h
++++ b/Source/TarnShore/ShoreMode.h
+@@ -31,7 +31,8 @@
+     bool RecordWalk=false, CheckWalk=false;
+     FString WalkOutput;
+     TOptional<FVector> WalkPrintFocus;
+-    void FrameShoreWalk();
++    double WalkSeconds=0., PreviousWalkSeconds=-1.;
++    void FrameShoreWalk(float Dt);
+     UPROPERTY() TObjectPtr<UTexture2D> Waves;
+     TArray<double> WaterTimes;
+     double WaterClock=0;
+--- a/Source/TarnShore/ShoreMode.cpp
++++ b/Source/TarnShore/ShoreMode.cpp
+@@ -223,16 +223,15 @@
+         }
+     }
+ }
+-void AShoreMode::FrameShoreWalk(){
+-    constexpr double Rate=30.;
+-    const int32 NumFrames=FMath::CeilToInt(FShoreWalk::Duration*Rate);
++void AShoreMode::FrameShoreWalk(float Dt){
++    const double Step=FApp::UseFixedTimeStep()?FApp::GetFixedDeltaTime():double(Dt);
+     const int32 F=WalkFrame++;
+-    if(F>=NumFrames){
++    if(WalkSeconds>=FShoreWalk::Duration-1.e-7){
+         if(RecordWalk || CheckWalk)FPlatformMisc::RequestExit(false);
+-        WalkFrame=NumFrames;
++        --WalkFrame;
+         return;
+     }
+-    const double Seconds=FMath::Max(0,F)/Rate;
++    const double Seconds=WalkSeconds;
+     if(F>=0 || F==-75){
+         TArray<FShorePawContact> Contacts;
+         Walk->Advance(Seconds,Contacts);
+@@ -246,11 +245,17 @@
+         auto* Camera=CastChecked<ACameraActor>(PC->GetViewTarget());
+         TarnShoreWalkView(Camera,Walk->Center,Walk->Heading,float(Seconds/FShoreWalk::Duration),
+             FShoreWalk::WaterEntryAlpha,WalkPrintFocus.IsSet()?&WalkPrintFocus.GetValue():nullptr);
+-        if(F==ShorePrintFirstFrame || F==ShorePrintEndFrame)PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+-    }
+-    WalkEffects->Advance(1./Rate);
+-    WaterSolver->Advance(Waves);
+-    if(F>=0 && (RecordWalk || (CheckWalk && (F%15==0 || F==NumFrames-1)))){
++        if (!FParse::Param(FCommandLine::Get(),TEXT("ShoreWalkOverview")) && WalkPrintFocus.IsSet()) {
++            for (const double Cut : {ShorePrintFirstFrame/30., ShorePrintEndFrame/30.})
++                if (Seconds+1.e-7>=Cut && PreviousWalkSeconds+1.e-7<Cut) PC->PlayerCameraManager->SetGameCameraCutThisFrame();
++        }
++        PreviousWalkSeconds=Seconds;
++    }
++    WalkEffects->Advance(Step);
++    WaterClock+=Step;
++    while (WaterClock+1.e-9>=1./30.) { WaterSolver->Advance(Waves); WaterClock-=1./30.; }
++    if (F>=0) WalkSeconds+=Step;
++    if(F>=0 && (RecordWalk || (CheckWalk && (F%15==0 || WalkSeconds>=FShoreWalk::Duration-1.e-7)))){
+         FScreenshotRequest::RequestScreenshot(WalkOutput/FString::Printf(TEXT("walk-%05d.png"),F),false,false);
+     }
+ }
+@@ -338,7 +343,7 @@
+ void AShoreMode::EndPlay(const EEndPlayReason::Type R){delete WalkEffects;WalkEffects=nullptr;delete Walk;Walk=nullptr;delete Replay;Replay=nullptr;delete WaterSolver;WaterSolver=nullptr;Super::EndPlay(R);}
+ void AShoreMode::Tick(float Dt){
+     Super::Tick(Dt);if(!Replay)return;
+-    if(Walk){FrameShoreWalk();return;}
++    if(Walk){FrameShoreWalk(Dt);return;}
+     if(!Auto&&!WaterProof){
+         if(GetWorld()->GetFirstPlayerController()->WasInputKeyJustPressed(EKeys::V))SetLakeView((LakeView+1)%10);
+         if(!LakeProof&&!ShoreReel&&LakeView==5){

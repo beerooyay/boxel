@@ -163,7 +163,7 @@ void FShoreWalk::Advance(double Seconds, TArray<FShorePawContact>& Out) {
         Arm[I]=FVector2D(FVector::DotProduct(Relative,Heading),FVector::DotProduct(Relative,Side));
         Gap[I]=Sole.Z-SampleSurface(FVector2D(Sole)).X;
         const double FootPhase=FMath::Fmod(Phase+Soles.PhaseOffsets[I],1.);
-        Weight[I]=.025+FMath::SmoothStep(-.035,.085,FootPhase)*(1.-FMath::SmoothStep(Soles.Stance-.14,double(Soles.Stance),FootPhase));
+        Weight[I]=.025+FMath::SmoothStep(0.,.085,FootPhase)*(1.-FMath::SmoothStep(Soles.Stance-.14,double(Soles.Stance),FootPhase));
         Total+=Weight[I]; MeanArm+=Arm[I]*Weight[I]; MeanGap+=Gap[I]*Weight[I];
     }
     MeanArm/=Total;MeanGap/=Total;
@@ -180,7 +180,10 @@ void FShoreWalk::Advance(double Seconds, TArray<FShorePawContact>& Out) {
     Center.Z-=MeanGap+Pitch*MeanArm.X+Roll*MeanArm.Y;
     const FVector SupportUp=(Up-Heading*Pitch-Side*Roll).GetSafeNormal();
     Animal->SetActorLocationAndRotation(Center,FRotationMatrix::MakeFromZX(SupportUp,Heading).ToQuat()*ModelAxes.Inverse());
-    Center.Z=Surface.X; // camera tracks ground, independent of the rig origin
+    // Follow the bank slope through the shot without riding individual pebbles.
+    const FVector2D Rail=FVector2D(Heading)*20.;
+    Center.Z=(SampleSurface(XY-2.*Rail).X+4.*SampleSurface(XY-Rail).X+
+              6.*Surface.X+4.*SampleSurface(XY+Rail).X+SampleSurface(XY+2.*Rail).X)/16.;
     for(int32 I=0;I<4;++I){
         const double Cycle=Seconds/Period+Soles.PhaseOffsets[I];
         const int32 Plant=FMath::FloorToInt(Cycle);

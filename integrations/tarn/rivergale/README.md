@@ -35,8 +35,8 @@ The Unity ground texture is [Coast Sand Rocks 02](https://polyhaven.com/a/coast_
 
 ## Existing TarnShore project in Unreal
 
-Copy the three files in [unreal/ShoreWalk](unreal/ShoreWalk/) into the existing project's `Source/TarnShore/`. Rebuild TarnShoreEditor, then run [install_motion.py](unreal/install_motion.py) in the full Unreal editor with `-ExecutePythonScript`. Set `TARN_RIVERGALE_BUNDLE` to use an export outside `Build/`. The importer checks all seven durations and writes the asset paths used by the shore replay.
+Copy the three files in [unreal/ShoreWalk](unreal/ShoreWalk/) into the existing project's `Source/TarnShore/`. Apply `unreal/shore-replay-clock.patch` once with `git apply` from the TarnShore project root to enable elapsed-time playback. Rebuild TarnShoreEditor, then run [install_motion.py](unreal/install_motion.py) in the full Unreal editor with `-ExecutePythonScript`. Set `TARN_RIVERGALE_BUNDLE` to use an export outside `Build/`. The importer checks all seven durations and writes the asset paths used by the shore replay.
 
-On the TarnShore project, `./"Open Shoreline.command" -RivergaleShoreWalk -ShoreWalkOverview` runs the animated shoreline crossing. Add `-RecordShoreWalk -UseFixedTimeStep -FPS=30` for a frame sequence. With `-RivergaleShoreWalk` alone, the camera also follows the paw-contact details. This path plays the new walk and drives the existing sand and water effects from its paw joints. The other six clips are imported for use in the editor.
+On the TarnShore project, `./"Open Shoreline.command" -RivergaleShoreWalk -ShoreWalkOverview` runs the animated shoreline crossing. Add `-RecordShoreWalk -UseFixedTimeStep -FPS=60` for a frame sequence. With `-RivergaleShoreWalk` alone, the camera also follows the paw-contact details. This path plays the new walk and drives the existing sand and water effects from its paw joints. The other six clips are imported for use in the editor.
 
 The existing TarnShore project supplies the landscape, materials, and Boxel runtime that the adapter loads.
