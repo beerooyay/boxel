@@ -38,6 +38,14 @@ skull=ss(-.45,-.53,y)*ss(1.0,1.08,z)
 for n in ('neck_02','neck_03','spine_04'):
     c=ix[n]; moved=W[:,c]*skull; W[:,c]-=moved; W[:,ix['head']]+=moved
 
+# 3b. unlock the yoke: the scapula/upper arm don't own the withers ridge, back of the neck or the chest front
+#     rigidly. Hand part of it to the axial chain (it then gets the smooth spine_04/neck blend below).
+for side,sx in (('l',1),('r',-1)):
+    dorsal=ss(.86,1.00,z)*ss(-.28,-.36,y)*(1-ss(.10,.17,sx*x))*.65
+    chest=ss(-.40,-.50,y)*ss(.40,.55,z)*(1-ss(.80,.95,z))*(1-ss(.08,.15,sx*x))*.5
+    for b,f in (('scapula_',dorsal+chest*.8),('upperarm_',chest)):
+        c=ix[b+side]; moved=W[:,c]*f; W[:,c]-=moved; W[:,ix['spine_04']]+=moved*.5; W[:,ix['neck_01']]+=moved*.5
+
 # 4. redistribute the axial share smoothly along the spine curve (hat functions at joints)
 axial=['pelvis','spine_01','spine_02','spine_03','spine_04','neck_01','neck_02','neck_03']
 B=rig.data.bones

@@ -68,6 +68,22 @@ The jump is a one-shot with root motion. `root` carries the 1.40 m of ground tra
 - **Hindlegs:** they roll over the toes and stream back after push-off, tuck under the belly, then swing forward to land near the fore spots.
 - **Head and tail:** the head stays level against the body pitch and drops to watch the landing. The ears pin back while airborne, and the plumes counter the pitch with lag toward the tips.
 
+### Charged jump and transitions
+
+![charged](renders/charged_jump_strip.jpg)
+
+| Clip | Length | Notes |
+| --- | ---: | --- |
+| Jump_Start | 0.33 s | stand to crouch; ends on the exact Hold/Launch pose |
+| Jump_Hold | 1.2 s loop | hips wiggle while the chest and head stay locked on target; ears prick, tail tips twitch. Every overlay is zero at t=0, so there's no pop on entry or exit |
+| Jump_Launch | 0.96 s | crouch to land to stand, 1.40 m root motion |
+| Jump_Launch_Far | 1.11 s | same crouch, 2.10 m and 0.50 m high (full charge) |
+| Walk_Start / Walk_Stop | 1.47 s | the stride, lift, paw roll and body motion ramp together (minjerk), so frame 0 of Start is standing and its last frame is Walk frame 0 |
+
+Every gait starts on LH touchdown. `Build/RivergaleRig2_clips.json` (also in each action's extras) lists loop flags, root motion, footfall sync markers (`LH_down`, `RF_up`, …), takeoff and landing markers, and the transition graph with blend times. Use the markers for Unreal sync groups so Walk, Trot and Gallop blend paw-for-paw.
+
+The **withers, back of the neck and chest front** are no longer locked to the scapula. Part of that skin goes to the spine_04/neck_01 blend, and the chest now dips into each fore stance and rolls over the loaded leg.
+
 ## Build
 
 You need Python 3.11.

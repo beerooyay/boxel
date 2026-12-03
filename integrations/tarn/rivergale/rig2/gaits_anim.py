@@ -24,6 +24,7 @@ def paw(rig,limb,s,p,g,scale=1.):
     lift=(g.lift_f if limb=='fore' else g.lift_h)*scale; fold=(g.fold_f if limb=='fore' else g.fold_h)*scale
     W0,M0,T0=rest_points(rig,limb,s)
     def planted_pts(dy,heel,roll,up=0.):
+        heel*=scale; roll*=scale
         off=Vec((0,dy,up)); T=T0+off; M=T-Rx(roll)@(T0-M0); W=M-Rx(roll+heel)@(M0-W0); return W,roll+heel,roll
     if p<duty:
         q=p/duty; dy=-L/2+L*q
@@ -33,7 +34,7 @@ def paw(rig,limb,s,p,g,scale=1.):
         load=bump(q)
     else:
         u=(p-duty)/(1-duty)
-        Wlo,hlo,tlo=planted_pts(L/2,15 if limb=='fore' else 16,28)
+        Wlo,hlo,tlo=planted_pts(L/2,20 if limb=='fore' else 16,28)   # = stance end, no pop
         Wtd,htd,ttd=planted_pts(-L/2,-5,0)
         k=minjerk(u)
         rise=bump(u**.7) if limb=='fore' else bump(u**.85)
@@ -84,6 +85,12 @@ def pose(rig,g,t,scale=1.):
                     (-b['roll']*hl*.5 if i==0 else b['roll']*.35*fl),
                     -b['yaw']*math.sin(c-.35*i)/(1.4 if i==0 else 2.2)+b['spine_yaw']*.4*math.sin(c-.9-.3*i))
         neck_pitch=0.
+    # the chest isn't a box: it dips into each fore stance and rolls over the loaded leg, neck base follows late
+    fsum=loads['fore_l']+loads['fore_r']
+    for n,k in (('spine_03',.4),('spine_04',1.)):
+        _e=rig.pose.bones[n].rotation_euler
+        rig.pose.bones[n].rotation_euler=(_e.x-math.radians(2.2*k*(fsum-.6)),_e.y+math.radians(1.8*k*fl),_e.z)
+    neck_pitch+=1.8*(fsum-.6)
     move(rig,'pelvis',pb_loc)
     # scapulae ride with the humerus: forward reach rotates the blade forward, support slides it up
     for s in 'lr':
@@ -108,7 +115,11 @@ def pose(rig,g,t,scale=1.):
                 set_rot(rig,f'plume_{tag}_{s}_{i:02d}',amp*.55*math.sin(2*c-lag) if g.name!='Gallop' else amp*.8*math.sin(c-lag),
                         0,amp*math.sin(c-lag))
     set_rot(rig,'tail_root',(4*math.sin(2*c-.3) if g.name!='Gallop' else 10*math.sin(c-.9)),0,A*.4*math.sin(c-.2))
-    # pole targets follow the body so knees and elbows stay in their planes
+    # start/stop ramps: the whole body motion fades with the stride
+    if scale<1:
+        for pb in rig.pose.bones:
+            if rig.data.bones[pb.name].use_deform:
+                pb.rotation_euler=[a*scale for a in pb.rotation_euler]; pb.location=pb.location*scale
     return
 
 def idle_pose(rig,t,period=4.0):
@@ -132,19 +143,21 @@ def idle_pose(rig,t,period=4.0):
 
 # ---------------------------------------------------------------- standing pounce
 class Jump:
-    name='Jump'; period=1.30; distance=1.40; height=.38
     t_off={'fore':.30,'hind':.40}; t_land={'fore':.70,'hind':.80}
-JUMP=Jump()
+    CROUCH=.26      # the held-crouch pose: Jump_Start ends here, Jump_Launch starts here
+    def __init__(s,name,period,distance,height): s.name,s.period,s.distance,s.height=name,period,distance,height
+JUMP=Jump('Jump',1.30,1.40,.38)
+# a charged pounce: same crouch, longer and higher flight
+JUMP_FAR=Jump('Jump_Far',1.50,2.10,.50)
 
 def _clip(u): return min(1.,max(0.,u))
-def jump_body(u):
+def jump_body(u,J=JUMP):
     """Trunk path as (forward travel, height, pitch, spine flex). Pitch +: front up."""
-    J=JUMP
     X=J.distance*minjerk(_clip((u-.22)/.70))-.035*math.sin(math.pi*_clip(u/.26))
     s=_clip((u-.34)/.46)
     Z=(-.10*ss(.06,.26,u)*(1-ss(.28,.40,u))+.05*ss(.30,.40,u)*(1-ss(.78,.90,u))
        +J.height*math.sin(math.pi*s)-.065*bump(_clip((u-.70)/.26)))
-    pitch=-4*ss(.08,.24,u)*(1-ss(.24,.32,u))+18*ss(.24,.38,u)-30*ss(.42,.68,u)+12*ss(.74,.90,u)
+    pitch=-4*ss(.08,.24,u)*(1-ss(.26,.33,u))+18*ss(.26,.38,u)-30*ss(.42,.68,u)+12*ss(.74,.90,u)
     flex=(.6*ss(.06,.24,u)-1.4*ss(.26,.40,u)+1.1*ss(.44,.60,u)+.3*ss(.66,.80,u)-.6*ss(.80,.98,u))
     return X,Z,pitch,flex
 
@@ -152,17 +165,17 @@ def _pts(rig,limb,s,dy,heel,roll):
     W0,M0,T0=rest_points(rig,limb,s); T=T0+Vec((0,dy,0)); M=T-Rx(roll)@(T0-M0); W=M-Rx(roll+heel)@(M0-W0)
     return W,roll+heel,roll
 
-def _jump_trunk(rig,u):
-    X,Z,pitch,flex=jump_body(u); P=9.
+def _jump_trunk(rig,u,J=JUMP):
+    X,Z,pitch,flex=jump_body(u,J); P=9.
     move(rig,'pelvis',(0,-X,Z))
     set_rot(rig,'pelvis',pitch+P*flex)
     for n,k in (('spine_01',-.25),('spine_02',-.45),('spine_03',-.45),('spine_04',-.25)):
         set_rot(rig,n,k*P*flex)
     return X,Z,pitch,flex
 
-def _girdle(rig,u):
+def _girdle(rig,u,J=JUMP):
     """World positions of the shoulder and hip joints with only the trunk posed."""
-    reset(rig); _jump_trunk(rig,u); bpy.context.view_layer.update()
+    reset(rig); _jump_trunk(rig,u,J); bpy.context.view_layer.update()
     pb=rig.pose.bones
     return {s:(pb['upperarm_'+s].head.copy(),pb['thigh_'+s].head.copy()) for s in 'lr'}
 
@@ -179,12 +192,12 @@ def _hermite(keys,u):
     return [h00*a+h10*ma+h01*b+h11*mb for a,b,ma,mb in zip(v0,v1,m0,m1)]
 
 _GCACHE={}
-def jump_pose(rig,t):
-    J=JUMP; u=_clip(t/J.period)
+def jump_pose(rig,t,J=JUMP,u=None):
+    u=_clip(t/J.period) if u is None else u
     for k in list(J.t_off.values())+list(J.t_land.values()):
-        if k not in _GCACHE: _GCACHE[k]=_girdle(rig,k)
-    G=_girdle(rig,u)
-    reset(rig); X,Z,pitch,flex=_jump_trunk(rig,u)
+        if (J.name,k) not in _GCACHE: _GCACHE[(J.name,k)]=_girdle(rig,k,J)
+    G=_girdle(rig,u,J)
+    reset(rig); X,Z,pitch,flex=_jump_trunk(rig,u,J)
     D=J.distance; reach={}
     for s,sx in (('l',.012),('r',-.012)):
         for limb in ('fore','hind'):
@@ -203,7 +216,7 @@ def jump_pose(rig,t):
             else:
                 Wo,ho,tao=_pts(rig,limb,s,0.,15 if limb=='fore' else 16,25 if limb=='fore' else 32)
                 Wl,hl,tal=_pts(rig,limb,s,-D,-4,0.)
-                So=_GCACHE[J.t_off[limb]][s][j]; Sl=_GCACHE[J.t_land[limb]][s][j]
+                So=_GCACHE[(J.name,J.t_off[limb])][s][j]; Sl=_GCACHE[(J.name,J.t_land[limb])][s][j]
                 ro=Wo-So; rl=Wl-Sl
                 if limb=='fore':
                     keys=[(to,(*ro,ho,tao)),
@@ -235,6 +248,47 @@ def jump_pose(rig,t):
     for s,sx in (('l',1),('r',-1)):
         for tag,lag0 in (('upper',.02),('lower',.035)):
             for i in range(1,7):
-                _,_,pl,_=jump_body(u-lag0-.022*i)
+                _,_,pl,_=jump_body(u-lag0-.022*i,J)
                 set_rot(rig,f'plume_{tag}_{s}_{i:02d}',-.35*(pl-pitch)*(1+.15*i)-2.5*air,0,sx*(1.5+.4*i)*air)
     return X,Z
+
+# ---------------------------------------------------------------- charged jump: start / hold / launch
+# Real crouch timing is in seconds, not jump fractions: the first .26 of the 1.3 s jump (0.34 s).
+CROUCH_S=JUMP.CROUCH*JUMP.period
+def _uc(J,t):
+    """Map clip time to the jump's u so the crouch takes CROUCH_S on every jump size."""
+    tc=J.CROUCH*J.period
+    return (t/CROUCH_S)*J.CROUCH if t<CROUCH_S else J.CROUCH+(t-CROUCH_S)/(J.period-tc)*(1-J.CROUCH)
+def jump_any(rig,t,J):
+    """Whole jump with the shared crouch timing (tap to jump)."""
+    return jump_pose(rig,0,J,u=_uc(J,t))
+def jump_start(rig,t):
+    """Stand -> charged crouch, CROUCH_S long. Ends on the exact Hold/Launch pose."""
+    jump_pose(rig,0,JUMP,u=JUMP.CROUCH*_clip(t/CROUCH_S))
+def _add(rig,n,x=0.,y=0.,z=0.):
+    pb=rig.pose.bones[n]; e=pb.rotation_euler; pb.rotation_euler=(e.x+math.radians(x),e.y+math.radians(y),e.z+math.radians(z))
+def _addloc(rig,n,w):
+    pb=rig.pose.bones[n]; pb.location=pb.location+rig.data.bones[n].matrix_local.to_3x3().inverted()@Vec(w)
+HOLD_PERIOD=1.2
+def jump_hold(rig,t,period=HOLD_PERIOD):
+    """Loop while charging. Every overlay is zero at t=0 so Start -> Hold -> Launch never pops.
+    Hips wiggle side to side twice a loop while the chest and head stay locked on the target;
+    tail tips twitch, ears prick forward, breathing quick and shallow."""
+    jump_pose(rig,0,JUMP,u=JUMP.CROUCH); c=TAU*t/period; w=math.sin(2*c)
+    _add(rig,'pelvis',0,1.6*math.sin(2*c+.6),4.5*w); _addloc(rig,'pelvis',(.012*w,0,-.006*(1-math.cos(2*c))/2))
+    _add(rig,'spine_01',0,0,-2.6*w); _add(rig,'spine_02',0,0,-1.2*w); _add(rig,'spine_03',1.0*math.sin(4*c),0,-.5*w)
+    _add(rig,'neck_01',0,0,-.5*w); _add(rig,'head',0,0,.4*w)       # head stays on target
+    prick=(1-math.cos(c))/2
+    for s,sx in (('l',1),('r',-1)): _add(rig,'ear_'+s,10*prick+2*math.sin(3*c+sx),0,0)
+    _add(rig,'tail_root',0,0,-5*math.sin(2*c-.5))
+    for s,sx in (('l',1),('r',-1)):
+        for tag,lag0 in (('upper',.6),('lower',.9)):
+            for i in range(1,7):
+                k=max(0,i-3)
+                _add(rig,f'plume_{tag}_{s}_{i:02d}',1.5*k*math.sin(4*c-lag0-.5*i),0,-3*math.sin(2*c-lag0-.35*i)+4*k*math.sin(4*c-lag0-.6*i))
+def jump_launch(rig,t,J=JUMP):
+    """Held crouch -> takeoff -> landing -> stand. Root motion from the crouch."""
+    tc=J.CROUCH*J.period; u=J.CROUCH+_clip(t/(J.period-tc))*(1-J.CROUCH)
+    X0=jump_body(J.CROUCH,J)[0]
+    X,Z=jump_pose(rig,0,J,u=u)
+    return X-X0,Z

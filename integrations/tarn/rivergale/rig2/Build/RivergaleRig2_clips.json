@@ -1,0 +1,356 @@
+{
+ "fps": 30,
+ "clips": {
+  "Idle": {
+   "loop": true
+  },
+  "Walk": {
+   "loop": true,
+   "sync_group": "Locomotion",
+   "sync_markers": [
+    {
+     "name": "LH_down",
+     "t": 0.0
+    },
+    {
+     "name": "RH_up",
+     "t": 0.203
+    },
+    {
+     "name": "LF_down",
+     "t": 0.3625
+    },
+    {
+     "name": "RF_up",
+     "t": 0.5365
+    },
+    {
+     "name": "RH_down",
+     "t": 0.725
+    },
+    {
+     "name": "LH_up",
+     "t": 0.928
+    },
+    {
+     "name": "RF_down",
+     "t": 1.0875
+    },
+    {
+     "name": "LF_up",
+     "t": 1.2615
+    }
+   ]
+  },
+  "Trot": {
+   "loop": true,
+   "sync_group": "Locomotion",
+   "sync_markers": [
+    {
+     "name": "LH_down",
+     "t": 0.0
+    },
+    {
+     "name": "RF_down",
+     "t": 0.0126
+    },
+    {
+     "name": "LF_up",
+     "t": 0.0126
+    },
+    {
+     "name": "LH_up",
+     "t": 0.4032
+    },
+    {
+     "name": "RH_down",
+     "t": 0.42
+    },
+    {
+     "name": "RF_up",
+     "t": 0.4326
+    },
+    {
+     "name": "LF_down",
+     "t": 0.4326
+    },
+    {
+     "name": "RH_up",
+     "t": 0.8232
+    }
+   ]
+  },
+  "Gallop": {
+   "loop": true,
+   "sync_group": "Locomotion",
+   "sync_markers": [
+    {
+     "name": "LH_down",
+     "t": 0.0
+    },
+    {
+     "name": "RH_down",
+     "t": 0.066
+    },
+    {
+     "name": "LH_up",
+     "t": 0.165
+    },
+    {
+     "name": "RH_up",
+     "t": 0.231
+    },
+    {
+     "name": "LF_down",
+     "t": 0.231
+    },
+    {
+     "name": "RF_down",
+     "t": 0.297
+    },
+    {
+     "name": "LF_up",
+     "t": 0.396
+    },
+    {
+     "name": "RF_up",
+     "t": 0.462
+    }
+   ]
+  },
+  "Walk_Start": {
+   "loop": false,
+   "sync_markers": [
+    {
+     "name": "LH_down",
+     "t": 0.0
+    },
+    {
+     "name": "RH_up",
+     "t": 0.203
+    },
+    {
+     "name": "LF_down",
+     "t": 0.3625
+    },
+    {
+     "name": "RF_up",
+     "t": 0.5365
+    },
+    {
+     "name": "RH_down",
+     "t": 0.725
+    },
+    {
+     "name": "LH_up",
+     "t": 0.928
+    },
+    {
+     "name": "RF_down",
+     "t": 1.0875
+    },
+    {
+     "name": "LF_up",
+     "t": 1.2615
+    }
+   ],
+   "speed_ramp": "minjerk 0 -> Walk speed"
+  },
+  "Walk_Stop": {
+   "loop": false,
+   "sync_markers": [
+    {
+     "name": "LH_down",
+     "t": 0.0
+    },
+    {
+     "name": "RH_up",
+     "t": 0.203
+    },
+    {
+     "name": "LF_down",
+     "t": 0.3625
+    },
+    {
+     "name": "RF_up",
+     "t": 0.5365
+    },
+    {
+     "name": "RH_down",
+     "t": 0.725
+    },
+    {
+     "name": "LH_up",
+     "t": 0.928
+    },
+    {
+     "name": "RF_down",
+     "t": 1.0875
+    },
+    {
+     "name": "LF_up",
+     "t": 1.2615
+    }
+   ],
+   "speed_ramp": "minjerk Walk speed -> 0"
+  },
+  "Jump": {
+   "loop": false,
+   "root_motion_m": 1.4,
+   "sync_markers": [
+    {
+     "name": "takeoff_fore",
+     "t": 0.39
+    },
+    {
+     "name": "takeoff_hind",
+     "t": 0.52
+    },
+    {
+     "name": "land_fore",
+     "t": 0.91
+    },
+    {
+     "name": "land_hind",
+     "t": 1.04
+    }
+   ]
+  },
+  "Jump_Start": {
+   "loop": false
+  },
+  "Jump_Hold": {
+   "loop": true
+  },
+  "Jump_Launch": {
+   "loop": false,
+   "root_motion_m": 1.4,
+   "sync_markers": [
+    {
+     "name": "takeoff_fore",
+     "t": 0.052
+    },
+    {
+     "name": "takeoff_hind",
+     "t": 0.182
+    },
+    {
+     "name": "land_fore",
+     "t": 0.572
+    },
+    {
+     "name": "land_hind",
+     "t": 0.702
+    }
+   ]
+  },
+  "Jump_Launch_Far": {
+   "loop": false,
+   "root_motion_m": 2.1,
+   "sync_markers": [
+    {
+     "name": "takeoff_fore",
+     "t": 0.06
+    },
+    {
+     "name": "takeoff_hind",
+     "t": 0.21
+    },
+    {
+     "name": "land_fore",
+     "t": 0.66
+    },
+    {
+     "name": "land_hind",
+     "t": 0.81
+    }
+   ]
+  }
+ },
+ "transitions": [
+  {
+   "from": "Idle",
+   "to": "Walk_Start",
+   "blend_s": 0.15,
+   "rule": "move input; Walk_Start ends on Walk frame 0"
+  },
+  {
+   "from": "Walk_Start",
+   "to": "Walk",
+   "blend_s": 0.0,
+   "rule": "clip end (poses match exactly)"
+  },
+  {
+   "from": "Walk",
+   "to": "Walk_Stop",
+   "blend_s": 0.0,
+   "rule": "stop input; enter at the next LH_down so the phase matches"
+  },
+  {
+   "from": "Walk_Stop",
+   "to": "Idle",
+   "blend_s": 0.2,
+   "rule": "clip end"
+  },
+  {
+   "from": "Walk",
+   "to": "Trot",
+   "blend_s": 0.25,
+   "rule": "speed > 1.0 m/s; sync group Locomotion"
+  },
+  {
+   "from": "Trot",
+   "to": "Gallop",
+   "blend_s": 0.2,
+   "rule": "speed > 2.4 m/s; sync group Locomotion"
+  },
+  {
+   "from": "Idle",
+   "to": "Jump_Start",
+   "blend_s": 0.1,
+   "rule": "jump pressed"
+  },
+  {
+   "from": "Walk",
+   "to": "Jump_Start",
+   "blend_s": 0.2,
+   "rule": "jump pressed while walking"
+  },
+  {
+   "from": "Jump_Start",
+   "to": "Jump_Hold",
+   "blend_s": 0.0,
+   "rule": "button still held at clip end (poses match exactly)"
+  },
+  {
+   "from": "Jump_Start",
+   "to": "Jump_Launch",
+   "blend_s": 0.0,
+   "rule": "button released at clip end (tap = Jump)"
+  },
+  {
+   "from": "Jump_Hold",
+   "to": "Jump_Launch",
+   "blend_s": 0.08,
+   "rule": "release with charge < 0.6 s"
+  },
+  {
+   "from": "Jump_Hold",
+   "to": "Jump_Launch_Far",
+   "blend_s": 0.08,
+   "rule": "release with charge >= 0.6 s"
+  },
+  {
+   "from": "Jump_Launch",
+   "to": "Idle",
+   "blend_s": 0.2,
+   "rule": "clip end (ends in standing pose)"
+  },
+  {
+   "from": "Jump_Launch",
+   "to": "Walk",
+   "blend_s": 0.25,
+   "rule": "move input after land_hind"
+  }
+ ]
+}

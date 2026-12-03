@@ -3,6 +3,8 @@ import sys; sys.path.insert(0,str(__import__('pathlib').Path(__file__).resolve()
 from gaits_anim import *
 out=sys.argv[sys.argv.index('--')+1]
 FPS=30
+import json
+from clipmeta import CLIPS, write_json
 rig,me=open_rig(WORK+'/rivergale_v2.blend')
 bpy.context.scene.render.fps=FPS
 deform=[b.name for b in rig.data.bones if b.use_deform or b.name=='root']
@@ -11,13 +13,19 @@ for name,fn,period in [('Idle',lambda t:idle_pose(rig,t,4.0),4.0),
                        ('Walk',lambda t:pose(rig,WALK,t),WALK.period),
                        ('Trot',lambda t:pose(rig,TROT,t),TROT.period),
                        ('Gallop',lambda t:pose(rig,GALLOP,t),GALLOP.period),
-                       ('Jump',lambda t:jump_pose(rig,t),JUMP.period)]:
+                       ('Jump',lambda t:jump_any(rig,t,JUMP),JUMP.period),
+                       ('Jump_Start',lambda t:jump_start(rig,t),CROUCH_S),
+                       ('Jump_Hold',lambda t:jump_hold(rig,t),HOLD_PERIOD),
+                       ('Jump_Launch',lambda t:jump_launch(rig,t,JUMP),JUMP.period-CROUCH_S),
+                       ('Jump_Launch_Far',lambda t:jump_launch(rig,t,JUMP_FAR),JUMP_FAR.period-JUMP_FAR.CROUCH*JUMP_FAR.period),
+                       ('Walk_Start',lambda t:pose(rig,WALK,t,scale=minjerk(t/WALK.period)),WALK.period),
+                       ('Walk_Stop',lambda t:pose(rig,WALK,t,scale=1-minjerk(t/WALK.period)),WALK.period)]:
     n=max(2,round(period*FPS)); frames=[]
     for f in range(n+1):
         out_=fn(period*f/n); bpy.context.view_layer.update()  # period*f/n == (n/FPS)*f/n up to clip rounding
         mats={b:rig.convert_space(pose_bone=rig.pose.bones[b],matrix=rig.pose.bones[b].matrix,
                                   from_space='POSE',to_space='LOCAL').copy() for b in deform}
-        if name=='Jump':
+        if isinstance(out_,tuple):
             # root motion: ground travel moves to root, everything hanging off root keeps its world pose
             X=out_[0]; B=rig.data.bones; R0=B['root'].matrix_local
             Lr=mathutils.Matrix.Translation(R0.to_3x3().inverted()@Vec((0,-X,0)))
@@ -51,9 +59,8 @@ for name,(frames,period) in clips.items():
         g={'Walk':WALK,'Trot':TROT,'Gallop':GALLOP}[name]
         act['stride_m']=g.stride; act['speed_mps']=g.stride/((len(frames)-1)/FPS)
     # one track per clip so the exporter writes all four
-    if name=='Jump':
-        act['loop']=False; act['root_motion_m']=JUMP.distance
-        act['takeoff_s']=JUMP.t_off['hind']*JUMP.period; act['touchdown_s']=JUMP.t_land['fore']*JUMP.period
+    meta=CLIPS.get(name,{})
+    for k,v in meta.items(): act[k]=json.dumps(v) if isinstance(v,(dict,list)) else v
     tr=rig.animation_data.nla_tracks.new(); tr.name=name; tr.strips.new(name,0,act)
 rig.animation_data.action=None
 # textured coat for the engine
@@ -73,4 +80,5 @@ bpy.ops.wm.save_as_mainfile(filepath=out.replace('.glb','.blend'))
 bpy.ops.export_scene.gltf(filepath=out,export_format='GLB',export_animations=True,export_animation_mode='NLA_TRACKS',
     export_def_bones=True,export_skins=True,export_apply=False,export_yup=True,export_image_format='JPEG',
     export_force_sampling=True,export_frame_range=False,export_extras=True,export_influence_nb=4)
+write_json(out.replace('.glb','_clips.json'))
 print('exported',out)
