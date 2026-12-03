@@ -1,0 +1,100 @@
+"""Anatomical clean-up of the bone-heat skin."""
+import sys; sys.path.insert(0,str(__import__('pathlib').Path(__file__).resolve().parent))
+import bpy, numpy as np, scipy.sparse as sp
+from paths import WORK, BUILD
+bpy.ops.wm.open_mainfile(filepath=WORK+'/rivergale_heat.blend')
+me=bpy.data.objects['RivergaleMeshy']; rig=bpy.data.objects['RivergaleRig']
+V=np.array([v.co for v in me.data.vertices]); x,y,z=V.T
+names=[g.name for g in me.vertex_groups]; ix={n:i for i,n in enumerate(names)}
+W=np.load(WORK+'/W_heat.npy').astype(np.float64)
+def ss(a,b,v):
+    u=np.clip((v-a)/(b-a),0,1); return u*u*(3-2*u)
+def take(src_cols, dst, frac):
+    """Move frac of the weight in src columns to dst column."""
+    for c in src_cols:
+        m=W[:,c]*frac; W[:,c]-=m; W[:,dst]+=m
+
+# 1. no bleed across the midline; the girdle bones also leave the dorsal and ventral midline to the trunk
+for side,sx in (('l',1),('r',-1)):
+    limb=[ix[n] for n in names if n.endswith('_'+side) and not n.startswith('ear') and not n.startswith('plume')]
+    keep=ss(.015,.06,sx*x)
+    for c in limb:
+        dst=ix['spine_04'] if c in (ix['scapula_'+side],ix['upperarm_'+side]) else ix['pelvis']
+        moved=W[:,c]*(1-keep); W[:,c]-=moved; W[:,dst]+=moved
+    for n in [n for n in names if n.startswith('ear_'+side) or n.startswith(f'plume_upper_{side}') or n.startswith(f'plume_lower_{side}')]:
+        c=ix[n]; moved=W[:,c]*(1-ss(-.01,.03,sx*x)); W[:,c]-=moved; W[:,ix['tail_root' if n.startswith('plume') else 'head']]+=moved
+
+# 2. ears own only the pinna
+for side,sx in (('l',1),('r',-1)):
+    c=ix['ear_'+side]; pinna=ss(1.29,1.37,z)*ss(.03,.07,sx*x)*(y>-.66)
+    moved=W[:,c]*(1-pinna); W[:,c]-=moved; W[:,ix['head']]+=moved
+
+# 3. skull to head, throat to the neck chain
+skull=ss(-.45,-.53,y)*ss(1.0,1.08,z)
+for n in ('neck_02','neck_03','spine_04'):
+    c=ix[n]; moved=W[:,c]*skull; W[:,c]-=moved; W[:,ix['head']]+=moved
+
+# 4. redistribute the axial share smoothly along the spine curve (hat functions at joints)
+axial=['pelvis','spine_01','spine_02','spine_03','spine_04','neck_01','neck_02','neck_03']
+B=rig.data.bones
+centres=np.array([[(B[n].head_local+B[n].tail_local)[k]/2 for k in range(3)] for n in axial])
+share=W[:,[ix[n] for n in axial]].sum(1)
+# project onto the polyline of bone centres (y,z) -> parameter t
+P=centres[:,1:]; Q=V[:,1:]; best_t=np.zeros(len(V)); best_d=np.full(len(V),1e9)
+for i in range(len(P)-1):
+    a,b=P[i],P[i+1]; ab=b-a; t=np.clip(((Q-a)@ab)/(ab@ab),0,1)
+    d=np.linalg.norm(Q-(a+t[:,None]*ab),axis=1); m=d<best_d; best_d[m]=d[m]; best_t[m]=i+t[m]
+# clamp the ends: behind the pelvis centre stays pelvis, ahead of neck_03 stays neck_03 (head handled above)
+hat=np.maximum(0,1-np.abs(best_t[:,None]-np.arange(len(axial))[None,:]))
+hat/=hat.sum(1,keepdims=True)
+# blend: keep 35% of heat's own axial split for local detail, 65% from the smooth curve
+heat_axial=W[:,[ix[n] for n in axial]]
+smooth_axial=hat*share[:,None]
+W[:,[ix[n] for n in axial]]=.35*heat_axial+.65*smooth_axial
+
+
+# 4b. lower limbs: blend along the bone chain by projection, so pads and tufts follow the segment they sit on
+for side in 'lr':
+    for chain in (('lowerarm','hand','fingers'),('calf','foot','toes')):
+        cols=[ix[f'{b}_{side}'] for b in chain]
+        heads=[np.array(B[f'{b}_{side}'].head_local) for b in chain]; tails=[np.array(B[f'{b}_{side}'].tail_local) for b in chain]
+        share=W[:,cols].sum(1); sel=np.flatnonzero(share>.05)
+        if not len(sel): continue
+        Q=V[sel]
+        # parameter along the 3-segment polyline
+        best=np.full(len(sel),1e9); par=np.zeros(len(sel))
+        for i,(a,b) in enumerate(zip(heads,tails)):
+            ab=b-a; t=np.clip(((Q-a)@ab)/(ab@ab),0,1); d=np.linalg.norm(Q-(a+t[:,None]*ab),axis=1)
+            m=d<best; best[m]=d[m]; par[m]=i+t[m]
+        width=np.array([.5,.18,.35])  # blend half-width in segment units at each joint (elbow end, wrist, knuckle)
+        w=np.zeros((len(sel),3))
+        j1=1.; j2=2.
+        a1=np.clip((par-(j1-.22))/.44,0,1); a1=a1*a1*(3-2*a1)
+        a2=np.clip((par-(j2-.25))/.50,0,1); a2=a2*a2*(3-2*a2)
+        w[:,0]=1-a1; w[:,1]=a1*(1-a2); w[:,2]=a1*a2
+        W[np.ix_(sel,cols)]=w*share[sel,None]
+
+# 5. light Laplacian smoothing on the mesh graph, then 4 influences
+E=np.array([e.vertices[:] for e in me.data.edges]); n=len(V)
+A=sp.coo_matrix((np.ones(2*len(E)),(np.r_[E[:,0],E[:,1]],np.r_[E[:,1],E[:,0]])),shape=(n,n)).tocsr()
+deg=np.asarray(A.sum(1)).ravel(); deg[deg==0]=1
+# paws and digits keep crisp joints; smooth trunk, girdles and neck more
+lock=np.zeros(n); lock[z<.06]=1.
+for it in range(6):
+    avg=(A@W)/deg[:,None]
+    W=W+(.5*(1-lock))[:,None]*(avg-W)
+W[W<0]=0
+order=np.argsort(-W,1)[:,:4]; top=np.take_along_axis(W,order,1); top[top<.01]=0
+top/=top.sum(1,keepdims=True)
+for g in me.vertex_groups: g.remove(range(n))
+for k in range(4):
+    for c in range(len(names)):
+        sel=np.flatnonzero((order[:,k]==c)&(top[:,k]>0))
+        if len(sel):
+            vals=top[sel,k]
+            # add in buckets of identical weight is slow; per-vertex add
+            g=me.vertex_groups[c]
+            for v,w in zip(sel.tolist(),vals.tolist()): g.add([v],w,'REPLACE')
+dom=order[:,0]
+print({names[c]:int((dom==c).sum()) for c in range(len(names)) if not names[c].startswith('plume')})
+bpy.ops.wm.save_as_mainfile(filepath=WORK+'/rivergale_v2.blend')
