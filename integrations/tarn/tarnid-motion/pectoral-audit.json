@@ -1,0 +1,290 @@
+{
+  "Bracken": {
+    "Walk": {
+      "L": {
+        "sternum_sweep_cm": 1.149,
+        "pectoral_sweep_cm": 2.08,
+        "pectoral_edge_stretch_p95": 1.312,
+        "flattened_oblique_edges_pct": 2.422
+      },
+      "R": {
+        "sternum_sweep_cm": 1.392,
+        "pectoral_sweep_cm": 2.051,
+        "pectoral_edge_stretch_p95": 1.267,
+        "flattened_oblique_edges_pct": 2.242
+      }
+    },
+    "Swim": {
+      "L": {
+        "sternum_sweep_cm": 2.657,
+        "pectoral_sweep_cm": 2.56,
+        "pectoral_edge_stretch_p95": 1.233,
+        "flattened_oblique_edges_pct": 5.998
+      },
+      "R": {
+        "sternum_sweep_cm": 2.448,
+        "pectoral_sweep_cm": 2.408,
+        "pectoral_edge_stretch_p95": 1.22,
+        "flattened_oblique_edges_pct": 4.036
+      }
+    },
+    "Trot": {
+      "L": {
+        "sternum_sweep_cm": 0.445,
+        "pectoral_sweep_cm": 1.345,
+        "pectoral_edge_stretch_p95": 1.179,
+        "flattened_oblique_edges_pct": 5.998
+      },
+      "R": {
+        "sternum_sweep_cm": 0.79,
+        "pectoral_sweep_cm": 1.5,
+        "pectoral_edge_stretch_p95": 1.116,
+        "flattened_oblique_edges_pct": 5.493
+      }
+    },
+    "Bound": {
+      "L": {
+        "sternum_sweep_cm": 1.696,
+        "pectoral_sweep_cm": 3.705,
+        "pectoral_edge_stretch_p95": 1.507,
+        "flattened_oblique_edges_pct": 7.497
+      },
+      "R": {
+        "sternum_sweep_cm": 1.494,
+        "pectoral_sweep_cm": 3.661,
+        "pectoral_edge_stretch_p95": 1.428,
+        "flattened_oblique_edges_pct": 6.166
+      }
+    },
+    "Leap": {
+      "L": {
+        "sternum_sweep_cm": 0.594,
+        "pectoral_sweep_cm": 1.695,
+        "pectoral_edge_stretch_p95": 1.189,
+        "flattened_oblique_edges_pct": 4.729
+      },
+      "R": {
+        "sternum_sweep_cm": 0.668,
+        "pectoral_sweep_cm": 1.656,
+        "pectoral_edge_stretch_p95": 1.18,
+        "flattened_oblique_edges_pct": 4.484
+      }
+    }
+  },
+  "Rivergale": {
+    "Walk": {
+      "L": {
+        "sternum_sweep_cm": 1.26,
+        "pectoral_sweep_cm": 3.337,
+        "pectoral_edge_stretch_p95": 1.194,
+        "flattened_oblique_edges_pct": 4.682
+      },
+      "R": {
+        "sternum_sweep_cm": 1.233,
+        "pectoral_sweep_cm": 2.685,
+        "pectoral_edge_stretch_p95": 1.169,
+        "flattened_oblique_edges_pct": 4.386
+      }
+    },
+    "Swim": {
+      "L": {
+        "sternum_sweep_cm": 3.232,
+        "pectoral_sweep_cm": 3.414,
+        "pectoral_edge_stretch_p95": 1.153,
+        "flattened_oblique_edges_pct": 7.865
+      },
+      "R": {
+        "sternum_sweep_cm": 3.208,
+        "pectoral_sweep_cm": 3.391,
+        "pectoral_edge_stretch_p95": 1.215,
+        "flattened_oblique_edges_pct": 6.798
+      }
+    },
+    "Trot": {
+      "L": {
+        "sternum_sweep_cm": 0.735,
+        "pectoral_sweep_cm": 4.539,
+        "pectoral_edge_stretch_p95": 1.266,
+        "flattened_oblique_edges_pct": 6.929
+      },
+      "R": {
+        "sternum_sweep_cm": 0.764,
+        "pectoral_sweep_cm": 4.265,
+        "pectoral_edge_stretch_p95": 1.248,
+        "flattened_oblique_edges_pct": 9.211
+      }
+    },
+    "Bound": {
+      "L": {
+        "sternum_sweep_cm": 1.985,
+        "pectoral_sweep_cm": 5.858,
+        "pectoral_edge_stretch_p95": 1.378,
+        "flattened_oblique_edges_pct": 5.431
+      },
+      "R": {
+        "sternum_sweep_cm": 1.681,
+        "pectoral_sweep_cm": 6.393,
+        "pectoral_edge_stretch_p95": 1.397,
+        "flattened_oblique_edges_pct": 5.482
+      }
+    },
+    "Leap": {
+      "L": {
+        "sternum_sweep_cm": 0.912,
+        "pectoral_sweep_cm": 2.786,
+        "pectoral_edge_stretch_p95": 1.181,
+        "flattened_oblique_edges_pct": 4.12
+      },
+      "R": {
+        "sternum_sweep_cm": 0.546,
+        "pectoral_sweep_cm": 2.337,
+        "pectoral_edge_stretch_p95": 1.184,
+        "flattened_oblique_edges_pct": 5.044
+      }
+    }
+  },
+  "Pandan": {
+    "Walk": {
+      "L": {
+        "sternum_sweep_cm": 1.877,
+        "pectoral_sweep_cm": 2.117,
+        "pectoral_edge_stretch_p95": 1.29,
+        "flattened_oblique_edges_pct": 2.448
+      },
+      "R": {
+        "sternum_sweep_cm": 1.885,
+        "pectoral_sweep_cm": 2.293,
+        "pectoral_edge_stretch_p95": 1.295,
+        "flattened_oblique_edges_pct": 2.704
+      }
+    },
+    "Swim": {
+      "L": {
+        "sternum_sweep_cm": 1.063,
+        "pectoral_sweep_cm": 2.019,
+        "pectoral_edge_stretch_p95": 1.307,
+        "flattened_oblique_edges_pct": 6.1
+      },
+      "R": {
+        "sternum_sweep_cm": 0.864,
+        "pectoral_sweep_cm": 2.116,
+        "pectoral_edge_stretch_p95": 1.201,
+        "flattened_oblique_edges_pct": 5.021
+      }
+    },
+    "Trot": {
+      "L": {
+        "sternum_sweep_cm": 1.551,
+        "pectoral_sweep_cm": 3.538,
+        "pectoral_edge_stretch_p95": 1.31,
+        "flattened_oblique_edges_pct": 8.634
+      },
+      "R": {
+        "sternum_sweep_cm": 1.496,
+        "pectoral_sweep_cm": 3.771,
+        "pectoral_edge_stretch_p95": 1.295,
+        "flattened_oblique_edges_pct": 9.828
+      }
+    },
+    "Bound": {
+      "L": {
+        "sternum_sweep_cm": 1.902,
+        "pectoral_sweep_cm": 3.388,
+        "pectoral_edge_stretch_p95": 1.579,
+        "flattened_oblique_edges_pct": 4.639
+      },
+      "R": {
+        "sternum_sweep_cm": 1.466,
+        "pectoral_sweep_cm": 3.362,
+        "pectoral_edge_stretch_p95": 1.394,
+        "flattened_oblique_edges_pct": 6.481
+      }
+    },
+    "Leap": {
+      "L": {
+        "sternum_sweep_cm": 0.838,
+        "pectoral_sweep_cm": 1.445,
+        "pectoral_edge_stretch_p95": 1.118,
+        "flattened_oblique_edges_pct": 2.577
+      },
+      "R": {
+        "sternum_sweep_cm": 0.667,
+        "pectoral_sweep_cm": 1.422,
+        "pectoral_edge_stretch_p95": 1.107,
+        "flattened_oblique_edges_pct": 7.039
+      }
+    }
+  },
+  "Ajax": {
+    "Walk": {
+      "L": {
+        "sternum_sweep_cm": 1.569,
+        "pectoral_sweep_cm": 1.905,
+        "pectoral_edge_stretch_p95": 1.318,
+        "flattened_oblique_edges_pct": 0.906
+      },
+      "R": {
+        "sternum_sweep_cm": 1.635,
+        "pectoral_sweep_cm": 2.144,
+        "pectoral_edge_stretch_p95": 1.395,
+        "flattened_oblique_edges_pct": 1.06
+      }
+    },
+    "Swim": {
+      "L": {
+        "sternum_sweep_cm": 4.151,
+        "pectoral_sweep_cm": 3.18,
+        "pectoral_edge_stretch_p95": 1.388,
+        "flattened_oblique_edges_pct": 8.092
+      },
+      "R": {
+        "sternum_sweep_cm": 3.958,
+        "pectoral_sweep_cm": 2.691,
+        "pectoral_edge_stretch_p95": 1.192,
+        "flattened_oblique_edges_pct": 5.748
+      }
+    },
+    "Trot": {
+      "L": {
+        "sternum_sweep_cm": 0.812,
+        "pectoral_sweep_cm": 1.778,
+        "pectoral_edge_stretch_p95": 1.291,
+        "flattened_oblique_edges_pct": 7.911
+      },
+      "R": {
+        "sternum_sweep_cm": 0.606,
+        "pectoral_sweep_cm": 1.041,
+        "pectoral_edge_stretch_p95": 1.124,
+        "flattened_oblique_edges_pct": 6.138
+      }
+    },
+    "Bound": {
+      "L": {
+        "sternum_sweep_cm": 3.098,
+        "pectoral_sweep_cm": 4.261,
+        "pectoral_edge_stretch_p95": 1.828,
+        "flattened_oblique_edges_pct": 7.005
+      },
+      "R": {
+        "sternum_sweep_cm": 2.46,
+        "pectoral_sweep_cm": 3.482,
+        "pectoral_edge_stretch_p95": 1.643,
+        "flattened_oblique_edges_pct": 4.688
+      }
+    },
+    "Leap": {
+      "L": {
+        "sternum_sweep_cm": 0.81,
+        "pectoral_sweep_cm": 1.453,
+        "pectoral_edge_stretch_p95": 1.241,
+        "flattened_oblique_edges_pct": 6.159
+      },
+      "R": {
+        "sternum_sweep_cm": 1.098,
+        "pectoral_sweep_cm": 1.642,
+        "pectoral_edge_stretch_p95": 1.281,
+        "flattened_oblique_edges_pct": 5.804
+      }
+    }
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "Rivergale": {
+    "vertices": 183072,
+    "triangles": 188852,
+    "degenerate": 0,
+    "zero_normals": 0,
+    "local_yaw_range_deg": {
+      "Pelvis": 5.54,
+      "Spine": 9.3,
+      "Chest": 5.0,
+      "Neck": 1.54,
+      "Head": 13.42
+    },
+    "weight_percent": {
+      "Pelvis": 6.22,
+      "Spine": 1.86,
+      "Chest": 5.29,
+      "Neck": 1.43,
+      "Head": 4.74
+    },
+    "trunk_walk_edge_ratio_p01_p99": [
+      0.67,
+      1.403
+    ]
+  },
+  "Bracken": {
+    "vertices": 733105,
+    "triangles": 1251098,
+    "degenerate": 0,
+    "zero_normals": 0,
+    "local_yaw_range_deg": {
+      "Pelvis": 3.8,
+      "Spine": 2.8,
+      "Chest": 4.2,
+      "Neck": 2.6,
+      "Head": 3.4
+    },
+    "weight_percent": {
+      "Pelvis": 10.88,
+      "Spine": 6.55,
+      "Chest": 10.25,
+      "Neck": 11.4,
+      "Head": 4.24
+    },
+    "trunk_walk_edge_ratio_p01_p99": [
+      0.603,
+      1.785
+    ]
+  }
+}

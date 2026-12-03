@@ -1,0 +1,166 @@
+{
+  "Rivergale": {
+    "game": {
+      "vertices": 123426,
+      "triangles": 114928,
+      "degenerate": 0,
+      "zero_normals": 0,
+      "welded_boundary_edges": 0,
+      "welded_nonmanifold_edges": 1800,
+      "skin_influences": 4,
+      "local_yaw_range_deg": {
+        "Pelvis": 8.52,
+        "Spine": 9.41,
+        "Chest": 6.28,
+        "Neck": 5.23,
+        "Head": 2.69
+      },
+      "weight_percent": {
+        "Pelvis": 5.05,
+        "Spine": 1.73,
+        "Chest": 3.19,
+        "Neck": 1.71,
+        "Head": 5.72
+      },
+      "trunk_walk_edge_ratio_p01_p99": [
+        0.698,
+        1.483
+      ]
+    },
+    "previous": {
+      "vertices": 183072,
+      "triangles": 188852,
+      "degenerate": 0,
+      "zero_normals": 0,
+      "local_yaw_range_deg": {
+        "Pelvis": 5.54,
+        "Spine": 9.3,
+        "Chest": 5.0,
+        "Neck": 1.54,
+        "Head": 13.42
+      },
+      "weight_percent": {
+        "Pelvis": 6.22,
+        "Spine": 1.86,
+        "Chest": 5.29,
+        "Neck": 1.43,
+        "Head": 4.74
+      },
+      "trunk_walk_edge_ratio_p01_p99": [
+        0.67,
+        1.403
+      ]
+    }
+  },
+  "Bracken": {
+    "game": {
+      "vertices": 88418,
+      "triangles": 118854,
+      "degenerate": 0,
+      "zero_normals": 0,
+      "welded_boundary_edges": 0,
+      "welded_nonmanifold_edges": 3,
+      "skin_influences": 4,
+      "local_yaw_range_deg": {
+        "Pelvis": 7.74,
+        "Spine": 8.56,
+        "Chest": 5.71,
+        "Neck": 4.75,
+        "Head": 2.45
+      },
+      "weight_percent": {
+        "Pelvis": 8.93,
+        "Spine": 7.01,
+        "Chest": 6.41,
+        "Neck": 10.17,
+        "Head": 8.12
+      },
+      "trunk_walk_edge_ratio_p01_p99": [
+        0.824,
+        1.269
+      ]
+    },
+    "previous": {
+      "vertices": 733105,
+      "triangles": 1251098,
+      "degenerate": 0,
+      "zero_normals": 0,
+      "local_yaw_range_deg": {
+        "Pelvis": 3.8,
+        "Spine": 2.8,
+        "Chest": 4.2,
+        "Neck": 2.6,
+        "Head": 3.4
+      },
+      "weight_percent": {
+        "Pelvis": 10.88,
+        "Spine": 6.55,
+        "Chest": 10.25,
+        "Neck": 11.4,
+        "Head": 4.24
+      },
+      "trunk_walk_edge_ratio_p01_p99": [
+        0.603,
+        1.785
+      ]
+    }
+  },
+  "Pandan": {
+    "game": {
+      "vertices": 137852,
+      "triangles": 184186,
+      "degenerate": 0,
+      "zero_normals": 0,
+      "welded_boundary_edges": 0,
+      "welded_nonmanifold_edges": 5,
+      "skin_influences": 4,
+      "local_yaw_range_deg": {
+        "Pelvis": 6.58,
+        "Spine": 7.27,
+        "Chest": 4.85,
+        "Neck": 4.04,
+        "Head": 2.08
+      },
+      "weight_percent": {
+        "Pelvis": 7.6,
+        "Spine": 7.53,
+        "Chest": 5.73,
+        "Neck": 2.54,
+        "Head": 4.52
+      },
+      "trunk_walk_edge_ratio_p01_p99": [
+        0.784,
+        1.385
+      ]
+    }
+  },
+  "Ajax": {
+    "game": {
+      "vertices": 137431,
+      "triangles": 187408,
+      "degenerate": 0,
+      "zero_normals": 0,
+      "welded_boundary_edges": 0,
+      "welded_nonmanifold_edges": 4,
+      "skin_influences": 4,
+      "local_yaw_range_deg": {
+        "Pelvis": 8.13,
+        "Spine": 8.99,
+        "Chest": 5.99,
+        "Neck": 4.99,
+        "Head": 2.57
+      },
+      "weight_percent": {
+        "Pelvis": 6.15,
+        "Spine": 4.37,
+        "Chest": 6.05,
+        "Neck": 5.67,
+        "Head": 9.91
+      },
+      "trunk_walk_edge_ratio_p01_p99": [
+        0.781,
+        1.255
+      ]
+    }
+  }
+}
