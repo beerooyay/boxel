@@ -3,6 +3,7 @@ import math
 import numpy as np
 from scipy.spatial.transform import Rotation
 import rig
+from axial_motion import stride_yaw
 from tuning import BALANCED_PHASES, PHASES, STANCE, WALK_DURATION, WALK_STRIDE
 
 class RollingPaw:
@@ -98,6 +99,7 @@ def walking_pose(time, paws, balanced=False, refined=False, *,
     roll={'Pelvis':-1.9*shoulder_rock,'Spine':1.7*shoulder_rock,
           'Chest':(5.1+shoulder_rotation)*shoulder_rock,
           'Neck':-3.6*shoulder_rock,'Head':0.}
+    gait_yaw=stride_yaw(turn,1.10)
     for name,angle,yaw in [
         ('Pelvis',1.6*math.cos(2*turn),2.8*math.sin(turn)),
         ('Spine',3.+2.*math.sin(2*turn-.5),-3.9*math.sin(turn-.38)),
@@ -116,6 +118,8 @@ def walking_pose(time, paws, balanced=False, refined=False, *,
         if name=='Pelvis':
             vertical=.0035 if balanced else .011
             p.translations[i]+=[.021*math.sin(turn),.008+vertical*math.cos(2*turn-.51),-.023]
+        if rib_cage_motion:
+            yaw=gait_yaw[name]
         if balanced:
             angle*=.55 if name in ('Pelvis','Spine','Chest') else .75
             p.local_rotation[i]=rig.axis_rot('y',yaw)*rig.axis_rot('x',angle)*rig.axis_rot('z',roll[name])
@@ -124,18 +128,6 @@ def walking_pose(time, paws, balanced=False, refined=False, *,
         p.sync(i)
         if refined and name in ('Pelvis','Neck'):
             p.move(i,[0.,-.019-torso_drop,0.] if name=='Pelvis' else [0.,0.,.024])
-    if balanced:
-        # The neck follows the shoulder roll. Counter it at the skull so the
-        # gaze stays close to a fixed point above the moving rib cage.
-        head=ids['Head']
-        focus=np.array([.006*math.sin(turn-.5),.126+.0045*math.cos(2*turn-.52),
-                        .480+.005*math.sin(2*turn-.24)])
-        if refined:
-            focus+=[0.,-.020,.028]
-        p.move(head,focus-p.positions[head])
-        p.rotate(head,rig.axis_rot('y',.9*math.sin(turn-.51))*
-                 rig.axis_rot('x',.75*math.sin(2*turn-.65))*
-                 rig.axis_rot('z',.65*shoulder_rock))
     for name in ['TailBase',*(f'Tail{height}{side}{tip}' for side in 'LR' for height in ('Upper','Lower') for tip in ('','Tip'))]:
         i=ids[name]
         level=0 if name=='TailBase' else 2 if name.endswith('Tip') else 1
@@ -152,7 +144,8 @@ def walking_pose(time, paws, balanced=False, refined=False, *,
         q=lead/(WALK_STRIDE*.5*STANCE)
         if front:
             blade=ids['Scapula_'+side]
-            p.local_rotation[blade]=rig.axis_rot('x',-(5.5+shoulder_rotation)*q)
+            p.local_rotation[blade]=(rig.axis_rot('x',-(8.+shoulder_rotation)*q-2.*tuck) *
+                                    rig.axis_rot('z',sign*2.*pressure))
             p.sync(blade)
         names=('UpperFore','LowerFore','ForePaw') if front else ('Thigh','Shin','Hock','HindPaw')
         limb=[ids[stem+'_'+side] for stem in names]
@@ -162,7 +155,7 @@ def walking_pose(time, paws, balanced=False, refined=False, *,
         lengths=np.linalg.norm(segments,axis=1)
         bend=math.radians((37. if front else 52.)-9.*min(1.,q*q)+3.*pressure+9.*tuck)
         reach=rig.stride_reach(lengths[0] if front else lengths[0]+lengths[2],lengths[1],bend)
-        stride_glide=(.033 if front else .024)*q
+        stride_glide=(.046 if front else .024)*q
         width=sign*(.015 if front else .022)
         delta=p.positions[upper]+[width,0.,stride_glide]-target
         height=math.sqrt(max(.01,reach*reach-delta[0]*delta[0]-delta[2]*delta[2]))
@@ -170,7 +163,12 @@ def walking_pose(time, paws, balanced=False, refined=False, *,
             # Leave a small amount of the rib-cage roll in the loaded shoulder.
             height+=sign*.010*shoulder_rock
         pivot=blade if front else upper
-        p.move(pivot,[width,height-delta[1],stride_glide])
+        lift=height-delta[1]
+        if front and lift>0.:
+            # Share compression with the elbow. Enforcing a single bend
+            # angle through the recovery would pull the blade up the back.
+            lift=.077*math.tanh(lift/.077)
+        p.move(pivot,[width,lift,stride_glide])
         if front:
             p.sync(upper)
             pole=rig.axis_rot('y',sign*(5. if refined else 2.5)).apply(segments[0])

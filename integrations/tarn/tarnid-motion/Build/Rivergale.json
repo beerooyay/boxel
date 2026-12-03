@@ -1,0 +1,188 @@
+{
+  "source": "/Users/beerooyay/dev/boxel/integrations/tarn/rivergale/Build/Rivergale.glb",
+  "input_triangles": 188852,
+  "input_vertices": 183072,
+  "floor": -0.9488890171051025,
+  "bones": 39,
+  "clips": {
+    "Idle": {
+      "offsets": [
+        0,
+        0.8,
+        0.5,
+        0.3
+      ],
+      "duties": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "duration": 3.3333333333333335,
+      "stride_cm": 0.0
+    },
+    "Walk": {
+      "offsets": [
+        0,
+        0.81,
+        0.5,
+        0.31
+      ],
+      "duties": [
+        0.573,
+        0.627,
+        0.573,
+        0.627
+      ],
+      "duration": 1.2833333333333334,
+      "stride_cm": 88.108
+    },
+    "Trot": {
+      "offsets": [
+        0,
+        0.48,
+        0.5,
+        0.98
+      ],
+      "duties": [
+        0.444,
+        0.47600000000000003,
+        0.444,
+        0.47600000000000003
+      ],
+      "duration": 0.8166666666666667,
+      "stride_cm": 130.312
+    },
+    "Bound": {
+      "offsets": [
+        0,
+        0.49,
+        0.12,
+        0.6
+      ],
+      "duties": [
+        0.332,
+        0.288,
+        0.332,
+        0.288
+      ],
+      "duration": 0.6166666666666667,
+      "stride_cm": 161.409
+    },
+    "Swim": {
+      "offsets": [
+        0,
+        0.8,
+        0.5,
+        0.3
+      ],
+      "duties": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ],
+      "duration": 1.2,
+      "stride_cm": 62.935
+    },
+    "Upright": {
+      "offsets": [
+        0.0,
+        0.0,
+        0.5,
+        0.5
+      ],
+      "duties": [
+        0.62,
+        0.0,
+        0.62,
+        0.0
+      ],
+      "duration": 1.0833333333333333,
+      "stride_cm": 65.156
+    },
+    "TurnLeft": {
+      "offsets": [
+        0,
+        0.81,
+        0.5,
+        0.31
+      ],
+      "duties": [
+        0.573,
+        0.627,
+        0.573,
+        0.627
+      ],
+      "duration": 1.2833333333333334,
+      "stride_cm": 67.377
+    },
+    "TurnRight": {
+      "offsets": [
+        0,
+        0.81,
+        0.5,
+        0.31
+      ],
+      "duties": [
+        0.573,
+        0.627,
+        0.573,
+        0.627
+      ],
+      "duration": 1.2833333333333334,
+      "stride_cm": 67.377
+    },
+    "Leap": {
+      "offsets": [
+        0.15200000000000002,
+        0.278,
+        0.18800000000000006,
+        0.30200000000000005
+      ],
+      "duties": [
+        0.46,
+        0.45000000000000007,
+        0.46,
+        0.45000000000000007
+      ],
+      "duration": 1.0666666666666667,
+      "stride_cm": 0.0
+    },
+    "Canter": {
+      "offsets": [
+        0,
+        0.68,
+        0.68,
+        0.34
+      ],
+      "duties": [
+        0.379,
+        0.401,
+        0.379,
+        0.401
+      ],
+      "duration": 0.7333333333333333,
+      "stride_cm": 143.639
+    },
+    "UprightIdle": {
+      "offsets": [
+        0.0,
+        0.0,
+        0.5,
+        0.5
+      ],
+      "duties": [
+        1.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      "duration": 2.7,
+      "stride_cm": 0.0
+    }
+  },
+  "game_triangles": 114928,
+  "swim_waterline_cm": 1.5959598282415468,
+  "copyright": "Foreleg animation adapted by the Tarn project from Lei Han et al., Lifelike Agility and Play in Quadrupedal Robots using Reinforcement Learning and Generative Pre-trained Models (2024), https://doi.org/10.6084/m9.figshare.24968946, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)."
+}

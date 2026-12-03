@@ -5,6 +5,7 @@ import rig
 from contacts import apply_limb, ground_paw
 from tuning import SPRINT
 from walk import Pose
+from axial_motion import stride_yaw
 
 SMOOTH = rig.smooth
 
@@ -31,7 +32,11 @@ def sprint_foreleg(pose, side, target, orientation, sole_floor, *, recover_shoul
             planar=np.linalg.norm(delta[[0,2]])
     highest = start[1]-math.sqrt(max(0.,minimum**2-planar**2))
     # Let the wrist trail the advancing shoulder without folding up into the chest.
-    target[1] = max(sole_floor, min(target[1], highest))
+    excess = target[1] - highest
+    ramp = .035
+    if excess > -ramp:
+        correction = excess if excess >= ramp else (excess + ramp)**2 / (4. * ramp)
+        target[1] = max(sole_floor, target[1] - correction)
     sign = 1 if side=='L' else -1
     pole = np.array([sign*.08,-.34,-1.])
     rotations = rig.solve_chain(start,target,upper,lower,pole)
@@ -54,6 +59,7 @@ def run(time, paws, gait, sole_samples):
     front_wave=math.cos(cycle-2.*math.pi*.57)
     load=.5-.5*math.cos(2.*cycle-2.*math.pi*.52)
     p=Pose()
+    axial_yaw=stride_yaw(cycle,.66 if gallop else .84)
     for name in ('Root','Pelvis','Spine','Chest','Neck','Head','TailBase'):
         i=rig.indices[name]
         if name=='Pelvis':
@@ -67,12 +73,13 @@ def run(time, paws, gait, sole_samples):
         elif name=='Neck':
             p.local_rotation[i]=rig.axis_rot('y',1.8*math.sin(cycle-.35))*rig.axis_rot('x',1.4+2.8*front_wave)
         elif name=='Head':
-            p.rotate(i,rig.axis_rot('y',2.1*math.sin(cycle-.8))*
+            p.local_rotation[i]=(rig.axis_rot('y',2.1*math.sin(cycle-.8))*
                         rig.axis_rot('x',3.2+3.1*math.sin(cycle-.77) if gallop else 2.+1.6*math.sin(2.*cycle-1.1))*
                         rig.axis_rot('z',1.6*math.sin(cycle-.3)))
-            continue
         elif name=='TailBase':
             p.local_rotation[i]=rig.axis_rot('x',-5.+3.5*math.sin(cycle-.65))
+        if name in axial_yaw:
+            p.local_rotation[i]=rig.axis_rot('y',axial_yaw[name])*p.local_rotation[i]
         p.sync(i)
     for side,sign in [('L',1),('R',-1)]:
         for height in ['Upper','Lower']:

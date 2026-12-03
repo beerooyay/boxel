@@ -10,6 +10,7 @@ FREQUENCY = 60
 
 
 RISE_TIME = 1.08
+STANCE_CHANGE_PERIOD = 1.12
 UPRIGHT_TIME = 1.06
 UPRIGHT_STRIDE = .46
 UPRIGHT_STANCE = .69
@@ -41,5 +42,6 @@ class QuadrupedGait:
 # https://doi.org/10.1242/jeb.008243
 JOG = QuadrupedGait(.84,1.16,.515,.50,
                    {'ForePaw_L':.51,'ForePaw_R':.01,'HindPaw_L':0.,'HindPaw_R':.5},.50)
-SPRINT = QuadrupedGait(.55,1.67,.235,.255,
+# A slightly shorter, quicker cycle leaves room for a clean limb fold at the same speed.
+SPRINT = QuadrupedGait(.51,1.55,.235,.255,
                       {'ForePaw_L':.35,'ForePaw_R':.53,'HindPaw_L':0.,'HindPaw_R':.85},1.)

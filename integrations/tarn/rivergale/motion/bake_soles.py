@@ -1,9 +1,9 @@
-"""Bake four underside heightfields from the skinned LowWalk contact pose.
+"""Bake four underside heightfields from skinned contact poses.
 
 Usage: python3 bake_soles.py [--model path.glb] [--output path.bin] [--clip name]
 The binary schema uses little-endian numbers: RGPW, u32 version, u32 width,
 f32 cm per sample, f32 height range, 4 x f32 XYZ joint-local centers (cm),
-cycle seconds, stride cm, stance fraction, four phase offsets (all f32),
+cycle seconds, stride cm, one stance fraction (v2) or four (v3), four phase offsets (all f32),
 then four width-square grayscale layers. Layers increase along model +X (animal
 left) in columns and +Z (forward) in rows. A pixel stores inverse clearance
 from its sole's lowest point, with zero representing air or above-range skin.
@@ -84,19 +84,22 @@ def bake(model,name,time):
           f'contact width/length cm {np.ptp(bounds,axis=0).round(2)}')
     return offset,gray
 
-def bake_walk_soles(asset, output, clip="ForearmLedWalk"):
+def bake_gait_soles(asset, output, clip="ForearmLedWalk"):
     model = Glb(asset, clip)
     gait = model.anim["extras"]
     period = gait["cycle_s"]
-    stance = gait["stance_fraction"]
+    version = 3 if "stance_by_paw" in gait else 2
+    stance = ([gait["stance_by_paw"][name] for name in PAWS] if version == 3
+              else [gait["stance_fraction"]] * len(PAWS))
     phases = [gait["paw_phases"][name] for name in PAWS]
-    loaded = .5 * stance * period
-    offsets, masks = zip(*(bake(model, name, (period * (1. - phase) + loaded) % period)
-                           for name, phase in zip(PAWS, phases)))
+    offsets, masks = zip(*(bake(model, name, (period * (1. - phase) + .5 * duty * period) % period)
+                           for name, phase, duty in zip(PAWS, phases, stance)))
     with output.open("wb") as stream:
-        stream.write(struct.pack("<4sIIff", b"RGPW", 2, N, PITCH, HEIGHT_CM))
+        stream.write(struct.pack("<4sIIff", b"RGPW", version, N, PITCH, HEIGHT_CM))
         stream.write(np.array(offsets, dtype="<f4").tobytes())
-        stream.write(struct.pack("<7f", period, 100 * gait["stride_m"], stance, *phases))
+        header_stance = stance if version == 3 else stance[:1]
+        stream.write(struct.pack(f"<{6 + len(header_stance)}f",
+                                 period, 100 * gait["stride_m"], *header_stance, *phases))
         stream.write(np.stack(masks).tobytes())
 
 
@@ -106,7 +109,7 @@ def main():
     parser.add_argument("--output", type=Path, default=BUILD / "RivergaleWalkSoles.bin")
     parser.add_argument("--clip", default="ForearmLedWalk")
     args = parser.parse_args()
-    bake_walk_soles(args.model, args.output, args.clip)
+    bake_gait_soles(args.model, args.output, args.clip)
 
 
 if __name__ == "__main__":

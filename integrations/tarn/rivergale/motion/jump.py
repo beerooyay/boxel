@@ -107,9 +107,14 @@ def jump(time, paws, power=0.):
             if paw.fore:
                 blade=rig.indices['Scapula_'+side]
                 p.local_rotation[blade]=rig.axis_rot('x',-13.*crouch-13.*rise+6.*prepare)
+                # As the forepaws tuck, allow them to trail a sliding blade
+                # rather than folding the whole forearm into the brisket.
+                sole_floor=rig.GROUND-np.einsum('j,nj->n',orient.as_matrix()[1],paw.sole).min()
+            else:
+                sole_floor=None
             apply_limb(p,side,paw.fore,anchor,orient,
-                       blade_lift=.026*front_load+.020*rise-.013*fore_land,
+                       blade_lift=.026*front_load+.020*rise+.046*tuck-.013*fore_land,
                        blade_glide=-.021*front_load+.060*rise+.023*prepare,
                        fixed_hip=not paw.fore,hock_share=.11+.20*crouch+.10*tuck,
-                       elbow_pole=pole)
+                       elbow_pole=pole,bend_limit=111. if paw.fore else None,sole_floor=sole_floor)
     return p

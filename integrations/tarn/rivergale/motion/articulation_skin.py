@@ -26,6 +26,7 @@ def add_articulation(model, vertices):
         rig.local=np.vstack((rig.local,point-rig.rest[bone]))
         doc['nodes'][bone+1].setdefault('children',[]).append(ix+1)
         doc['nodes'].append({'name':name,'translation':rig.local[ix].tolist()})
+        model.parents[ix+1] = bone+1
         skin['joints'].append(ix+1)
         inv=np.eye(4,dtype=np.float32)
         inv[3,:3]=-point

@@ -33,15 +33,19 @@ class Glb:
         access = self.doc['accessors'][index]
         view = self.doc['bufferViews'][access['bufferView']]
         columns = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}[access['type']]
-        dtype = np.dtype({5121:'u1', 5123:'<u2', 5125:'<u4', 5126:'<f4'}[access['componentType']])
+        dtype = np.dtype({5120:'i1', 5121:'u1', 5122:'<i2', 5123:'<u2', 5125:'<u4', 5126:'<f4'}[access['componentType']])
         values = np.ndarray((access['count'], columns), dtype, buffer=self.buf,
                      offset=view.get('byteOffset',0)+access.get('byteOffset',0),
                      strides=(view.get('byteStride', columns*dtype.itemsize), dtype.itemsize))
         if access.get('normalized'):
-            return values.astype(np.float64)/np.iinfo(dtype).max
+            return np.maximum(-1., values.astype(np.float64)/np.iinfo(dtype).max)
         return values
 
     def pose(self, time):
+        world = self.world_pose(time)
+        return world, world[self.skin['joints']] @ self.bind_inverse
+
+    def world_pose(self, time):
         translation = np.array([n.get('translation',[0.,0.,0.]) for n in self.nodes])
         quat = np.array([n.get('rotation',[0.,0.,0.,1.]) for n in self.nodes])
         for ch in self.anim['channels']:
@@ -54,7 +58,8 @@ class Glb:
                 translation[i] = [np.interp(time, times, col) for col in values.T]
             else:
                 assert path == 'rotation'
-                quat[i] = Slerp(times, Rotation.from_quat(values))(time).as_quat()
+                quat[i] = (Slerp(times, Rotation.from_quat(values))(np.clip(time,times[0],times[-1])).as_quat()
+                           if len(times)>1 else values[0])
         world = np.tile(np.eye(4),(len(self.nodes),1,1))
         world[:,:3,:3] = Rotation.from_quat(quat).as_matrix()
         world[:,:3,3] = translation
@@ -63,7 +68,7 @@ class Glb:
                 parent=self.parents[i]
                 assert parent<i
                 world[i]=world[parent]@world[i]
-        return world, world[self.skin['joints']]@self.bind_inverse
+        return world
     def attr(self,arr,kind,component,normalized=False,target=0,bounds=False):
         self.buf.extend(bytes((-len(self.buf))%4)); start=len(self.buf)
         self.buf.extend(arr.tobytes())

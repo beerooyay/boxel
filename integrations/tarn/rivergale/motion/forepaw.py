@@ -102,13 +102,13 @@ class ForearmLedPaw(ArticulatedForepaw):
 
         # Move the blade first. Sweep the forearm from the elbow, so the
         # wrist position comes from the bones and their fixed lengths.
-        pose.move(blade,[0.,.043*clearance,.012*shoulder_lead])
+        pose.move(blade,[0.,.028*clearance,.017*shoulder_lead])
         pose.rotate(upper,rig.axis_rot('x',6.*elbow_fold)*upper_rotation)
         lateral=rig.axis_rot('z',self.sign*2.*elbow_fold)
-        pose.rotate(forearm,lateral*rig.axis_rot('x',-17.*elbow_fold)*forearm_rotation)
+        pose.rotate(forearm,lateral*rig.axis_rot('x',-9.*elbow_fold)*forearm_rotation)
 
         # Let the paw turn down and back after the forearm has begun
         # moving. Unfold before touchdown and hand back to the planted paw.
-        pose.rotate(paw,paw_rotation*rig.axis_rot('x',62.*wrist_drag))
+        pose.rotate(paw,paw_rotation*rig.axis_rot('x',46.*wrist_drag))
         pose.sync(rig.indices[self.paw_name+'Pad'])
         pose.sync(self.knuckle)
