@@ -10,12 +10,23 @@ clips={}
 for name,fn,period in [('Idle',lambda t:idle_pose(rig,t,4.0),4.0),
                        ('Walk',lambda t:pose(rig,WALK,t),WALK.period),
                        ('Trot',lambda t:pose(rig,TROT,t),TROT.period),
-                       ('Gallop',lambda t:pose(rig,GALLOP,t),GALLOP.period)]:
+                       ('Gallop',lambda t:pose(rig,GALLOP,t),GALLOP.period),
+                       ('Jump',lambda t:jump_pose(rig,t),JUMP.period)]:
     n=max(2,round(period*FPS)); frames=[]
     for f in range(n+1):
-        fn(period*f/n); bpy.context.view_layer.update()  # period*f/n == (n/FPS)*f/n up to clip rounding
-        frames.append({b:rig.convert_space(pose_bone=rig.pose.bones[b],matrix=rig.pose.bones[b].matrix,
-                                           from_space='POSE',to_space='LOCAL').copy() for b in deform})
+        out_=fn(period*f/n); bpy.context.view_layer.update()  # period*f/n == (n/FPS)*f/n up to clip rounding
+        mats={b:rig.convert_space(pose_bone=rig.pose.bones[b],matrix=rig.pose.bones[b].matrix,
+                                  from_space='POSE',to_space='LOCAL').copy() for b in deform}
+        if name=='Jump':
+            # root motion: ground travel moves to root, everything hanging off root keeps its world pose
+            X=out_[0]; B=rig.data.bones; R0=B['root'].matrix_local
+            Lr=mathutils.Matrix.Translation(R0.to_3x3().inverted()@Vec((0,-X,0)))
+            Mr=R0@Lr; mats['root']=Lr
+            for b in deform:
+                if B[b].parent and B[b].parent.name=='root':
+                    Mc=rig.pose.bones[b].matrix.copy()
+                    mats[b]=(Mr@(R0.inverted()@B[b].matrix_local)).inverted()@Mc
+        frames.append(mats)
     clips[name]=(frames,period)
     print('baked',name,n+1,'frames')
 # strip the control layer
@@ -40,6 +51,9 @@ for name,(frames,period) in clips.items():
         g={'Walk':WALK,'Trot':TROT,'Gallop':GALLOP}[name]
         act['stride_m']=g.stride; act['speed_mps']=g.stride/((len(frames)-1)/FPS)
     # one track per clip so the exporter writes all four
+    if name=='Jump':
+        act['loop']=False; act['root_motion_m']=JUMP.distance
+        act['takeoff_s']=JUMP.t_off['hind']*JUMP.period; act['touchdown_s']=JUMP.t_land['fore']*JUMP.period
     tr=rig.animation_data.nla_tracks.new(); tr.name=name; tr.strips.new(name,0,act)
 rig.animation_data.action=None
 # textured coat for the engine

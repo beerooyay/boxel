@@ -1,10 +1,12 @@
 # Rivergale rig 2
 
-A new skeleton and skin for Rivergale. It is built so the legs stay attached to the body and the shoulders carry the chest. Four procedural clips (Idle, Walk, Trot, Gallop) are baked onto it for Unreal.
+A new skeleton and skin for Rivergale. It is built so the legs stay attached to the body and the shoulders carry the chest. Five procedural clips (Idle, Walk, Trot, Gallop, Jump) are baked onto it for Unreal.
 
 ![gaits](renders/gait_strips.jpg)
 
-[Clip video, side view plus leg close-up](renders/rivergale_rig2_gaits.mp4) · [walk GIF](renders/rivergale_walk.gif) · [stride poses](renders/stride_poses_fore_hind.jpg) · [shoulder close-ups](renders/shoulder_closeups.jpg)
+![jump](renders/jump_strip.jpg)
+
+[Clip video, side view plus leg close-up](renders/rivergale_rig2_gaits.mp4) · [jump video](renders/rivergale_jump.mp4) · [jump GIF](renders/rivergale_jump.gif) · [fore-leg close-up, walk](renders/walk_foreleg_closeup.jpg) · [walk GIF](renders/rivergale_walk.gif) · [stride poses](renders/stride_poses_fore_hind.jpg) · [shoulder close-ups](renders/shoulder_closeups.jpg)
 
 ## Why the old rig broke
 
@@ -32,6 +34,7 @@ The skin starts from Blender bone-heat weights on the welded mesh (Meshy split i
 - the girdle bones leave the dorsal and ventral midline to the trunk
 - the ears own only the pinna and the skull goes to `head`
 - the axial share is blended smoothly along the spine curve
+- below the belly the legs carry no trunk weight and the left/right split is hard, so the inner paws can't be dragged by the spine or by the opposite leg
 - the lower legs are blended by projection along the bone chain, so the carpal pad and tufts follow the segment they sit on
 - a light Laplacian pass smooths the result, with 4 influences per vertex
 
@@ -39,7 +42,7 @@ Every change is tested on **loaded poses**: a planted foreleg at full reach, at 
 
 ## Clips
 
-All clips run in place at 30 fps. Each action carries `cycle_s`, `stride_m` and `speed_mps` extras for the runtime.
+The gaits run in place at 30 fps. Jump carries root motion. Each action carries `cycle_s`, `stride_m` and `speed_mps` extras for the runtime.
 
 | Clip | Cycle | Stride | Footfalls |
 | --- | ---: | ---: | --- |
@@ -47,6 +50,7 @@ All clips run in place at 30 fps. Each action carries `cycle_s`, `stride_m` and 
 | Walk | 1.467 s | 0.79 m | lateral sequence LH, LF, RH, RF (the order in `../unity/MOTION-RESEARCH.md`); duty 0.62 fore, 0.64 hind |
 | Trot | 0.833 s | 1.16 m | diagonal pairs with a 1.5% stagger; duty about 0.5 |
 | Gallop | 0.533 s | 1.67 m | rotary; the back arches in gather and opens in extension, with flight after the hind push |
+| Jump | 1.30 s | 1.40 m | standing pounce: crouch, fore lift-off at 0.39 s, hind push-off at 0.52 s, 0.38 m arc, staggered fore landing at 0.91 s, hinds at 1.04 s, absorb |
 
 The legs are driven by two-bone IK with reverse-foot paws:
 - **Stance:** the wrist or hock lifts late in stance, and the paw rolls over its toe tips at push-off.
@@ -54,6 +58,15 @@ The legs are driven by two-bone IK with reverse-foot paws:
 - **Scapulae:** they rotate with the humerus and slide up under load.
 
 Spine roll and yaw travel forward from the pelvis. The head lags the shoulders and is steadied against the trunk. The plumes and ears carry travelling waves that lag further toward the tips.
+
+### Jump
+
+The jump is a one-shot with root motion. `root` carries the 1.40 m of ground travel, and `pelvis` carries the height, so in Unreal enable root motion on the AnimSequence and it ends exactly one jump-length ahead. The action extras give `loop: false`, `root_motion_m`, `takeoff_s` and `touchdown_s` for montage notifies.
+
+- **Body:** a short rock back, then a crouch with the spine gathered. The front rises about 18° as the forelegs leave, and the spine extends hard through the hind push. The body rotates nose-down through the flight to land fore-first, compresses on landing and settles.
+- **Forelegs:** they leave first, fold tight under the chest (about 110° at the carpus), then reach forward and unfold before contact. Left leads right by about a frame.
+- **Hindlegs:** they roll over the toes and stream back after push-off, tuck under the belly, then swing forward to land near the fore spots.
+- **Head and tail:** the head stays level against the body pitch and drops to watch the landing. The ears pin back while airborne, and the plumes counter the pitch with lag toward the tips.
 
 ## Build
 
@@ -65,7 +78,7 @@ pip install -r requirements.txt
 PYTHON=python ./build.sh       # about 30 s; writes Build/RivergaleRig2.glb and checks it
 ```
 
-`build.sh` runs `prepare.py`, `build_rig.py`, `wstats.py`, `fix_weights.py`, `bake_export.py` and `verify_glb.py` in that order. `verify_glb.py` re-imports the GLB and checks that the baked clips reproduce the IK poses (max joint error 0.001 mm). `pose_test.py -- v2` and `render_clips.py -- Walk 2` render the clay review shots and need an EGL-capable Blender.
+`build.sh` runs `prepare.py`, `build_rig.py`, `wstats.py`, `fix_weights.py`, `bake_export.py` and `verify_glb.py` in that order. `verify_glb.py` re-imports the GLB and checks that the baked clips reproduce the IK poses (max joint error 0.001 mm). `pose_test.py -- v2`, `fore_probe.py -- walk <dir>`, `jump_probe.py -- <dir>`, `stretch_probe.py` and `render_clips.py -- Walk 2` render the clay review shots and need an EGL-capable Blender.
 
 Where to change what:
 
@@ -73,12 +86,12 @@ Where to change what:
 | --- | --- |
 | Joint placement | `build_rig.py` |
 | Skin clean-up | `fix_weights.py` |
-| Gait timing, stride, lift, paw fold, body motion | `gaits_anim.py` (`WALK`, `TROT`, `GALLOP`, `idle_pose`) |
+| Gait timing, stride, lift, paw fold, body motion | `gaits_anim.py` (`WALK`, `TROT`, `GALLOP`, `idle_pose`, `JUMP`/`jump_body`/`jump_pose`) |
 | IK and reverse-foot controls | `ctrl_rig.py`, `posekit.py` |
 
 ## Unreal
 
-Import `Build/RivergaleRig2.glb` (glTF, metres, converted to centimetres on import). The four clips import as AnimSequences. For an IK Rig or retargeting, the chains are:
+Import `Build/RivergaleRig2.glb` (glTF, metres, converted to centimetres on import). The five clips import as AnimSequences. For an IK Rig or retargeting, the chains are:
 - spine: `pelvis` → `spine_04`
 - neck: `neck_01` → `head`
 - each foreleg: `scapula` → `fingers`
@@ -92,6 +105,6 @@ This is a parallel asset. The existing ShoreWalk adapter still expects the old j
 ## Not done yet
 
 - **Gallop** is a first pass. It needs more reach and a longer flight, ideally matched to reference footage.
-- **Leap, swim and the upright stance/walk** have not been rebuilt on this rig. The timing research in `../motion/` still applies.
+- **Running leap, swim and the upright stance/walk** have not been rebuilt on this rig. The timing research in `../motion/` still applies.
 - **Plume and ear motion** is parametric. In Unreal, layer AnimDynamics or Control Rig springs on the plume chains for real follow-through.
-- **Fore paw fold:** at full carpal flexion a small fur shard behind the wrist still stretches slightly.
+- **Fore paw fold:** at full carpal flexion the skin over the front of the wrist stretches about 3–5× locally. It reads as a fold in clay, but check it with the fur shader.

@@ -2,10 +2,10 @@ import sys; sys.path.insert(0,str(__import__('pathlib').Path(__file__).resolve()
 from gaits_anim import *
 # reference: procedural rig evaluated
 rig,me=open_rig(WORK+'/rivergale_v2.blend')
-checks=[('Walk',WALK,10,44),('Gallop',GALLOP,5,16),('Trot',TROT,7,25)]
+checks=[('Walk',WALK,10,44),('Gallop',GALLOP,5,16),('Trot',TROT,7,25),('Jump',JUMP,20,39)]
 ref={}
 for name,g,f,n in checks:
-    pose(rig,g,g.period*f/n); bpy.context.view_layer.update()
+    (jump_pose(rig,g.period*f/n) if g is JUMP else pose(rig,g,g.period*f/n)); bpy.context.view_layer.update()
     ref[name]={b:(rig.matrix_world@rig.pose.bones[b].head).copy() for b in ('hand_l','foot_r','head','fingers_r','plume_upper_l_06')}
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.context.scene.render.fps=30

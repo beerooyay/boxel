@@ -17,10 +17,14 @@ def take(src_cols, dst, frac):
 # 1. no bleed across the midline; the girdle bones also leave the dorsal and ventral midline to the trunk
 for side,sx in (('l',1),('r',-1)):
     limb=[ix[n] for n in names if n.endswith('_'+side) and not n.startswith('ear') and not n.startswith('plume')]
-    keep=ss(.015,.06,sx*x)
+    low=ss(.40,.30,z)
+    keep=ss(.015,.06,sx*x)*(1-low)+(sx*x>0)*low   # below the belly the legs stand apart: bleed goes to the twin bone, never the trunk
+    other='r' if side=='l' else 'l'
     for c in limb:
         dst=ix['spine_04'] if c in (ix['scapula_'+side],ix['upperarm_'+side]) else ix['pelvis']
-        moved=W[:,c]*(1-keep); W[:,c]-=moved; W[:,dst]+=moved
+        twin=ix[names[c][:-1]+other]
+        moved=W[:,c]*(1-keep); W[:,c]-=moved
+        W[:,dst]+=moved*(1-low); W[:,twin]+=moved*low
     for n in [n for n in names if n.startswith('ear_'+side) or n.startswith(f'plume_upper_{side}') or n.startswith(f'plume_lower_{side}')]:
         c=ix[n]; moved=W[:,c]*(1-ss(-.01,.03,sx*x)); W[:,c]-=moved; W[:,ix['tail_root' if n.startswith('plume') else 'head']]+=moved
 
@@ -53,7 +57,32 @@ smooth_axial=hat*share[:,None]
 W[:,[ix[n] for n in axial]]=.35*heat_axial+.65*smooth_axial
 
 
-# 4b. lower limbs: blend along the bone chain by projection, so pads and tufts follow the segment they sit on
+# 5. light Laplacian smoothing on the mesh graph, then 4 influences
+E=np.array([e.vertices[:] for e in me.data.edges]); n=len(V)
+A=sp.coo_matrix((np.ones(2*len(E)),(np.r_[E[:,0],E[:,1]],np.r_[E[:,1],E[:,0]])),shape=(n,n)).tocsr()
+deg=np.asarray(A.sum(1)).ravel(); deg[deg==0]=1
+# paws and digits keep crisp joints; smooth trunk, girdles and neck more
+lock=np.zeros(n); lock[z<.06]=1.
+for it in range(6):
+    avg=(A@W)/deg[:,None]
+    W=W+(.5*(1-lock))[:,None]*(avg-W)
+W[W<0]=0
+
+# 5b. lower legs carry no trunk: anything axial below the belly goes to that leg's chain
+trunk=[ix[n] for n in axial+['tail_root']]
+lowleg=ss(.38,.28,z)
+for side,sx in (('l',1),('r',-1)):
+    for chain,ysel in ((('lowerarm','hand','fingers'),y<-.15),(('calf','foot','toes'),y>.15)):
+        cols=[ix[f'{b}_{side}'] for b in chain]
+        m=ysel&(sx*x>0)
+        f=lowleg[m][:,None]
+        moved=(W[np.ix_(np.flatnonzero(m),trunk)]*f).sum(1)
+        W[np.ix_(np.flatnonzero(m),trunk)]*=(1-f)
+        cw=W[np.ix_(np.flatnonzero(m),cols)]; cs=cw.sum(1,keepdims=True)
+        dist=np.where(cs>1e-6,cw/np.maximum(cs,1e-9),np.array([[1.,0,0]]))
+        W[np.ix_(np.flatnonzero(m),cols)]+=dist*moved[:,None]
+
+# 6. after smoothing, lower limbs: blend along the bone chain by projection, so pads and tufts follow the segment they sit on
 for side in 'lr':
     for chain in (('lowerarm','hand','fingers'),('calf','foot','toes')):
         cols=[ix[f'{b}_{side}'] for b in chain]
@@ -69,21 +98,11 @@ for side in 'lr':
         width=np.array([.5,.18,.35])  # blend half-width in segment units at each joint (elbow end, wrist, knuckle)
         w=np.zeros((len(sel),3))
         j1=1.; j2=2.
-        a1=np.clip((par-(j1-.22))/.44,0,1); a1=a1*a1*(3-2*a1)
+        a1=np.clip((par-(j1-.25))/.50,0,1); a1=a1*a1*(3-2*a1)
         a2=np.clip((par-(j2-.25))/.50,0,1); a2=a2*a2*(3-2*a2)
         w[:,0]=1-a1; w[:,1]=a1*(1-a2); w[:,2]=a1*a2
         W[np.ix_(sel,cols)]=w*share[sel,None]
 
-# 5. light Laplacian smoothing on the mesh graph, then 4 influences
-E=np.array([e.vertices[:] for e in me.data.edges]); n=len(V)
-A=sp.coo_matrix((np.ones(2*len(E)),(np.r_[E[:,0],E[:,1]],np.r_[E[:,1],E[:,0]])),shape=(n,n)).tocsr()
-deg=np.asarray(A.sum(1)).ravel(); deg[deg==0]=1
-# paws and digits keep crisp joints; smooth trunk, girdles and neck more
-lock=np.zeros(n); lock[z<.06]=1.
-for it in range(6):
-    avg=(A@W)/deg[:,None]
-    W=W+(.5*(1-lock))[:,None]*(avg-W)
-W[W<0]=0
 order=np.argsort(-W,1)[:,:4]; top=np.take_along_axis(W,order,1); top[top<.01]=0
 top/=top.sum(1,keepdims=True)
 for g in me.vertex_groups: g.remove(range(n))
