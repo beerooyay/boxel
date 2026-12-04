@@ -16,7 +16,7 @@ def build_controls(rig, pole_fore=-90., pole_hind=-90.):
             ctrl(f'mcp_{limb}_{s}',m,m+Vec((0,0,.04)),'root')
             ctrl(f'tip_{limb}_{s}',t,t+Vec((0,0,.03)),'root')
             j=eb[mid+'_'+s].head
-            pole=(j.x,j.y+.35,j.z) if limb=='fore' else (j.x,j.y-.35,j.z)
+            pole=(j.x+sx*.16,j.y+.35,j.z) if limb=='fore' else (j.x,j.y-.35,j.z)
             ctrl(f'pole_{limb}_{s}',pole,(pole[0],pole[1],pole[2]+.05),'pelvis' if limb=='hind' else 'spine_04')
     bpy.ops.object.mode_set(mode='POSE'); pb=rig.pose.bones
     for s in 'lr':

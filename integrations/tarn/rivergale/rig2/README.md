@@ -36,7 +36,7 @@ The skin starts from Blender bone-heat weights on the welded mesh (Meshy split i
 - the ears own only the pinna and the skull goes to `head`
 - the axial share is blended smoothly along the spine curve
 - below the belly the legs carry no trunk weight and the left/right split is hard, so the inner paws can't be dragged by the spine or by the opposite leg
-- the lower-leg hinges (wrist, knuckle, hock, toe joint) each blend proximal bone → helper → distal bone along a quadratic curve across the joint's bisector plane. Zone half-widths are 11 cm at the wrist, 5 cm at the knuckle and hock and 4 cm at the toe joint. No vertex sits on a hard seam, so the paw can't tear away from the leg
+- the lower-leg hinges (wrist, knuckle, hock, toe joint) each blend proximal bone → helper → distal bone along a quadratic curve across the joint's bisector plane. Zone half-widths are 5 cm at the wrist and hock, 3.5 cm at the knuckle and 4 cm at the toe joint. The metacarpus is only about 9 cm long, so a wider wrist zone bends the whole paw like rubber. No vertex sits on a hard seam, so the paw can't tear away from the leg
 - a light Laplacian pass smooths the result, with 4 influences per vertex
 
 Every change is tested on **loaded poses**: a planted foreleg at full reach, at mid-stance and at push-off, plus a folded swing, with the same set for the hind legs. Rest-pose metrics don't test anything.
@@ -81,6 +81,13 @@ The jump is a one-shot with root motion. `root` carries the 1.40 m of ground tra
 | max IK reach | 1.000 (locked straight, paws skate) | 0.999 eased (soft IK) |
 
 **Soft IK** (`soft_reach`) eases each paw target in as the leg nears full extension, so knees and elbows never lock and pop. The thresholds sit above each leg's standing reach: fore 0.975 (a canine foreleg stands at 0.96), hind 0.90.
+
+### Foreleg line
+
+- **Elbows:** the fore pole targets sit 16 cm outboard of the elbow, so the elbows track slightly out instead of knocking in under the chest.
+- **Swing:** the paw arcs about 2 cm outward at mid-swing so it clears the stance leg.
+- **Carpal fold in swing:** 68° at walk, 75° at trot and 88° at gallop, in line with canine kinematics. The paw curls with the pads facing back and the toes together. See `renders/foreleg_hang_closeups.jpg`.
+- **Jump crouch:** 15.5 cm deep with the chest dipped 6°.
 
 ### Cadence and life
 

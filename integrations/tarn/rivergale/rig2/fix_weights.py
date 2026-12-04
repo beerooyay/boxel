@@ -96,7 +96,7 @@ for side,sx in (('l',1),('r',-1)):
 #    bisector plane, so the surface rolls over the hinge with leeway instead of tearing at a seam.
 HELP={'fore':(('lowerarm','hand','wrist'),('hand','fingers','knuckle')),
       'hind':(('calf','foot','hock'),('foot','toes','toejoint'))}
-WIDTH={'wrist':.11,'knuckle':.05,'hock':.05,'toejoint':.04}
+WIDTH={'wrist':.05,'knuckle':.035,'hock':.05,'toejoint':.04}
 bpy.context.view_layer.objects.active=rig; bpy.ops.object.mode_set(mode='EDIT'); eb=rig.data.edit_bones
 for side in 'lr':
     for limb,pairs in HELP.items():

@@ -12,11 +12,11 @@ def bump(u): return math.sin(math.pi*min(1,max(0,u)))**2
 class Gait:
     def __init__(s,name,period,stride,duty_f,duty_h,phases,lift_f,lift_h,fold_f,fold_h,**body):
         s.__dict__.update(locals()); s.body=body
-WALK=Gait('Walk',1.45,.79,.62,.64,{'hind_l':0.,'fore_l':.25,'hind_r':.5,'fore_r':.75},.115,.085,85,28,
+WALK=Gait('Walk',1.45,.79,.62,.64,{'hind_l':0.,'fore_l':.25,'hind_r':.5,'fore_r':.75},.115,.085,68,28,
           bob=.010,roll=2.2,yaw=3.,spine_yaw=2.6,spine_pitch=0.,head_bob=.012,tail=6.)
-TROT=Gait('Trot',.84,1.16,.50,.48,{'hind_l':0.,'fore_r':.015,'hind_r':.5,'fore_l':.515},.13,.11,95,34,
+TROT=Gait('Trot',.84,1.16,.50,.48,{'hind_l':0.,'fore_r':.015,'hind_r':.5,'fore_l':.515},.13,.11,75,34,
           bob=.022,roll=1.4,yaw=1.6,spine_yaw=1.4,spine_pitch=1.5,head_bob=.010,tail=8.)
-GALLOP=Gait('Gallop',.55,1.67,.30,.30,{'hind_l':0.,'hind_r':.12,'fore_l':.42,'fore_r':.54},.15,.15,105,45,
+GALLOP=Gait('Gallop',.55,1.67,.30,.30,{'hind_l':0.,'hind_r':.12,'fore_l':.42,'fore_r':.54},.15,.15,88,45,
           bob=.05,roll=1.2,yaw=1.0,spine_yaw=1.,spine_pitch=11.,head_bob=.02,tail=14.)
 
 def paw(rig,limb,s,p,g,scale=1.):
@@ -38,7 +38,7 @@ def paw(rig,limb,s,p,g,scale=1.):
         Wtd,htd,ttd=planted_pts(-L/2,-5,0)
         k=minjerk(u)
         rise=bump(u**.7) if limb=='fore' else bump(u**.85)
-        W=Wlo.lerp(Wtd,k)+Vec((0,0,lift*rise))
+        W=Wlo.lerp(Wtd,k)+Vec(((1 if s=='l' else -1)*(.018 if limb=='fore' else .012)*rise*scale,0,lift*rise))   # swing arcs slightly out, clears the stance leg
         # paw trails, folds under, then reaches and unfolds before contact
         f=(ss(.02,.30,u)*(1-ss(.45,.85,u))) if limb=='fore' else ss(0,.35,u)*(1-ss(.50,.92,u))
         ha=hlo*(1-k)+htd*k+fold*f
@@ -200,9 +200,9 @@ def jump_body(u,J=JUMP):
     """Trunk path as (forward travel, height, pitch, spine flex). Pitch +: front up."""
     X=J.distance*minjerk(_clip((u-.22)/.70))-.035*math.sin(math.pi*_clip(u/.26))
     s=_clip((u-.34)/.46)
-    Z=(-.10*ss(.06,.26,u)*(1-ss(.28,.40,u))+.05*ss(.30,.40,u)*(1-ss(.78,.90,u))
+    Z=(-.155*ss(.06,.26,u)*(1-ss(.28,.40,u))+.05*ss(.30,.40,u)*(1-ss(.78,.90,u))
        +J.height*math.sin(math.pi*s)-.065*bump(_clip((u-.70)/.26)))
-    pitch=-4*ss(.08,.24,u)*(1-ss(.26,.33,u))+18*ss(.26,.38,u)-30*ss(.42,.68,u)+12*ss(.74,.90,u)
+    pitch=-6*ss(.08,.24,u)*(1-ss(.26,.33,u))+18*ss(.26,.38,u)-30*ss(.42,.68,u)+12*ss(.74,.90,u)
     flex=(.6*ss(.06,.24,u)-1.4*ss(.26,.40,u)+1.1*ss(.44,.60,u)+.3*ss(.66,.80,u)-.6*ss(.80,.98,u))
     return X,Z,pitch,flex
 
