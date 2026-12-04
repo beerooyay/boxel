@@ -19,6 +19,7 @@ TROT=Gait('Trot',.84,1.16,.50,.48,{'hind_l':0.,'fore_r':.015,'hind_r':.5,'fore_l
 GALLOP=Gait('Gallop',.55,1.67,.30,.30,{'hind_l':0.,'hind_r':.12,'fore_l':.42,'fore_r':.54},.15,.15,88,45,
           bob=.05,roll=1.2,yaw=1.0,spine_yaw=1.,spine_pitch=11.,head_bob=.02,tail=14.)
 
+LEAP_OFF={}
 def paw(rig,limb,s,p,g,scale=1.):
     duty=g.duty_f if limb=='fore' else g.duty_h; L=g.stride*duty*scale
     lift=(g.lift_f if limb=='fore' else g.lift_h)*scale; fold=(g.fold_f if limb=='fore' else g.fold_h)*scale
@@ -44,6 +45,9 @@ def paw(rig,limb,s,p,g,scale=1.):
         ha=hlo*(1-k)+htd*k+fold*f
         ta=tlo*(1-k)+ttd*k+(fold*.9 if limb=='fore' else fold*.7)*f
         load=0.; dy=L/2-L*k
+        # running-leap hook: airborne paws ride the body's leap displacement plus a tuck/fold offset
+        lo=LEAP_OFF.get(f'{limb}_{s}')
+        if lo: W=W+lo[0]; ha+=lo[1]; ta+=lo[2]
         # keep every part of the paw above the ground: lift the wrist/hock by any deficit
         Mt=W+Rx(ha)@(M0-W0); Tt=Mt+Rx(ta)@(T0-M0)
         lowest=min(Mt.z-.045,Tt.z-.02)
@@ -368,3 +372,74 @@ def morph_pose(rig,a,b,t,T,cycles=2):
     ph=_phase(a,b,t,T)*cycles/_phase(a,b,T,T)
     g=lerp_gait(a,b,k)
     pose(rig,g,(ph%1.)*g.period)
+
+# ---------------------------------------------------------------- running leap off the gallop
+class Leap:
+    """Gallop_Leap: starts and ends on Gallop frame 0 (LH down), two strides of gallop clock long plus F of flight.
+    The gallop clock pauses at RH toe-off / just before LF touchdown, while the body flies an arc."""
+    F=.42            # extra flight (s); at gallop speed that's ~1.3 m more ground covered in the air
+    H=.30            # arc height added to the gallop's own suspension (m)
+    PITCH=16.        # nose up off the hinds, nose down onto the fores (deg)
+    FLEX=.9          # spine: extend in the first half of flight, gather in the second
+    PAUSE=1.41       # gallop clock (in periods) where the flight is inserted
+LEAP=Leap()
+def leap_length(): return 2*GALLOP.period+LEAP.F
+def _leap_clock(t):
+    P=GALLOP.period; tp=LEAP.PAUSE*P
+    if t<tp: return t,None
+    if t<tp+LEAP.F: return tp,(t-tp)/LEAP.F
+    return t-LEAP.F,None
+def _leap_gait(t):
+    import copy
+    P=GALLOP.period; tp=LEAP.PAUSE*P; T=leap_length()
+    # bring the two hinds closer together for the push (RH 0.12 -> 0.095 of a stride), and back
+    w=ss(.25*P,tp-.12,t)*(1-ss(tp+LEAP.F+.12,T-.08,t))
+    g=copy.copy(GALLOP); g.phases=dict(GALLOP.phases); g.phases['hind_r']=.12-.025*w
+    return g
+def _leap_body(rig,sf):
+    """Body offsets during flight (sf in 0..1), all zero at both ends."""
+    if sf is None: return
+    a=math.sin(math.pi*sf); pitch=LEAP.PITCH*math.sin(TAU*sf)*(1-.25*sf)   # up, then down onto the fores
+    flex=-LEAP.FLEX*math.sin(TAU*sf)                                          # extend, then gather
+    _addloc(rig,'pelvis',(0,0,LEAP.H*a))
+    _add(rig,'pelvis',pitch+11*flex)
+    for n,k in (('spine_01',-.25),('spine_02',-.45),('spine_03',-.45),('spine_04',-.25)): _add(rig,n,k*11*flex)
+    _add(rig,'neck_01',-.5*pitch); _add(rig,'neck_02',-.2*pitch); _add(rig,'head',-.25*pitch-4*a)
+    for s_ in 'lr': _add(rig,'ear_'+s_,-18*a)
+    _add(rig,'tail_root',-.6*pitch+4*a)
+    for s_ in 'lr':
+        for tag in ('upper','lower'):
+            for i in range(1,7):
+                lagged=LEAP.PITCH*math.sin(TAU*max(0,sf-.04*i))
+                _add(rig,f'plume_{tag}_{s_}_{i:02d}',-.35*(lagged-pitch)*(1+.12*i)-2*a)
+def _heads(rig):
+    bpy.context.view_layer.update(); pb=rig.pose.bones
+    return {**{f'fore_{s}':pb['upperarm_'+s].head.copy() for s in 'lr'},**{f'hind_{s}':pb['thigh_'+s].head.copy() for s in 'lr'}}
+def _win(x,a,b):
+    return math.sin(math.pi*_clip((x-a)/(b-a)))**2 if b>a else 0.
+def _leap_paws(tau,d):
+    """Per-paw flight choreography on time since takeoff (tau, s). Every window closes before that paw's
+    next gallop contact: LF at the end of flight, RF 0.066 s later, hinds before LH comes down at clip end."""
+    F=LEAP.F; out={}
+    for s_,land in (('l',F),('r',F+.066)):
+        tuck=_win(tau,-.06,.78*land); reach=_win(tau,.45*land,land)
+        out['fore_'+s_]=(d.get('fore_'+s_,Vec())+Vec((0,.10*tuck-.20*reach,.24*tuck+.05*reach)),
+                         100*tuck*(1-ss(.55*land,.85*land,tau)),85*tuck*(1-ss(.5*land,.8*land,tau)))
+    end=F+.12
+    for s_ in 'lr':
+        back=_win(tau,-.02,.40*F); fwd=_win(tau,.30*F,end)
+        out['hind_'+s_]=(d.get('hind_'+s_,Vec())+Vec((0,.14*back-.26*fwd,.06*back+.13*fwd)),35*fwd+10*back,25*fwd+25*back)
+    return out
+def leap_pose(rig,t):
+    clock,sf=_leap_clock(t); g=_leap_gait(t)
+    tp=LEAP.PAUSE*GALLOP.period; tau=t-tp
+    LEAP_OFF.clear()
+    if tau<-.06 or tau>LEAP.F+.14:
+        pose(rig,g,clock%g.period); return
+    d={}
+    if sf is not None:
+        pose(rig,g,clock%g.period); h0=_heads(rig)
+        _leap_body(rig,sf); h1=_heads(rig); d={k:h1[k]-h0[k] for k in h0}
+    LEAP_OFF.update(_leap_paws(tau,d))
+    pose(rig,g,clock%g.period); _leap_body(rig,sf); soft_reach(rig)
+    LEAP_OFF.clear()

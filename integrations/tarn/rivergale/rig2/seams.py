@@ -15,6 +15,8 @@ seams=[('Idle end -> Idle 0',(lambda t:idle_pose(rig,t),IDLE_PERIOD),(lambda t:i
  ('Walk end -> Walk_To_Trot 0',(lambda t:pose(rig,WALK,t),WALK.period),(lambda t:morph_pose(rig,WALK,TROT,t,T_WT),0)),
  ('Walk_To_Trot end -> Trot 0',(lambda t:morph_pose(rig,WALK,TROT,t,T_WT),T_WT),(lambda t:pose(rig,TROT,t),0)),
  ('Trot_To_Walk end -> Walk 0',(lambda t:morph_pose(rig,TROT,WALK,t,T_TW),T_TW),(lambda t:pose(rig,WALK,t),0)),
+ ('Gallop end -> Gallop_Leap 0',(lambda t:pose(rig,GALLOP,t),GALLOP.period),(lambda t:leap_pose(rig,t),0)),
+ ('Gallop_Leap end -> Gallop 0',(lambda t:leap_pose(rig,t),leap_length()),(lambda t:pose(rig,GALLOP,t),0)),
  ('Idle 0 -> Jump_Start 0',(lambda t:idle_pose(rig,t),0),(lambda t:jump_start(rig,t),0)),
  ('Jump_Start end -> Hold 0',(lambda t:jump_start(rig,t),CROUCH_S),(lambda t:jump_hold(rig,t),0)),
  ('Hold end -> Hold 0',(lambda t:jump_hold(rig,t),HOLD_PERIOD),(lambda t:jump_hold(rig,t),0)),

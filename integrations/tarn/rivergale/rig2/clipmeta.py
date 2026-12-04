@@ -1,7 +1,7 @@
 """Clip metadata for the runtime: loop flags, root motion, sync markers and the transition graph.
 Written into each action's glTF extras and into Build/RivergaleRig2_clips.json."""
 import json
-from gaits_anim import WALK, TROT, GALLOP, JUMP, JUMP_FAR, CROUCH_S, HOLD_PERIOD
+from gaits_anim import WALK, TROT, GALLOP, JUMP, JUMP_FAR, CROUCH_S, HOLD_PERIOD, LEAP, leap_length
 LIMB={'hind_l':'LH','hind_r':'RH','fore_l':'LF','fore_r':'RF'}
 def markers(g):
     """Footfall markers (seconds). Every gait starts on LH down, so sync groups line up by name."""
@@ -28,6 +28,10 @@ CLIPS={
  'Walk_Stop':{'loop':False,'sync_markers':markers(WALK),'speed_ramp':'minjerk Walk speed -> 0'},
  'Walk_To_Trot':{'loop':False,'note':'two strides; footfalls morph from lateral-sequence to diagonal pairs; ends on Trot frame 0'},
  'Trot_To_Walk':{'loop':False,'note':'two strides; ends on Walk frame 0'},
+ 'Gallop_Leap':{'loop':False,'in_place':True,'speed_mps':round(GALLOP.stride/GALLOP.period,3),
+   'note':'starts and ends on Gallop frame 0; one approach stride, takeoff off both hinds, %.2f s flight, lands LF then RF'%LEAP.F,
+   'sync_markers':[{'name':'takeoff','t':round(LEAP.PAUSE*GALLOP.period,4)},{'name':'land_LF','t':round(LEAP.PAUSE*GALLOP.period+LEAP.F,4)},
+                   {'name':'land_RF','t':round(LEAP.PAUSE*GALLOP.period+LEAP.F+.066,4)},{'name':'LH_down','t':round(leap_length(),4)}]},
  'Jump':{'loop':False,'root_motion_m':JUMP.distance,'sync_markers':jump_marks(JUMP)},
  'Jump_Start':{'loop':False},
  'Jump_Hold':{'loop':True},
@@ -46,6 +50,8 @@ TRANSITIONS=[
  ('Trot_To_Walk','Walk',0.0,'clip end (poses match exactly)'),
  ('Walk','Trot',0.25,'fallback blend when the morph can\'t wait for LH_down; sync group Locomotion'),
  ('Trot','Gallop',0.2,'speed > 2.4 m/s; sync group Locomotion'),
+ ('Gallop','Gallop_Leap',0.0,'jump pressed while galloping; enter at the next LH_down (Gallop frame 0)'),
+ ('Gallop_Leap','Gallop',0.0,'clip end (poses match exactly)'),
  ('Idle','Jump_Start',0.1,'jump pressed'),
  ('Walk','Jump_Start',0.2,'jump pressed while walking'),
  ('Jump_Start','Jump_Hold',0.0,'button still held at clip end (poses match exactly)'),

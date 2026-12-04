@@ -21,6 +21,7 @@ for name,fn,period in [('Idle',lambda t:idle_pose(rig,t),IDLE_PERIOD),
                        ('Jump_Launch_Far',lambda t:jump_launch(rig,t,JUMP_FAR),JUMP_FAR.period-JUMP_FAR.CROUCH*JUMP_FAR.period),
                        ('Walk_Start',lambda t:pose(rig,WALK,t,scale=minjerk(t/WALK.period)),WALK.period),
                        ('Walk_Stop',lambda t:pose(rig,WALK,t,scale=1-minjerk(t/WALK.period)),WALK.period),
+                       ('Gallop_Leap',lambda t:leap_pose(rig,t),leap_length()),
                        ('Walk_To_Trot',lambda t:morph_pose(rig,WALK,TROT,t,T_WT),T_WT),
                        ('Trot_To_Walk',lambda t:morph_pose(rig,TROT,WALK,t,T_TW),T_TW)]:
     n=max(2,round(period*FPS)); frames=[]

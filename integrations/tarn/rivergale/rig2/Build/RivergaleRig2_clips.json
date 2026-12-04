@@ -202,6 +202,30 @@
    "loop": false,
    "note": "two strides; ends on Walk frame 0"
   },
+  "Gallop_Leap": {
+   "loop": false,
+   "in_place": true,
+   "speed_mps": 3.036,
+   "note": "starts and ends on Gallop frame 0; one approach stride, takeoff off both hinds, 0.42 s flight, lands LF then RF",
+   "sync_markers": [
+    {
+     "name": "takeoff",
+     "t": 0.7755
+    },
+    {
+     "name": "land_LF",
+     "t": 1.1955
+    },
+    {
+     "name": "land_RF",
+     "t": 1.2615
+    },
+    {
+     "name": "LH_down",
+     "t": 1.52
+    }
+   ]
+  },
   "Jump": {
    "loop": false,
    "root_motion_m": 1.4,
@@ -335,6 +359,18 @@
    "to": "Gallop",
    "blend_s": 0.2,
    "rule": "speed > 2.4 m/s; sync group Locomotion"
+  },
+  {
+   "from": "Gallop",
+   "to": "Gallop_Leap",
+   "blend_s": 0.0,
+   "rule": "jump pressed while galloping; enter at the next LH_down (Gallop frame 0)"
+  },
+  {
+   "from": "Gallop_Leap",
+   "to": "Gallop",
+   "blend_s": 0.0,
+   "rule": "clip end (poses match exactly)"
   },
   {
    "from": "Idle",

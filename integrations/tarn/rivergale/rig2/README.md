@@ -97,6 +97,20 @@ The jump is a one-shot with root motion. `root` carries the 1.40 m of ground tra
 - **Tail:** the plumes bounce off each hind landing with lag up the chain, and the tips add a third-harmonic flick.
 - **Idle:** now 6 s, with three breaths, a weight shift, a look left, three quick sniffs, a look right, an ear swivel toward a sound and a slow tail swish.
 
+### Running leap
+
+![leap](renders/gallop_leap_strip.jpg)
+
+[leap video](renders/rivergale_gallop_leap.mp4) · [slow-motion GIF](renders/rivergale_gallop_leap_slowmo.gif)
+
+`Gallop_Leap` (1.52 s, in place at gallop speed like `Gallop`) starts and ends on Gallop frame 0, so it drops in at any LH_down with no blend.
+- **Approach:** one stride. In the second stride the hinds plant closer together (RH 0.12 → 0.095 of a stride) for a two-footed push.
+- **Flight:** at RH toe-off the gallop clock pauses for 0.42 s, which is about 1.3 m extra at 3 m/s. The body flies a 30 cm arc, pitching 16° nose-up off the hinds and then nose-down onto the fores. The spine extends, then gathers.
+- **Paws:** they follow a flight path on a time-since-takeoff clock. The forelegs tuck under the chest (100° carpal fold), then reach and unfold. LF lands exactly on its gallop footfall and RF 66 ms later. The hinds stream back off the push, then swing through under the belly.
+- **Head, ears and tail:** the head stays level and watches the landing, the ears pin back, and the plumes counter the pitch with lag.
+
+Markers: `takeoff` 0.776 s, `land_LF` 1.196 s, `land_RF` 1.262 s, `LH_down` at clip end.
+
 ### Charged jump and transitions
 
 ![charged](renders/charged_jump_strip.jpg)
@@ -151,6 +165,6 @@ This is a parallel asset. The existing ShoreWalk adapter still expects the old j
 ## Not done yet
 
 - **Gallop** is a first pass. It needs more reach and a longer flight, ideally matched to reference footage.
-- **Running leap, swim and the upright stance/walk** have not been rebuilt on this rig. The timing research in `../motion/` still applies.
+- **Swim and the upright stance/walk** have not been rebuilt on this rig. The timing research in `../motion/` still applies.
 - **Plume and ear motion** is parametric. In Unreal, layer AnimDynamics or Control Rig springs on the plume chains for real follow-through.
 - **Trot ↔ Gallop** still use a sync-group blend. Their body models differ (the gallop's arch/extension against the trot's wave), so a phase morph like Walk ↔ Trot needs its own design.
