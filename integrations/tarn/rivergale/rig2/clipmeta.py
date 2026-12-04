@@ -26,6 +26,8 @@ CLIPS={
  'Gallop':{'loop':True,'sync_group':'Locomotion','sync_markers':markers(GALLOP)},
  'Walk_Start':{'loop':False,'sync_markers':markers(WALK),'speed_ramp':'minjerk 0 -> Walk speed'},
  'Walk_Stop':{'loop':False,'sync_markers':markers(WALK),'speed_ramp':'minjerk Walk speed -> 0'},
+ 'Walk_To_Trot':{'loop':False,'note':'two strides; footfalls morph from lateral-sequence to diagonal pairs; ends on Trot frame 0'},
+ 'Trot_To_Walk':{'loop':False,'note':'two strides; ends on Walk frame 0'},
  'Jump':{'loop':False,'root_motion_m':JUMP.distance,'sync_markers':jump_marks(JUMP)},
  'Jump_Start':{'loop':False},
  'Jump_Hold':{'loop':True},
@@ -34,11 +36,15 @@ CLIPS={
 }
 TRANSITIONS=[
  # from, to, blend seconds, rule
- ('Idle','Walk_Start',0.15,'move input; Walk_Start ends on Walk frame 0'),
+ ('Idle','Walk_Start',0.15,'move input (0 s blend if Idle is at frame 0); Walk_Start ends on Walk frame 0'),
  ('Walk_Start','Walk',0.0,'clip end (poses match exactly)'),
  ('Walk','Walk_Stop',0.0,'stop input; enter at the next LH_down so the phase matches'),
- ('Walk_Stop','Idle',0.2,'clip end'),
- ('Walk','Trot',0.25,'speed > 1.0 m/s; sync group Locomotion'),
+ ('Walk_Stop','Idle',0.0,'clip end (Walk_Stop ends exactly on Idle frame 0)'),
+ ('Walk','Walk_To_Trot',0.0,'speed rising past 1.0 m/s; enter at LH_down (Walk frame 0)'),
+ ('Walk_To_Trot','Trot',0.0,'clip end (poses match exactly)'),
+ ('Trot','Trot_To_Walk',0.0,'speed falling below 0.9 m/s; enter at LH_down'),
+ ('Trot_To_Walk','Walk',0.0,'clip end (poses match exactly)'),
+ ('Walk','Trot',0.25,'fallback blend when the morph can\'t wait for LH_down; sync group Locomotion'),
  ('Trot','Gallop',0.2,'speed > 2.4 m/s; sync group Locomotion'),
  ('Idle','Jump_Start',0.1,'jump pressed'),
  ('Walk','Jump_Start',0.2,'jump pressed while walking'),
@@ -46,7 +52,7 @@ TRANSITIONS=[
  ('Jump_Start','Jump_Launch',0.0,'button released at clip end (tap = Jump)'),
  ('Jump_Hold','Jump_Launch',0.08,'release with charge < 0.6 s'),
  ('Jump_Hold','Jump_Launch_Far',0.08,'release with charge >= 0.6 s'),
- ('Jump_Launch','Idle',0.2,'clip end (ends in standing pose)'),
+ ('Jump_Launch','Idle',0.1,'clip end (ends on the standing pose = Idle frame 0)'),
  ('Jump_Launch','Walk',0.25,'move input after land_hind'),
 ]
 def write_json(path):

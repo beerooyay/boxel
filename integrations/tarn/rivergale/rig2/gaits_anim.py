@@ -42,7 +42,7 @@ def paw(rig,limb,s,p,g,scale=1.):
         # paw trails, folds under, then reaches and unfolds before contact
         f=(ss(.02,.30,u)*(1-ss(.45,.85,u))) if limb=='fore' else ss(0,.35,u)*(1-ss(.50,.92,u))
         ha=hlo*(1-k)+htd*k+fold*f
-        ta=tlo*(1-k)+ttd*k+(fold*1.15 if limb=='fore' else fold*.7)*f
+        ta=tlo*(1-k)+ttd*k+(fold*.9 if limb=='fore' else fold*.7)*f
         load=0.; dy=L/2-L*k
         # keep every part of the paw above the ground: lift the wrist/hock by any deficit
         Mt=W+Rx(ha)@(M0-W0); Tt=Mt+Rx(ta)@(T0-M0)
@@ -50,6 +50,23 @@ def paw(rig,limb,s,p,g,scale=1.):
         if lowest<0: W=W+Vec((0,0,-lowest))
     set_paw(rig,limb,s,W,ha,ta)
     return dy,load
+
+SOFT={'fore':.975,'hind':.90}   # soft IK (above each leg's standing reach: fore .96, hind .85): legs ease toward full extension and never lock straight
+def soft_reach(rig):
+    """Pull any over-reaching paw target back along the shoulder/hip line with a soft-IK falloff,
+    carrying its knuckle and toe controls with it, so the knee never snaps and the paw never skates."""
+    bpy.context.view_layer.update(); pb=rig.pose.bones; B=rig.data.bones
+    for s in 'lr':
+        for limb,(up,lo) in (('fore',('upperarm_','lowerarm_')),('hind',('thigh_','calf_'))):
+            L=B[up+s].length+B[lo+s].length; H=pb[up+s].head
+            ik=pb[f'ik_{limb}_{s}']; T=rig.data.bones[f'ik_{limb}_{s}'].head_local+B[f'ik_{limb}_{s}'].matrix_local.to_3x3()@ik.location
+            d=(T-H).length/L
+            k=SOFT[limb]
+            if d>k:
+                dn=k+(1-k)*(1-math.exp(-(d-k)/(1-k)))*.98
+                delta=(T-H).normalized()*(dn-d)*L
+                for c in ('ik','mcp','tip'):
+                    nb=f'{c}_{limb}_{s}'; pb[nb].location=pb[nb].location+B[nb].matrix_local.to_3x3().inverted()@delta
 
 def set_rot(rig,name,x=0.,y=0.,z=0.):
     pb=rig.pose.bones[name]; pb.rotation_mode='XYZ'; pb.rotation_euler=(math.radians(x),math.radians(y),math.radians(z))
@@ -62,6 +79,11 @@ def pose(rig,g,t,scale=1.):
         dy,load=paw(rig,limb,s,p,g,scale); shoulder[key]=dy; loads[key]=load
     # trunk: vertical bob twice per cycle (lowest in mid support), roll/yaw follow the hind support
     hl=loads['hind_l']-loads['hind_r']; fl=loads['fore_l']-loads['fore_r']
+    # cadence: a short settle right after each paw lands (periodic gaussian around touchdown)
+    def hit(key,w=.045,lag=.03):
+        d=((ph-g.phases[key]-lag+.5)%1.)-.5; return math.exp(-(d/w)**2)
+    hit_f=hit('fore_l')+hit('fore_r'); hit_h=hit('hind_l')+hit('hind_r')
+    accent=getattr(g,'accent',{'Walk':.006,'Trot':.010,'Gallop':.014}.get(g.name,.006))
     if g.name=='Gallop':
         # gather when the hinds swing under the body, extend after the hind push.
         # Arch and extension cancel along the chain, so the chest stays level.
@@ -85,6 +107,7 @@ def pose(rig,g,t,scale=1.):
                     (-b['roll']*hl*.5 if i==0 else b['roll']*.35*fl),
                     -b['yaw']*math.sin(c-.35*i)/(1.4 if i==0 else 2.2)+b['spine_yaw']*.4*math.sin(c-.9-.3*i))
         neck_pitch=0.
+        pb_loc=(pb_loc[0],pb_loc[1],pb_loc[2]-accent*(.6*hit_h+hit_f))
     # the chest isn't a box: it dips into each fore stance and rolls over the loaded leg, neck base follows late
     fsum=loads['fore_l']+loads['fore_r']
     for n,k in (('spine_03',.4),('spine_04',1.)):
@@ -97,14 +120,18 @@ def pose(rig,g,t,scale=1.):
         dy=shoulder['fore_'+s]
         set_rot(rig,'scapula_'+s,-70*dy*(1.25 if g.name=='Gallop' else 1.))
         move(rig,'scapula_'+s,(0,0,.010*loads['fore_'+s]-.004))
-    # neck and head: head lags the shoulders and is stabilised against the trunk pitch
-    hb=b['head_bob']
-    set_rot(rig,'neck_01',neck_pitch-3*math.sin(2*c-.6),0,-1.2*math.sin(c-.5))
-    set_rot(rig,'neck_02',-1.5*math.sin(2*c-.9),0,-.8*math.sin(c-.8))
-    set_rot(rig,'neck_03',-neck_pitch*.6+1.5*math.sin(2*c-1.2),0,.6*math.sin(c-1.1))
-    set_rot(rig,'head',-neck_pitch*.5+2.*math.sin(2*c-1.5),0,1.*math.sin(c-1.3))
+    # neck and head: the neck base absorbs each fore landing and the head rides it out a beat later,
+    # stabilised against the trunk pitch; a slow look drift (whole-cycle harmonics, so it still loops)
+    hb=b['head_bob']; nod=hit('fore_l',.06,.06)+hit('fore_r',.06,.06)
+    look=2.4*math.sin(c-.7)+1.1*math.sin(3*c+.4)
+    set_rot(rig,'neck_01',neck_pitch-3*math.sin(2*c-.6)+2.2*nod,.8*math.sin(c-.4),-1.2*math.sin(c-.5)+.3*look)
+    set_rot(rig,'neck_02',-1.5*math.sin(2*c-.9)-1.0*nod,.6*math.sin(c-.7),-.8*math.sin(c-.8)+.3*look)
+    set_rot(rig,'neck_03',-neck_pitch*.6+1.5*math.sin(2*c-1.2)-.8*nod,0,.6*math.sin(c-1.1)+.2*look)
+    set_rot(rig,'head',-neck_pitch*.5+2.*math.sin(2*c-1.5)-.6*nod,-1.2*math.sin(c-1.0),1.*math.sin(c-1.3)+.4*look)
+    set_rot(rig,'jaw',1.2*(1+math.sin(2*c-2.2))*getattr(g,'pant',1. if g.name=='Walk' else 1.8))   # breathing with the stride
     for s,sx in (('l',1),('r',-1)):
-        set_rot(rig,'ear_'+s,4*math.sin(2*c-1.9+sx*.4),sx*3*math.sin(c-1.6),0)
+        # ears swivel independently and flop back a little on each landing
+        set_rot(rig,'ear_'+s,4*math.sin(2*c-1.9+sx*.4)-3*nod+2*math.sin(3*c+sx),sx*3*math.sin(c-1.6),sx*4*math.sin(c-.5+sx*.9))
     # tail plumes: travelling wave with increasing lag and amplitude toward the tips
     A=b['tail']
     for s,sx in (('l',1),('r',-1)):
@@ -112,9 +139,12 @@ def pose(rig,g,t,scale=1.):
             for i in range(1,7):
                 lag=lag0+.38*i+(.15 if s=='r' else 0)
                 amp=A*(.35+.12*i)
-                set_rot(rig,f'plume_{tag}_{s}_{i:02d}',amp*.55*math.sin(2*c-lag) if g.name!='Gallop' else amp*.8*math.sin(c-lag),
-                        0,amp*math.sin(c-lag))
-    set_rot(rig,'tail_root',(4*math.sin(2*c-.3) if g.name!='Gallop' else 10*math.sin(c-.9)),0,A*.4*math.sin(c-.2))
+                tip=max(0,i-3)/3.
+                bounce=(hit('hind_l',.08,.05+.03*i)+hit('hind_r',.08,.05+.03*i))*(1.5+.6*i)
+                set_rot(rig,f'plume_{tag}_{s}_{i:02d}',(amp*.55*math.sin(2*c-lag) if g.name!='Gallop' else amp*.8*math.sin(c-lag))-bounce,
+                        0,amp*math.sin(c-lag)+amp*.25*tip*math.sin(3*c-lag*1.3))
+    set_rot(rig,'tail_root',(4*math.sin(2*c-.3) if g.name!='Gallop' else 10*math.sin(c-.9))-1.5*hit_h,0,A*.45*math.sin(c-.2))
+    soft_reach(rig)
     # start/stop ramps: the whole body motion fades with the stride
     if scale<1:
         for pb in rig.pose.bones:
@@ -122,24 +152,39 @@ def pose(rig,g,t,scale=1.):
                 pb.rotation_euler=[a*scale for a in pb.rotation_euler]; pb.location=pb.location*scale
     return
 
-def idle_pose(rig,t,period=4.0):
-    reset(rig); c=TAU*t/period
+IDLE_PERIOD=6.0
+def idle_pose(rig,t,period=IDLE_PERIOD):
+    """6 s idle. Every term is zero at t=0, so frame 0 is exactly the standing pose the gaits, Walk_Stop
+    and the jump landings end on. Beats: three breaths, weight shift, look left, sniff, look right,
+    an ear swivel toward a sound, slow tail swish."""
+    reset(rig); u=(t/period)%1; c=TAU*u
     for limb in ('fore','hind'):
         for s in 'lr': planted(rig,limb,s,0.)
-    breathe=math.sin(c*2)  # two breaths per loop
-    set_rot(rig,'spine_03',.8*breathe); set_rot(rig,'spine_04',.6*breathe)
-    move(rig,'pelvis',(0,0,.004*breathe-.003))
+    win=lambda a,b,c_,d: ss(a,b,u)*(1-ss(c_,d,u))
+    breathe=math.sin(3*c)
+    set_rot(rig,'spine_02',.4*breathe); set_rot(rig,'spine_03',.9*breathe); set_rot(rig,'spine_04',.7*breathe)
     shift=math.sin(c)
-    set_rot(rig,'pelvis',0,1.2*shift,.8*shift)
+    move(rig,'pelvis',(.006*shift,0,.004*breathe*(1-math.cos(c))/2))
+    set_rot(rig,'pelvis',0,1.4*shift,.9*shift)
+    set_rot(rig,'spine_01',0,-.6*shift,-.5*shift)
     for s in 'lr': move(rig,'scapula_'+s,(0,0,.003*breathe))
-    look=ss(.15,.35,(t/period)%1)*(1-ss(.55,.8,(t/period)%1))
-    set_rot(rig,'neck_02',-2+1.0*breathe,0,6*look); set_rot(rig,'head',2,0,10*look)
-    flick=math.exp(-((((t/period)%1)-.62)/.02)**2)
-    set_rot(rig,'ear_l',3*math.sin(c)+14*flick,0,0); set_rot(rig,'ear_r',3*math.sin(c+.7),0,0)
-    for s in 'lr':
+    lookL=win(.10,.20,.30,.40); lookR=win(.58,.68,.78,.88)
+    sniff=win(.42,.45,.53,.56)*(.5-.5*math.cos(TAU*6*(u-.42)))   # three quick nose dips
+    yaw=14*lookL-12*lookR
+    set_rot(rig,'neck_01',-3*sniff+.8*breathe,0,.25*yaw)
+    set_rot(rig,'neck_02',-4*sniff,0,.35*yaw); set_rot(rig,'neck_03',2*sniff,0,.2*yaw)
+    set_rot(rig,'head',-5*sniff+1.5*math.sin(c-.5)*lookL,0,.35*yaw+3*math.sin(2*c)*lookR*0)
+    set_rot(rig,'jaw',.8*(1-math.cos(3*c))/2)
+    swivel=win(.20,.24,.34,.40)
+    flick=math.exp(-(((u-.70)/.012)**2))
+    set_rot(rig,'ear_l',3*math.sin(c)+12*flick,0,22*swivel); set_rot(rig,'ear_r',3*math.sin(c+.7)*(1-math.cos(c))/2,0,8*swivel)
+    for s,sx in (('l',1),('r',-1)):
         for tag,lag0 in (('upper',.4),('lower',.8)):
             for i in range(1,7):
-                set_rot(rig,f'plume_{tag}_{s}_{i:02d}',2.5*math.sin(c*2-lag0-.4*i),0,(3+.8*i)*math.sin(c-lag0-.45*i))
+                tip=max(0,i-3)
+                set_rot(rig,f'plume_{tag}_{s}_{i:02d}',2.5*math.sin(3*c-lag0-.4*i)*(1-math.cos(c))/2,0,
+                        ((3+1.1*i)*math.sin(c-lag0-.45*i)+1.2*tip*math.sin(2*c-.6*i))*(1-math.cos(c))/2)
+    set_rot(rig,'tail_root',0,0,4*math.sin(c-.2)*(1-math.cos(c))/2)
 
 # ---------------------------------------------------------------- standing pounce
 class Jump:
@@ -249,7 +294,7 @@ def jump_pose(rig,t,J=JUMP,u=None):
         for tag,lag0 in (('upper',.02),('lower',.035)):
             for i in range(1,7):
                 _,_,pl,_=jump_body(u-lag0-.022*i,J)
-                set_rot(rig,f'plume_{tag}_{s}_{i:02d}',-.35*(pl-pitch)*(1+.15*i)-2.5*air,0,sx*(1.5+.4*i)*air)
+                set_rot(rig,f'plume_{tag}_{s}_{i:02d}',(1-ss(.88,1.,u))*(-.35*(pl-pitch)*(1+.15*i))-2.5*air,0,sx*(1.5+.4*i)*air)
     return X,Z
 
 # ---------------------------------------------------------------- charged jump: start / hold / launch
@@ -275,20 +320,51 @@ def jump_hold(rig,t,period=HOLD_PERIOD):
     Hips wiggle side to side twice a loop while the chest and head stay locked on the target;
     tail tips twitch, ears prick forward, breathing quick and shallow."""
     jump_pose(rig,0,JUMP,u=JUMP.CROUCH); c=TAU*t/period; w=math.sin(2*c)
-    _add(rig,'pelvis',0,1.6*math.sin(2*c+.6),4.5*w); _addloc(rig,'pelvis',(.012*w,0,-.006*(1-math.cos(2*c))/2))
+    _add(rig,'pelvis',0,1.6*math.sin(2*c),4.5*w); _addloc(rig,'pelvis',(.012*w,0,-.006*(1-math.cos(2*c))/2))
     _add(rig,'spine_01',0,0,-2.6*w); _add(rig,'spine_02',0,0,-1.2*w); _add(rig,'spine_03',1.0*math.sin(4*c),0,-.5*w)
     _add(rig,'neck_01',0,0,-.5*w); _add(rig,'head',0,0,.4*w)       # head stays on target
-    prick=(1-math.cos(c))/2
-    for s,sx in (('l',1),('r',-1)): _add(rig,'ear_'+s,10*prick+2*math.sin(3*c+sx),0,0)
-    _add(rig,'tail_root',0,0,-5*math.sin(2*c-.5))
+    prick=(1-math.cos(c))/2; env=prick
+    for s,sx in (('l',1),('r',-1)): _add(rig,'ear_'+s,10*prick+2*math.sin(3*c+sx)*env,0,0)
+    _add(rig,'tail_root',0,0,-5*math.sin(2*c-.5)*env)
     for s,sx in (('l',1),('r',-1)):
         for tag,lag0 in (('upper',.6),('lower',.9)):
             for i in range(1,7):
                 k=max(0,i-3)
-                _add(rig,f'plume_{tag}_{s}_{i:02d}',1.5*k*math.sin(4*c-lag0-.5*i),0,-3*math.sin(2*c-lag0-.35*i)+4*k*math.sin(4*c-lag0-.6*i))
+                _add(rig,f'plume_{tag}_{s}_{i:02d}',env*1.5*k*math.sin(4*c-lag0-.5*i),0,env*(-3*math.sin(2*c-lag0-.35*i)+4*k*math.sin(4*c-lag0-.6*i)))
 def jump_launch(rig,t,J=JUMP):
     """Held crouch -> takeoff -> landing -> stand. Root motion from the crouch."""
     tc=J.CROUCH*J.period; u=J.CROUCH+_clip(t/(J.period-tc))*(1-J.CROUCH)
     X0=jump_body(J.CROUCH,J)[0]
     X,Z=jump_pose(rig,0,J,u=u)
     return X-X0,Z
+
+# ---------------------------------------------------------------- gait-to-gait morphs
+def lerp_gait(a,b,k):
+    ph={}
+    for key in a.phases:
+        pa,pb=a.phases[key],b.phases[key]
+        if pb-pa>.5: pb-=1
+        if pa-pb>.5: pb+=1
+        ph[key]=pa+(pb-pa)*k
+    g=Gait(a.name if k<.5 else b.name,a.period+(b.period-a.period)*k,a.stride+(b.stride-a.stride)*k,
+           a.duty_f+(b.duty_f-a.duty_f)*k,a.duty_h+(b.duty_h-a.duty_h)*k,ph,
+           a.lift_f+(b.lift_f-a.lift_f)*k,a.lift_h+(b.lift_h-a.lift_h)*k,a.fold_f+(b.fold_f-a.fold_f)*k,a.fold_h+(b.fold_h-a.fold_h)*k,
+           **{n:a.body[n]+(b.body[n]-a.body[n])*k for n in a.body})
+    acc={'Walk':.006,'Trot':.010,'Gallop':.014}; pant={'Walk':1.,'Trot':1.8,'Gallop':1.8}
+    g.accent=acc[a.name]+(acc[b.name]-acc[a.name])*k; g.pant=pant[a.name]+(pant[b.name]-pant[a.name])*k
+    return g
+def morph_length(a,b,cycles=2,steps=2000):
+    """Clip length so the phase advances exactly `cycles` while the period eases from a's to b's."""
+    T=cycles*(a.period+b.period)/2
+    for _ in range(30):
+        ph=sum(1/(a.period+(b.period-a.period)*minjerk((i+.5)/steps))*(T/steps) for i in range(steps))
+        T*=cycles/ph
+    return T
+def _phase(a,b,t,T,n=1200):
+    if t<=0: return 0.
+    return sum(1/(a.period+(b.period-a.period)*minjerk((i+.5)/n*t/T))*(t/n) for i in range(n))
+def morph_pose(rig,a,b,t,T,cycles=2):
+    t=min(t,T); k=minjerk(t/T)
+    ph=_phase(a,b,t,T)*cycles/_phase(a,b,T,T)
+    g=lerp_gait(a,b,k)
+    pose(rig,g,(ph%1.)*g.period)

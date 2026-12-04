@@ -5,6 +5,7 @@ rig,me=open_rig(WORK+'/rivergale_v2.blend')
 checks=[('Walk',lambda t:pose(rig,WALK,t),WALK.period,10,44),('Gallop',lambda t:pose(rig,GALLOP,t),GALLOP.period,5,16),
         ('Trot',lambda t:pose(rig,TROT,t),TROT.period,7,25),('Jump',lambda t:jump_any(rig,t,JUMP),JUMP.period,20,39),
         ('Jump_Hold',lambda t:jump_hold(rig,t),HOLD_PERIOD,9,36),('Jump_Launch_Far',lambda t:jump_launch(rig,t,JUMP_FAR),JUMP_FAR.period*(1-JUMP_FAR.CROUCH),14,33),
+        ('Idle',lambda t:idle_pose(rig,t),IDLE_PERIOD,77,180),('Walk_To_Trot',lambda t:morph_pose(rig,WALK,TROT,t,morph_length(WALK,TROT)),morph_length(WALK,TROT),30,round(morph_length(WALK,TROT)*30)),
         ('Walk_Start',lambda t:pose(rig,WALK,t,scale=minjerk(t/WALK.period)),WALK.period,20,44)]
 ref={}
 for name,fn,P,f,n in checks:

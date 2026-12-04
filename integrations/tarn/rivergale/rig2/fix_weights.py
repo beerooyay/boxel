@@ -90,26 +90,48 @@ for side,sx in (('l',1),('r',-1)):
         dist=np.where(cs>1e-6,cw/np.maximum(cs,1e-9),np.array([[1.,0,0]]))
         W[np.ix_(np.flatnonzero(m),cols)]+=dist*moved[:,None]
 
-# 6. after smoothing, lower limbs: blend along the bone chain by projection, so pads and tufts follow the segment they sit on
+# 6. lower-leg hinges get half-rotation helper bones (wrist, knuckle, hock, toe joint).
+#    Each helper sits on the joint, follows the proximal bone and copies 50% of the distal bone's motion.
+#    Around each joint the skin is a quadratic Bezier proximal -> helper -> distal, measured across the joint's
+#    bisector plane, so the surface rolls over the hinge with leeway instead of tearing at a seam.
+HELP={'fore':(('lowerarm','hand','wrist'),('hand','fingers','knuckle')),
+      'hind':(('calf','foot','hock'),('foot','toes','toejoint'))}
+WIDTH={'wrist':.11,'knuckle':.05,'hock':.05,'toejoint':.04}
+bpy.context.view_layer.objects.active=rig; bpy.ops.object.mode_set(mode='EDIT'); eb=rig.data.edit_bones
 for side in 'lr':
-    for chain in (('lowerarm','hand','fingers'),('calf','foot','toes')):
-        cols=[ix[f'{b}_{side}'] for b in chain]
-        heads=[np.array(B[f'{b}_{side}'].head_local) for b in chain]; tails=[np.array(B[f'{b}_{side}'].tail_local) for b in chain]
-        share=W[:,cols].sum(1); sel=np.flatnonzero(share>.05)
-        if not len(sel): continue
+    for limb,pairs in HELP.items():
+        for prox,dist,hn in pairs:
+            d=eb[f'{dist}_{side}']; h=eb.new(f'{hn}_{side}')
+            h.head=d.head.copy(); h.tail=d.tail.copy(); h.roll=d.roll; h.parent=eb[f'{prox}_{side}']; h.use_deform=True
+bpy.ops.object.mode_set(mode='POSE')
+for side in 'lr':
+    for limb,pairs in HELP.items():
+        for prox,dist,hn in pairs:
+            c=rig.pose.bones[f'{hn}_{side}'].constraints.new('COPY_TRANSFORMS'); c.target=rig; c.subtarget=f'{dist}_{side}'; c.influence=.5
+bpy.ops.object.mode_set(mode='OBJECT')
+B=rig.data.bones
+for side in 'lr':
+    for limb,pairs in HELP.items():
+        for prox,dist,hn in pairs:
+            me.vertex_groups.new(name=f'{hn}_{side}'); names.append(f'{hn}_{side}'); ix[names[-1]]=len(names)-1
+W=np.hstack([W,np.zeros((len(V),len(names)-W.shape[1]))])
+def bez(a): return (1-a)**2, 2*a*(1-a), a*a
+for side in 'lr':
+    for limb,((p0,p1,h1),(_,p2,h2)) in HELP.items():
+        chain=[p0,p1,p2]; cols=[ix[f'{b}_{side}'] for b in chain]
+        share=W[:,cols].sum(1); sel=np.flatnonzero(share>.02)
         Q=V[sel]
-        # parameter along the 3-segment polyline
-        best=np.full(len(sel),1e9); par=np.zeros(len(sel))
-        for i,(a,b) in enumerate(zip(heads,tails)):
-            ab=b-a; t=np.clip(((Q-a)@ab)/(ab@ab),0,1); d=np.linalg.norm(Q-(a+t[:,None]*ab),axis=1)
-            m=d<best; best[m]=d[m]; par[m]=i+t[m]
-        width=np.array([.5,.18,.35])  # blend half-width in segment units at each joint (elbow end, wrist, knuckle)
-        w=np.zeros((len(sel),3))
-        j1=1.; j2=2.
-        a1=np.clip((par-(j1-.25))/.50,0,1); a1=a1*a1*(3-2*a1)
-        a2=np.clip((par-(j2-.25))/.50,0,1); a2=a2*a2*(3-2*a2)
-        w[:,0]=1-a1; w[:,1]=a1*(1-a2); w[:,2]=a1*a2
-        W[np.ix_(sel,cols)]=w*share[sel,None]
+        def across(j):
+            pb,db=B[f'{chain[j]}_{side}'],B[f'{chain[j+1]}_{side}']
+            J=np.array(db.head_local); n=np.array((pb.tail_local-pb.head_local).normalized()+(db.tail_local-db.head_local).normalized())
+            n/=np.linalg.norm(n); return (Q-J)@n
+        a1=np.clip(.5+across(0)/(2*WIDTH[h1]),0,1); a2=np.clip(.5+across(1)/(2*WIDTH[h2]),0,1)
+        a1=a1*a1*(3-2*a1); a2=a2*a2*(3-2*a2)
+        # anything above the elbow/knee end of the proximal bone stays with the heat weights' upper share
+        b0,bh1,b1=bez(a1); m,hh2,dd=bez(a2)
+        out=np.zeros((len(sel),5)); out[:,0]=b0; out[:,1]=bh1; out[:,2]=b1*m; out[:,3]=b1*hh2; out[:,4]=b1*dd
+        allc=cols[:1]+[ix[f'{h1}_{side}']]+cols[1:2]+[ix[f'{h2}_{side}']]+cols[2:]
+        W[np.ix_(sel,allc)]=out*share[sel,None]
 
 order=np.argsort(-W,1)[:,:4]; top=np.take_along_axis(W,order,1); top[top<.01]=0
 top/=top.sum(1,keepdims=True)

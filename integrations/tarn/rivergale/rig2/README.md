@@ -20,12 +20,13 @@ The playable rig (`../source/RivergaleBase.glb`) had three problems.
 
 | | old | rig 2 |
 | --- | --- | --- |
-| Bones | 38 (+2 ears) | 55 (root + 54 deform) |
+| Bones | 38 (+2 ears) | 63 (root + 62 deform, including 8 half-rotation helpers) |
 | Orientation | none | Y down the bone, X is the lateral hinge on every spine and limb bone |
 | Trunk | Pelvis, Spine, Chest | pelvis, spine_01–04 |
 | Neck | 1 | neck_01–03, head, jaw, ear_l/r |
 | Forelimb | Scapula, UpperFore, LowerFore, ForePaw, Knuckle | scapula, upperarm, lowerarm, hand (metacarpus), fingers |
 | Hindlimb | Thigh, Shin, Hock, HindPaw | thigh, calf, foot (metatarsus), toes |
+| Hinge helpers | none | wrist, knuckle, hock, toejoint (per side). Each copies 50% of the distal bone so the skin rolls over the joint |
 | Tail | 4 plumes × 2 | tail_root + 4 plumes × 6, fitted along each plume's geodesic centreline |
 | Scapula skin | 0 vertices | about 1,380 vertices per side. It owns the withers and upper shoulder (82–98 cm), and the upper arm owns 50–66 cm. |
 
@@ -35,7 +36,7 @@ The skin starts from Blender bone-heat weights on the welded mesh (Meshy split i
 - the ears own only the pinna and the skull goes to `head`
 - the axial share is blended smoothly along the spine curve
 - below the belly the legs carry no trunk weight and the left/right split is hard, so the inner paws can't be dragged by the spine or by the opposite leg
-- the lower legs are blended by projection along the bone chain, so the carpal pad and tufts follow the segment they sit on
+- the lower-leg hinges (wrist, knuckle, hock, toe joint) each blend proximal bone → helper → distal bone along a quadratic curve across the joint's bisector plane. Zone half-widths are 11 cm at the wrist, 5 cm at the knuckle and hock and 4 cm at the toe joint. No vertex sits on a hard seam, so the paw can't tear away from the leg
 - a light Laplacian pass smooths the result, with 4 influences per vertex
 
 Every change is tested on **loaded poses**: a planted foreleg at full reach, at mid-stance and at push-off, plus a folded swing, with the same set for the hind legs. Rest-pose metrics don't test anything.
@@ -46,7 +47,7 @@ The gaits run in place at 30 fps. Jump carries root motion. Each action carries 
 
 | Clip | Cycle | Stride | Footfalls |
 | --- | ---: | ---: | --- |
-| Idle | 4.0 s | | two breaths, weight shift, head turn, ear flick, plume sway |
+| Idle | 6.0 s | | two breaths, weight shift, head turn, ear flick, plume sway |
 | Walk | 1.467 s | 0.79 m | lateral sequence LH, LF, RH, RF (the order in `../unity/MOTION-RESEARCH.md`); duty 0.62 fore, 0.64 hind |
 | Trot | 0.833 s | 1.16 m | diagonal pairs with a 1.5% stagger; duty about 0.5 |
 | Gallop | 0.533 s | 1.67 m | rotary; the back arches in gather and opens in extension, with flight after the hind push |
@@ -68,6 +69,27 @@ The jump is a one-shot with root motion. `root` carries the 1.40 m of ground tra
 - **Hindlegs:** they roll over the toes and stream back after push-off, tuck under the belly, then swing forward to land near the fore spots.
 - **Head and tail:** the head stays level against the body pitch and drops to watch the landing. The ears pin back while airborne, and the plumes counter the pitch with lag toward the tips.
 
+### Distortion and leeway
+
+`audit.py` poses every other frame of Walk, Trot and Gallop and reports the worst absolute edge stretch per joint pair, plus the IK reach.
+
+| | before | now |
+| --- | ---: | ---: |
+| wrist seam | 11 cm | ≤ 5 cm, spread over the hinge |
+| knuckle | 6 cm | ≤ 6 cm at peak swing fold only, spread |
+| hock | 7 cm | gone from the list |
+| max IK reach | 1.000 (locked straight, paws skate) | 0.999 eased (soft IK) |
+
+**Soft IK** (`soft_reach`) eases each paw target in as the leg nears full extension, so knees and elbows never lock and pop. The thresholds sit above each leg's standing reach: fore 0.975 (a canine foreleg stands at 0.96), hind 0.90.
+
+### Cadence and life
+
+- **Footfall accents:** each touchdown gives a short body settle, stronger at trot and gallop.
+- **Neck and head:** the neck base absorbs each fore landing and the head rides it out a beat later, while staying stabilised against trunk pitch. A slow look-drift is built from whole-cycle harmonics, so it still loops. The jaw breathes with the stride and pants more at trot.
+- **Ears:** they swivel independently and flop slightly on landings.
+- **Tail:** the plumes bounce off each hind landing with lag up the chain, and the tips add a third-harmonic flick.
+- **Idle:** now 6 s, with three breaths, a weight shift, a look left, three quick sniffs, a look right, an ear swivel toward a sound and a slow tail swish.
+
 ### Charged jump and transitions
 
 ![charged](renders/charged_jump_strip.jpg)
@@ -78,9 +100,10 @@ The jump is a one-shot with root motion. `root` carries the 1.40 m of ground tra
 | Jump_Hold | 1.2 s loop | hips wiggle while the chest and head stay locked on target; ears prick, tail tips twitch. Every overlay is zero at t=0, so there's no pop on entry or exit |
 | Jump_Launch | 0.96 s | crouch to land to stand, 1.40 m root motion |
 | Jump_Launch_Far | 1.11 s | same crouch, 2.10 m and 0.50 m high (full charge) |
+| Walk_To_Trot / Trot_To_Walk | 2.22 s | two strides; footfalls morph between lateral-sequence and diagonal pairs with the phase integrated, so they start on the source gait's frame 0 and end exactly on the target's |
 | Walk_Start / Walk_Stop | 1.47 s | the stride, lift, paw roll and body motion ramp together (minjerk), so frame 0 of Start is standing and its last frame is Walk frame 0 |
 
-Every gait starts on LH touchdown. `Build/RivergaleRig2_clips.json` (also in each action's extras) lists loop flags, root motion, footfall sync markers (`LH_down`, `RF_up`, …), takeoff and landing markers, and the transition graph with blend times. Use the markers for Unreal sync groups so Walk, Trot and Gallop blend paw-for-paw.
+`seams.py` checks every edge of the transition graph. All joins are 0.00–0.15 mm, except a jump landing into Idle, which is 2–4 mm and covered by a 0.1 s blend. Idle frame 0 is exactly the standing pose. Every gait starts on LH touchdown. `Build/RivergaleRig2_clips.json` (also in each action's extras) lists loop flags, root motion, footfall sync markers (`LH_down`, `RF_up`, …), takeoff and landing markers, and the transition graph with blend times. Use the markers for Unreal sync groups so Walk, Trot and Gallop blend paw-for-paw.
 
 The **withers, back of the neck and chest front** are no longer locked to the scapula. Part of that skin goes to the spine_04/neck_01 blend, and the chest now dips into each fore stance and rolls over the loaded leg.
 
@@ -94,7 +117,7 @@ pip install -r requirements.txt
 PYTHON=python ./build.sh       # about 30 s; writes Build/RivergaleRig2.glb and checks it
 ```
 
-`build.sh` runs `prepare.py`, `build_rig.py`, `wstats.py`, `fix_weights.py`, `bake_export.py` and `verify_glb.py` in that order. `verify_glb.py` re-imports the GLB and checks that the baked clips reproduce the IK poses (max joint error 0.001 mm). `pose_test.py -- v2`, `fore_probe.py -- walk <dir>`, `jump_probe.py -- <dir>`, `stretch_probe.py` and `render_clips.py -- Walk 2` render the clay review shots and need an EGL-capable Blender.
+`build.sh` runs `prepare.py`, `build_rig.py`, `wstats.py`, `fix_weights.py`, `bake_export.py` and `verify_glb.py` in that order. `verify_glb.py` re-imports the GLB and checks that the baked clips reproduce the IK poses (max joint error 0.001 mm). `audit.py`, `seams.py`, `render_chain.py -- <dir>`, `render_charge.py -- <dir>`, `pose_test.py -- v2`, `fore_probe.py -- walk <dir>`, `jump_probe.py -- <dir>`, `stretch_probe.py` and `render_clips.py -- Walk 2` render the clay review shots and need an EGL-capable Blender.
 
 Where to change what:
 
@@ -107,7 +130,7 @@ Where to change what:
 
 ## Unreal
 
-Import `Build/RivergaleRig2.glb` (glTF, metres, converted to centimetres on import). The five clips import as AnimSequences. For an IK Rig or retargeting, the chains are:
+Import `Build/RivergaleRig2.glb` (glTF, metres, converted to centimetres on import). All clips import as AnimSequences. For an IK Rig or retargeting, the chains are:
 - spine: `pelvis` → `spine_04`
 - neck: `neck_01` → `head`
 - each foreleg: `scapula` → `fingers`
@@ -123,4 +146,4 @@ This is a parallel asset. The existing ShoreWalk adapter still expects the old j
 - **Gallop** is a first pass. It needs more reach and a longer flight, ideally matched to reference footage.
 - **Running leap, swim and the upright stance/walk** have not been rebuilt on this rig. The timing research in `../motion/` still applies.
 - **Plume and ear motion** is parametric. In Unreal, layer AnimDynamics or Control Rig springs on the plume chains for real follow-through.
-- **Fore paw fold:** at full carpal flexion the skin over the front of the wrist stretches about 3–5× locally. It reads as a fold in clay, but check it with the fur shader.
+- **Trot ↔ Gallop** still use a sync-group blend. Their body models differ (the gallop's arch/extension against the trot's wave), so a phase morph like Walk ↔ Trot needs its own design.

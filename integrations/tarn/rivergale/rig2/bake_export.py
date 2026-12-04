@@ -9,7 +9,8 @@ rig,me=open_rig(WORK+'/rivergale_v2.blend')
 bpy.context.scene.render.fps=FPS
 deform=[b.name for b in rig.data.bones if b.use_deform or b.name=='root']
 clips={}
-for name,fn,period in [('Idle',lambda t:idle_pose(rig,t,4.0),4.0),
+T_WT=morph_length(WALK,TROT); T_TW=morph_length(TROT,WALK)
+for name,fn,period in [('Idle',lambda t:idle_pose(rig,t),IDLE_PERIOD),
                        ('Walk',lambda t:pose(rig,WALK,t),WALK.period),
                        ('Trot',lambda t:pose(rig,TROT,t),TROT.period),
                        ('Gallop',lambda t:pose(rig,GALLOP,t),GALLOP.period),
@@ -19,7 +20,9 @@ for name,fn,period in [('Idle',lambda t:idle_pose(rig,t,4.0),4.0),
                        ('Jump_Launch',lambda t:jump_launch(rig,t,JUMP),JUMP.period-CROUCH_S),
                        ('Jump_Launch_Far',lambda t:jump_launch(rig,t,JUMP_FAR),JUMP_FAR.period-JUMP_FAR.CROUCH*JUMP_FAR.period),
                        ('Walk_Start',lambda t:pose(rig,WALK,t,scale=minjerk(t/WALK.period)),WALK.period),
-                       ('Walk_Stop',lambda t:pose(rig,WALK,t,scale=1-minjerk(t/WALK.period)),WALK.period)]:
+                       ('Walk_Stop',lambda t:pose(rig,WALK,t,scale=1-minjerk(t/WALK.period)),WALK.period),
+                       ('Walk_To_Trot',lambda t:morph_pose(rig,WALK,TROT,t,T_WT),T_WT),
+                       ('Trot_To_Walk',lambda t:morph_pose(rig,TROT,WALK,t,T_TW),T_TW)]:
     n=max(2,round(period*FPS)); frames=[]
     for f in range(n+1):
         out_=fn(period*f/n); bpy.context.view_layer.update()  # period*f/n == (n/FPS)*f/n up to clip rounding
