@@ -136,6 +136,10 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
       <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="m4 24 20-17 10-3 4 6-7 7Z"/><path d="m19 14 5-9 11-2 3 7-8 8-11-4 16-11m-11 2 6 13m-13-7L6 20m15-3L11 24"/><path class="skill-faint" d="m16 6-7 5m17 10-4 3"/></svg>
       <span>Throw</span><kbd class="input-key" aria-hidden="true" data-pad="X">Click</kbd>
     </button>
+    <button id="bSlide" type="button" title="Hold to slide while running" aria-pressed="false">
+      <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="M4 21 15 6l9 1 5 8 12 6Z"/><path d="M4 21h35M7 17l8-10 9 1 5 8m-3 0h14"/></svg>
+      <span>Slide</span><kbd class="input-key" aria-hidden="true" data-pad="B">C</kbd>
+    </button>
     <button id="menuOpen" type="button" aria-haspopup="dialog" aria-label="Field menu" title="Field menu">
       <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="m6 6 10-3 11 4 10-3-1 17-10 3-10-4-11 3Z"/><path d="m6 6 10-3 11 4 10-3-1 17-10 3-10-4-11 3Zm10-3v17m11-13-1 17"/><path class="skill-faint" d="m8 15 4-4m7 2 4 2m7-4 3-3"/></svg>
       <span>Menu</span><kbd class="input-key" aria-hidden="true" data-pad="Menu">Q</kbd>
@@ -175,9 +179,9 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     <button id="capture-gallery" type="button" title="Open clip gallery (G)">Gallery</button>
   </fieldset>
   <details class="controls"><summary>Controls</summary>
-    <p class="desktop-guide">WASD to walk · Shift to run · Space to jump<br>S to back up · Shift + S to turn around<br>Drag or two-finger scroll to look · Click to throw<br>Right-click for free look · Esc to release · Q for menu</p>
-    <p class="touch-guide">Move with your left thumb. Push farther to run. Drag the right side to look. Tap Jump to leap or Throw for a glowstone.</p>
-    <p class="controller-guide">Left stick to move · Right stick to look · RT to run<br>A to jump · X to throw · Y for camera · Menu to open<br>D-pad to browse · A to select · B to return</p>
+    <p class="desktop-guide">WASD to walk · Shift to run · Space to jump<br>Hold C while running to slide · A/D to steer<br>Drag or two-finger scroll to look · Click to throw<br>Right-click for free look · Esc to release · Q for menu</p>
+    <p class="touch-guide">Push the left stick farther to run. Hold Slide while running to carve. Drag the right side to look.</p>
+    <p class="controller-guide">Left stick to move · Right stick to look · RT to run<br>A to jump · Hold B to slide · X to throw · Y for camera<br>Menu to open · D-pad to browse · B to return</p>
     <p>Move into deep water to swim. Keep moving up a steep slope to scramble.</p>
   </details>
 </dialog>
@@ -214,9 +218,9 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
       </div>
       <details class="controls"><summary>Controls</summary>
         <div class="keys" id="keys">
-          <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump</span>
+          <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump · Hold C to slide</span>
           <b>Mouse / pad</b><span>Drag or two-finger scroll to look · Click to throw</span>
-          <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump</span>
+          <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump · Hold B to slide</span>
         </div>
       </details>
       <div class="status" role="status" id="status">Downloading the game…</div>

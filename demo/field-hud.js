@@ -15,7 +15,8 @@ const crests = {
   rivergale: ['plume', '#a5e8eb'], bracken: ['mineral', '#f3ca87'],
   pandan: ['heavy', '#e1c797'], ajax: ['streamer', '#acd1db'],
 };
-const gaitNames = { Idle: 'At rest', Walk: 'Walking', Gallop: 'Running', Gallop_Jump: 'Leaping', Swim: 'Swimming', Scramble: 'Scrambling' };
+const gaitNames = { Idle:'At rest', Walk:'Walking', Trot:'Trotting', Canter:'Running', Bound:'Sprinting',
+  Gallop:'Running', Gallop_Jump:'Leaping', Leap:'Leaping', Slide:'Sliding', Swim:'Swimming', Scramble:'Scrambling' };
 
 // Paint the chart once. Row slices avoid a large startup cost when entering on touch devices.
 function surveyChart(heightAt, roofAt, ready) {

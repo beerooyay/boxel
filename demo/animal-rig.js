@@ -1,9 +1,11 @@
 import { tarnidMesh } from './tarnids.js';
 import { softenCoatNormals, fibreTexture, GUARD_HAIR, UNDERCOAT, LONG_HAIR, CORNEA, NOSE_LEATHER, PLUME_HAIR } from './tarnid-coat.js';
 // The Quaternius pack uses one skin per animal and flat-colour materials.
-const component = { 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
+const component = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const width = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
-const MAX_JOINTS = 52;
+const MAX_JOINTS = 64;
+const paletteBuffers = new WeakMap();
+const palettePrograms = new WeakSet();
 const UNIT = [1, 1, 1];
 const ORIGIN = [0, 0, 0], IDENTITY = [0, 0, 0, 1];
 
@@ -43,7 +45,19 @@ function readRig(bytes, keep) {
   const binary = 28 + length;
   function read(id) {
     const a = model.accessors[id], view = model.bufferViews[a.bufferView], Type = component[a.componentType];
-    return new Type(bytes, binary + (view.byteOffset || 0) + (a.byteOffset || 0), a.count * width[a.type]);
+    const offset = binary + (view.byteOffset || 0) + (a.byteOffset || 0);
+    const columns = width[a.type], size = columns * Type.BYTES_PER_ELEMENT;
+    const stride = view.byteStride || size;
+    let values;
+    if (stride === size) values = new Type(bytes, offset, a.count * columns);
+    else {
+      values = new Type(a.count * columns);
+      for (let i=0; i<a.count; i++)
+        values.set(new Type(bytes,offset+i*stride,columns),i*columns);
+    }
+    if (!a.normalized) return values;
+    const max = {5120:127,5121:255,5122:32767,5123:65535}[a.componentType];
+    return Float32Array.from(values, value=>Math.max(-1,value/max));
   }
   const skinned = model.nodes.find(node => node.skin !== undefined);
   const skin = model.skins[skinned.skin];
@@ -76,7 +90,11 @@ function readRig(bytes, keep) {
     clips[name] = { tracks, duration: Math.max(...tracks.map(t => t.times[t.times.length - 1])) };
   }
   for (const name of keep) if (!clips[name]) throw Error('Missing animal animation: ' + name);
-  return { model, read, rest, order, bones, clips, parts };
+  const image = index => {
+    const source=model.images[index], view=model.bufferViews[source.bufferView];
+    return new Blob([new Uint8Array(bytes,binary+(view.byteOffset||0),view.byteLength)],{type:source.mimeType});
+  };
+  return { model, read, rest, order, bones, clips, parts, image };
 }
 
 // The light sees the same gaps between guard hairs as the camera.
@@ -96,9 +114,10 @@ layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNor;
 layout(location=4) in vec4 aColour;
 layout(location=5) in vec3 aGroom;
+layout(location=6) in vec2 aUV;
 layout(location=2) in vec4 aWeights;
 layout(location=3) in uvec4 aJoints;
-uniform mat4 uBones[${MAX_JOINTS}];
+layout(std140) uniform AnimalPalette { mat4 uBones[${MAX_JOINTS}]; };
 uniform mat3 uAnimalBasis;
 uniform vec3 uAnimalOrigin;
 uniform float uAnimalScale, uAnimalWet, uAnimalWaterLevel, uNight;
@@ -106,6 +125,7 @@ out vec3 vWP, vN, vFur;
 out vec2 vWaterLight;
 out vec3 vCoatPosition;
 out vec3 vHair;
+out vec2 vUV;
 flat out float vCoat;
 void main() {
   mat4 skin = uBones[aJoints.x] * aWeights.x + uBones[aJoints.y] * aWeights.y
@@ -119,6 +139,7 @@ void main() {
   // Unbound attributes on stock animals have zero RGB. Generated tail
   // vertices carry a seamless angular projection and a root-to-tip coordinate.
   vHair=aGroom.rgb;
+  vUV=aUV;
   vN = uAnimalBasis * mat3(skin) * aNor;
   vWaterLight = vec2(0.);
   if (uNight > 0. && uMirror > 0. && uAnimalWet > 0.) {
@@ -141,12 +162,35 @@ in vec3 vWP, vN, vFur;
 in vec2 vWaterLight;
 in vec3 vCoatPosition;
 in vec3 vHair;
+in vec2 vUV;
 flat in float vCoat;
 uniform float uClip, uAnimalWet, uAnimalScale;
+uniform bool uAuthoredSkin, uSkinMapped;
+uniform sampler2D uSkinColour, uSkinNormal;
 out vec4 o;
 void main() {
   if (vWP.y < uClip) discard;
   vec3 N = normalize(vN), V = normalize(uCam-vWP);
+  if(uAuthoredSkin){
+    vec3 albedo=texture(uSkinColour,vUV).rgb;
+    if(uSkinMapped){
+      vec3 dx=dFdx(vWP), dy=dFdy(vWP);
+      vec2 sx=dFdx(vUV), sy=dFdy(vUV);
+      vec3 tangent=cross(dy,N)*sx.x+cross(N,dx)*sy.x;
+      vec3 bitangent=cross(dy,N)*sx.y+cross(N,dx)*sy.y;
+      float span=max(dot(tangent,tangent),dot(bitangent,bitangent));
+      if(span>1.e-14) {
+        vec3 map=texture(uSkinNormal,vUV).xyz*2.-1.;
+        float unit=inversesqrt(span);
+        N=normalize(mat3(tangent*unit,bitangent*unit,N)*vec3(.74*map.xy,map.z));
+      }
+    }
+    float sun=directLight(vWP);
+    vec3 rgb=pbr(albedo*mix(1.,.72,uAnimalWet),mix(.74,.54,uAnimalWet),0.,N,V,vWP,sun,0.);
+    rgb+=vec3(.14,.66,.48)*vWaterLight.y*smoothstep(0.,.055,vWaterLight.x)*uNight*uNight*.25;
+    o=vec4(tonemap(fogged(rgb,vWP)),0.);
+    return;
+  }
   vec3 pigment = vFur;
   bool plumeHair=abs(vCoat-${PLUME_HAIR})<.001;
   bool guardHair=abs(vCoat-${GUARD_HAIR})<.001 || plumeHair;
@@ -360,7 +404,7 @@ function uploadAnimal(gl, model, parts, read, contact) {
 }
 
 function uploadGeometry(gl, arrays, indices, surfaces) {
-  const attributes = [3,3,4,4,4,3];
+  const attributes = [3,3,4,4,4,3,2];
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   const buffers = [];
@@ -370,6 +414,7 @@ function uploadGeometry(gl, arrays, indices, surfaces) {
     gl.bindBuffer(target, buffer);
   }
   arrays.forEach((data, slot) => {
+    if(!data)return;
     bindBuffer(gl.ARRAY_BUFFER);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     gl.enableVertexAttribArray(slot);
@@ -377,19 +422,52 @@ function uploadGeometry(gl, arrays, indices, surfaces) {
     else gl.vertexAttribPointer(slot, attributes[slot], slot===5 ? gl.UNSIGNED_BYTE : slot===4 ? gl.UNSIGNED_SHORT : gl.FLOAT, slot>=4, 0, 0);
   });
   bindBuffer(gl.ELEMENT_ARRAY_BUFFER);
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Uint16Array.from(indices), gl.STATIC_DRAW);
+  const indexData=ArrayBuffer.isView(indices)?indices:Uint16Array.from(indices);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indexData,gl.STATIC_DRAW);
   gl.bindVertexArray(null);
   function dispose() {
     gl.deleteVertexArray(vao);
     buffers.forEach(buffer => gl.deleteBuffer(buffer));
   }
-  return { vao, count: indices.length, surfaces, dispose };
+  return { vao, count: indices.length, indexType:indexData instanceof Uint32Array?gl.UNSIGNED_INT:gl.UNSIGNED_SHORT, surfaces, dispose };
 }
 
-export async function loadAnimal(gl, shader, url, keep, contact = false, dna = null) {
+async function uploadAuthored(gl, { model, read, parts, image }) {
+  if(parts.length!==1 || parts[0].rigid>=0) throw Error('The authored Tarnid requires one skinned mesh');
+  const {primitive}=parts[0], attributes=primitive.attributes, material=model.materials[primitive.material];
+  const position=read(attributes.POSITION), positions=position.length/3;
+  const arrays=[position,read(attributes.NORMAL),read(attributes.WEIGHTS_0),Uint8Array.from(read(attributes.JOINTS_0)),
+    new Uint16Array(positions*4),null,read(attributes.TEXCOORD_0)];
+  async function texture(slot, srgb) {
+    if(!slot) return null;
+    const info=model.textures[slot.index], source=info.extensions?.EXT_texture_webp?.source??info.source;
+    const bitmap=typeof createImageBitmap==='function'?await createImageBitmap(image(source),{colorSpaceConversion:'none'}):null;
+    const tex=gl.createTexture();
+    if(bitmap){
+      gl.activeTexture(gl.TEXTURE0+21);
+      gl.bindTexture(gl.TEXTURE_2D,tex);
+      gl.texImage2D(gl.TEXTURE_2D,0,srgb?gl.SRGB8_ALPHA8:gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,bitmap);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      bitmap.close();
+    }
+    return tex;
+  }
+  const colour=await texture(material.pbrMetallicRoughness.baseColorTexture,true);
+  try {
+    const normal=await texture(material.normalTexture,false);
+    const indices=read(primitive.indices);
+    const geo=uploadGeometry(gl,arrays,indices instanceof Uint32Array?indices:Uint16Array.from(indices),[]);
+    return {...geo, colour, normal, dispose(){geo.dispose();gl.deleteTexture(colour);if(normal)gl.deleteTexture(normal);}};
+  } catch(error){gl.deleteTexture(colour);throw error;}
+}
+
+export async function loadAnimal(gl, shader, url, keep, contact = false, dna = null, authored = false) {
   const response = await fetch(url);
   if (!response.ok) throw Error('Could not load ' + url);
-  const { model, read, rest, order, bones, clips, parts } = readRig(await response.arrayBuffer(), keep);
+  const decoded=readRig(await response.arrayBuffer(),keep);
+  const { model, read, rest, order, bones, clips, parts } = decoded;
   let geometry, jawHinge;
   if (dna) {
     const jawJoint=bones.length;
@@ -400,11 +478,11 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
     jawHinge=mesh.jawHinge;
     const [positions,,weights,joints]=arrays;
     geometry=uploadGeometry(gl,arrays,indices,[contactMesh(positions,joints,weights,contactIndices)]);
-  } else geometry=uploadAnimal(gl,model,parts,read,contact);
-  const {vao,count,surfaces,dispose}=geometry;
+  } else geometry=authored?await uploadAuthored(gl,decoded):uploadAnimal(gl,model,parts,read,contact);
+  const {vao,count,indexType,surfaces,dispose}=geometry;
   const fibres=fibreTexture(gl);
   const world = rest.map(() => new Float32Array(16)), local = new Float32Array(16);
-  const matrices = new Float32Array(bones.length * 16);
+  const matrices = new Float32Array(MAX_JOINTS * 16);
   const skinMatrices = bones.map((_, i) => matrices.subarray(i*16, (i+1)*16));
 
   function sample(pose, clip, time) {
@@ -438,13 +516,35 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY,fibres);
     gl.uniform1i(target.u('uFibreAtlas'),4);
-    gl.uniformMatrix4fv(target.u('uBones[0]'), false, matrices);
+    if(!paletteBuffers.has(gl)){
+      const buffer=gl.createBuffer();
+      gl.bindBuffer(gl.UNIFORM_BUFFER,buffer);
+      gl.bufferData(gl.UNIFORM_BUFFER,matrices.byteLength,gl.DYNAMIC_DRAW);
+      paletteBuffers.set(gl,buffer);
+    }
+    const palette=paletteBuffers.get(gl);
+    if(!palettePrograms.has(target)){
+      const slot=gl.getUniformBlockIndex(target,'AnimalPalette');
+      if(slot!==gl.INVALID_INDEX)gl.uniformBlockBinding(target,slot,0);
+      palettePrograms.add(target);
+    }
+    gl.bindBuffer(gl.UNIFORM_BUFFER,palette);
+    gl.bufferSubData(gl.UNIFORM_BUFFER,0,matrices.subarray(0,bones.length*16));
+    gl.bindBufferBase(gl.UNIFORM_BUFFER,0,palette);
+    gl.uniform1i(target.u('uAuthoredSkin'),Number(authored));
+    gl.uniform1i(target.u('uSkinMapped'),Number(!!geometry.normal));
+    // Give each sampler type its own unit even for untextured wildlife.
+    gl.uniform1i(target.u('uSkinColour'),21); gl.uniform1i(target.u('uSkinNormal'),22);
+    if(authored){
+      gl.activeTexture(gl.TEXTURE0+21);gl.bindTexture(gl.TEXTURE_2D,geometry.colour);
+      gl.activeTexture(gl.TEXTURE0+22);gl.bindTexture(gl.TEXTURE_2D,geometry.normal);
+    }
     gl.uniformMatrix3fv(target.u('uAnimalBasis'), false, basis);
     gl.uniform3fv(target.u('uAnimalOrigin'), origin);
     gl.uniform1f(target.u('uAnimalScale'), scale);
     gl.uniform1f(target.u('uAnimalWet'), wet);
     gl.bindVertexArray(vao);
-    gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
+    gl.drawElements(gl.TRIANGLES, count, indexType, 0);
   }
   return { rest, clips, sample, apply, draw, dispose, skinMatrices, surfaces, world, jawHinge,
     boneNames: bones.map(bone => model.nodes[bone.index].name),

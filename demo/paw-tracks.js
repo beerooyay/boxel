@@ -51,7 +51,9 @@ export function createPawTracks(gl, program, heightAt) {
     void main(){
       if(vHeight<uClip) discard;
       vec2 p=vPad; float d;
-      if(vToes<.5){
+      if(vToes<-.5){
+        d=oval(p,vec2(.76,.95));
+      }else if(vToes<.5){
         // Hoof wall enclosing a triangular frog.
         float wall=oval(p,vec2(.76,.90));
         d=max(wall,-oval(p-vec2(0.,-.15),vec2(.48,.60)));
@@ -78,7 +80,7 @@ export function createPawTracks(gl, program, heightAt) {
       float lip=1.-smoothstep(.0,.45+aa,abs(d-.30));
       // Millimetres of compressed soil. Recover the relief slope in world
       // coordinates so the lit inner wall follows the sun as the camera turns.
-      float h=vPress*(-.0045*bowl+.0008*lip);
+      float h=vPress*(vToes<-.5?(-.018*bowl+.0025*lip):(-.0045*bowl+.0008*lip));
       vec2 dx=dFdx(vXZ),dy=dFdy(vXZ);
       float det=dx.x*dy.y-dx.y*dy.x;
       vec2 slope=vec2(0.);
@@ -100,12 +102,12 @@ export function createPawTracks(gl, program, heightAt) {
   gl.bindVertexArray(null);
   const patch=new Float32Array(vertices*stride), recent=new Array(capacity);
   let next=0, size=0;
-  function add(x,z,yaw,radius,toes,strength,material,thumb=0){
+  function add(x,z,yaw,radius,toes,strength,material,thumb=0,length=radius){
     let k=0; const sin=Math.sin(yaw), cos=Math.cos(yaw);
     for(let v=-1;v<1;v++) for(let u=-1;u<1;u++){
       for(const [du,dv] of [[0,0],[1,0],[0,1],[1,0],[1,1],[0,1]]){
         const side=u+du, forward=v+dv;
-        const px=x+radius*(cos*side+sin*forward), pz=z+radius*(sin*side-cos*forward);
+        const px=x+radius*cos*side+length*sin*forward, pz=z+radius*sin*side-length*cos*forward;
         patch[k++]=px; patch[k++]=heightAt(px,pz)+.0018; patch[k++]=pz;
         patch[k++]=side; patch[k++]=forward; patch[k++]=toes; patch[k++]=strength; patch[k++]=thumb;
       }
