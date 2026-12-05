@@ -4308,7 +4308,7 @@ function updateFox(dt, ground, distance, alongBody, running) {
   const stride = Math.max(distance, Math.abs(foxPose.turn)*0.33) * (reverse ? -1 : 1);
   const phase = player.grounded || player.swimming ? -1 : Math.min(0.94, 0.24 + 0.70*player.flight/(player.flightDuration ?? jumpDuration));
   const grade = player.grounded ? Math.max(-1, Math.min(1, (front-rear)/(2*span))) * sm(0.1,0.6,distance/dt) : 0;
-  fox?.advance(dt,stride,running && (!!fox?.jump || distance/dt>2),foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride);
+  fox?.advance(dt,stride,running && (!!fox?.jump || distance/dt>2),foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride,distance/dt);
 }
 
 const CHASE_FOV = 1.04;
@@ -4551,16 +4551,17 @@ function stepPlayer(dt) {
   }
   let speedLimit = usingSlide ? 0 : steerFox(foxPose,mx,mz,moveYaw,run,dt,!player.grounded&&!player.swimming);
   if (!run && fox?.walkSpeed && !player.swimming) speedLimit *= fox.walkSpeed/1.9;
+  if (run && fox?.runSpeed && !player.swimming) speedLimit *= fox.runSpeed/4.2;
   if (fox?.walk) {
-    const eligible=thirdPerson && !run && player.grounded && !usingSlide && !player.scrambling && !fox.jump.pending;
-    speedLimit=fox.walk.speed(dt,speedLimit,eligible,Math.hypot(player.vx,player.vz));
-    if (fox.jump.crouching) speedLimit=0;
+    const eligible=thirdPerson && player.grounded && !player.swimming && !usingSlide && !player.scrambling && !fox.jump?.pending;
+    speedLimit=fox.walk.speed(dt,speedLimit,eligible,Math.hypot(player.vx,player.vz),len>.05);
   }
+  if (fox?.jump?.crouching) speedLimit=0;
   const waterDrag = player.swimming ? 0.69 : 1 - 0.40 * sm(0.02, draft + 0.08, depth);
   const pace = speedLimit * waterDrag;
   let vx = Math.sin(foxPose.yaw)*pace, vz = -Math.cos(foxPose.yaw)*pace;
   if (!thirdPerson || !fox) {
-    const moveSpeed = run ? 4.2 : player.swimming ? 1.9 : fox?.walkSpeed ?? 1.9;
+    const moveSpeed = run ? fox?.runSpeed ?? 4.2 : player.swimming ? 1.9 : fox?.walkSpeed ?? 1.9;
     const scale = (fox?.jump?.crouching ? 0 : moveSpeed)*waterDrag / Math.max(1, len);
     const sy = Math.sin(moveYaw), cy = Math.cos(moveYaw);
     vx = (sy*mz+cy*mx)*scale; vz = (-cy*mz+sy*mx)*scale;

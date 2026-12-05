@@ -5,7 +5,7 @@ const launches = {
   Gallop_Leap: { takeoff: .7755, land: 1.1955, heightRatio: 1 }
 };
 
-export const avenClips = ['Walk_Start','Walk_Stop','Walk_To_Trot','Trot_To_Walk',
+export const avenClips = ['Walk_Start','Walk_Stop',
   'Jump_Start','Jump_Hold',...Object.keys(launches)];
 
 // Input owns anticipation. Collision owns travel and the instant the first
@@ -61,39 +61,4 @@ export function avenJump(clips) {
   }
   return {begin,step,sample,reset(){stage='';},get pending(){return !!stage && stage !== 'land';},
     get crouching(){return stage === 'crouch' || stage === 'hold' || (stage === 'push' && pose.clip !== 'Gallop_Leap');}};
-}
-
-// Walk_Start and Walk_Stop scale the stride with this same minimum-jerk
-// curve in gaits_anim.py. Use that clock for both input travel and the paws.
-export function avenWalk(stride) {
-  const ramp = { clip: '', phase: 0 };
-  let commanded = false, lastSpeed = 0;
-  function reset() {
-    commanded = false;
-    ramp.clip = '';
-    ramp.phase = 0;
-    lastSpeed = 0;
-  }
-  function speed(dt, target, eligible, currentSpeed) {
-    if (!eligible || target < 0) {
-      reset();
-      return target;
-    }
-    const moving = target > .02;
-    if (moving !== commanded) {
-      if (!moving || currentSpeed < .16 || ramp.clip === 'Walk_Stop') {
-        ramp.phase = ramp.clip ? 1-ramp.phase : 0;
-        ramp.clip = moving ? 'Walk_Start' : 'Walk_Stop';
-      }
-      commanded = moving;
-    }
-    if (moving) lastSpeed = target;
-    if (!ramp.clip) return target;
-    ramp.phase = Math.min(1, ramp.phase + dt * Math.max(.55, lastSpeed/stride));
-    const t = ramp.phase, weight = t*t*t*(10+t*(-15+6*t));
-    const value = lastSpeed * (moving ? weight : 1-weight);
-    if (t === 1) ramp.clip = '';
-    return value;
-  }
-  return {ramp,speed,reset};
 }

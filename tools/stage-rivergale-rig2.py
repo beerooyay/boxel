@@ -314,9 +314,10 @@ def profile(rig, old):
     # Rig 2 sits on the ground (floor 0); the waterline is measured from the
     # mesh origin, so fold the old origin offset in to keep the same draft.
     return {**old, 'floor': 0.0, 'waterline': round(old['waterline'] - old['floor'], 5), 'crouch': .26, 'takeoff': round(.52/T, 4), 'touchdown': round(.94/T, 4),
-            # Retain the input speeds at which Aven changes gait. Distance per
-            # cycle above controls the playback cadence for the longer steps.
-            'gaits': {'trot': .95, 'canter': 1.68, 'bound': 2.5},
+            # Keep a response band above normal walking, then follow speed
+            # through the running gaits. Playback consumes distance per cycle.
+            'walkSpeed': 1.25,
+            'gaits': {'trot': 1.39, 'canter': 1.95, 'bound': 2.85},
             # The baked clips already carry their own spine, neck and chest
             # cadence, so the controller's per-step sway would double it.
             'sway': 0,

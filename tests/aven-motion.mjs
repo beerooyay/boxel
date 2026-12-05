@@ -34,7 +34,7 @@ test('Aven drives the start and stop steps from the same speed ramp as ground tr
 
 test('Aven reaches farther and rolls through a stable support interval at walk and trot', async t=>{
   const a=await actor(t), frames=120;
-  for(const [clip,speed,cycle,minForeSweep] of [['Walk', a.walkSpeed,1.04,.74],['Trot',1.4,1.44,.80]]){
+  for(const [clip,speed,cycle,minForeSweep] of [['Walk', a.walkSpeed,1.04,.74],['Trot',1.57,1.44,.80]]){
     const dt=cycle/(speed*frames), distance=speed*dt;
     // Advance through the start or gait morph before measuring two full cycles.
     for(let i=0;i<5*frames;i++) a.advance(dt,distance,true,0,-1,false,false,0);
@@ -67,11 +67,10 @@ test('Aven reaches farther and rolls through a stable support interval at walk a
 
 test('Aven changes footfall sequence, bounds at full speed and keeps ground penetration within a pad',async t=>{
   const a=await actor(t);
-  for(const [speed,final,morph] of [[.7,'Walk'],[1.3,'Trot','Walk_To_Trot'],[.8,'Walk','Trot_To_Walk'],[1.95,'Canter'],[4.2,'Bound']]){
-    const seen=new Set(), high=[0,0,0,0], low=[1,1,1,1];
+  for(const [speed,final] of [[.7,'Walk'],[1.6,'Trot'],[.8,'Walk'],[2.2,'Canter'],[4.2,'Bound']]){
+    const high=[0,0,0,0], low=[1,1,1,1];
     for(let i=0;i<280;i++){
       a.advance(1/60,speed/60,true,0,-1,false,false,0);
-      seen.add(a.clip);
       if(i>170){
         const {paws}=a.sampleGroundShadow(0,0,0,basis);
         for(let j=0;j<4;j++){
@@ -80,7 +79,6 @@ test('Aven changes footfall sequence, bounds at full speed and keeps ground pene
         }
       }
     }
-    if(morph)assert.ok(seen.has(morph));
     assert.equal(a.clip,final);
     for(let i=0;i<4;i++){
       assert.ok(low[i]>=-.0041 && low[i]<.015,final+' sole contacts');
@@ -91,6 +89,32 @@ test('Aven changes footfall sequence, bounds at full speed and keeps ground pene
   assert.equal(a.gait,'Slide');
   a.advance(1/60,.02,true,0,-1,true,false,.25);
   assert.equal(a.clip,'Swim');
+});
+
+test('Aven leaves idle, changes speed and brakes through moving gaits',async t=>{
+  const a=await actor(t),dt=1/60;
+  let speed=0;
+  const run=(target,seconds,turning=0)=>{
+    const gaits=new Set();
+    for(let i=0;i<seconds/dt;i++){
+      const next=a.walk.speed(dt,target,true,speed);
+      // Start/stop curves and running acceleration all keep the movement speed continuous.
+      assert.ok(Math.abs(next-speed)<.16,`speed changed from ${speed} to ${next}`);
+      speed=next;
+      a.advance(dt,dt*speed,target>2,turning,-1,false,false,0);
+      gaits.add(a.clip);
+    }
+    return [...gaits];
+  };
+  assert.deepEqual(run(4.2,2),['Walk_Start','Walk','Trot','Canter','Bound']);
+  assert.deepEqual(run(4.2,1,.3),['Bound']);
+  assert.deepEqual(run(a.walkSpeed,1.5),['Bound','Canter','Trot','Walk']);
+  assert.deepEqual(run(a.walkSpeed,1,-.32),['Walk']);
+  assert.deepEqual(run(4.2,1.3),['Walk','Trot','Canter','Bound']);
+  const stop=run(0,2);
+  assert.equal(stop[0],'Bound');
+  assert.ok(stop.includes('Walk_Stop'));
+  assert.equal(stop.at(-1),'Idle');
 });
 
 test('release launches the collision body once, and landing owns the end of the airborne pose',async t=>{

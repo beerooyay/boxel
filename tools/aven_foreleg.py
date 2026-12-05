@@ -65,7 +65,7 @@ def apply_foreleg(clip, phase, positions, rotations, names):
         # The hock and knuckles follow the animal's forward plane. Projecting
         # in 3D keeps the motion continuous as the shaft passes through vertical
         # and the paw folds back behind the ankle.
-        heading = trunk_heading + sign*np.deg2rad(5)
+        heading = trunk_heading + sign*np.deg2rad(2.5)
         track = np.column_stack((np.sin(heading), np.zeros_like(heading), np.cos(heading)))
         shaft = positions[:, toes] - positions[:, hock]
         depth = np.sum(shaft * track, axis=1)
@@ -80,12 +80,14 @@ def apply_foreleg(clip, phase, positions, rotations, names):
         positions[:, toes] = positions[:, hock] + aligned
         rotations[:, hock] = swing(shaft, aligned) @ rotations[:, hock]
 
-        # The scanned outside edge has a different local direction on each
-        # paw. Guide that edge directly so straightening the metatarsus does
-        # not twist the toes inward or make the airborne foot fan sideways.
+        # Set the heading of the complete pad. The scan's heel-to-digit line
+        # flares farther than its outside toe, especially on the right.
+        # Rotate at the knuckle and keep the sole's pitch and roll intact.
         pinky_axis = [.40449, .89231, .20042] if side == 'l' else [-.40334, .85933, .31443]
         pinky = rotations[:, toes] @ pinky_axis
-        toe_turn = Rotation.from_euler('y', heading - np.arctan2(pinky[:, 0], pinky[:, 2]))
+        pad_offset = 7.5 if side == 'l' else 11.5
+        pad_heading = heading - sign*np.deg2rad(pad_offset)
+        toe_turn = Rotation.from_euler('y', pad_heading - np.arctan2(pinky[:, 0], pinky[:, 2]))
         rotations[:, toes] = toe_turn.as_matrix() @ rotations[:, toes]
 
 

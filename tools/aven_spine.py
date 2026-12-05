@@ -3,6 +3,19 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 
+def neck_reach_weight(clip, phase):
+    # These are the same stride envelopes used by the authored start/stop.
+    if clip in ('Walk_Start', 'Walk_Stop'):
+        t = phase if clip == 'Walk_Start' else 1 - phase
+        return t**3 * (10 + t * (-15 + 6*t))
+    if clip == 'Gallop_Leap':
+        # Return to the bounding carriage at the two seam poses. The leap
+        # owns the poll, gaze and chest from the push through the catch.
+        t = np.maximum((.51 - phase) / .12, (phase - .79) / .12).clip(0., 1.)
+        return t*t*(3 - 2*t)
+    return 1.
+
+
 def apply_spine(clip, phase, rotations, names, rest_rotations, authored_world):
     """Adjust local rotations before the legs are re-solved against their paw targets."""
     def relative_rotation(name):
@@ -44,12 +57,17 @@ def apply_spine(clip, phase, rotations, names, rest_rotations, authored_world):
         for name, amount in (('spine_02', -.26), ('spine_03', -.18), ('neck_01', -.10), ('head', .54)):
             sagittal, lateral = offsets[name]
             offsets[name] = (sagittal + amount * crest, lateral)
-    weight = 1.
-    if clip == 'Gallop_Leap':
-        # Normalised contact markers in this clip are .51 and .79. Let its
-        # dedicated push, flight and catch own those frames.
-        edge = np.maximum((.51 - phase) / .12, (phase - .79) / .12).clip(0., 1.)
-        weight = edge * edge * (3. - 2. * edge)
+    weight = neck_reach_weight(clip, phase)
+    # The authored walk oscillates around the upright bind/idle position.
+    # Pitch down at the base and through the middle; release at the poll so
+    # the muzzle still looks down the trail. The two responses to foreleg
+    # loading stay out of phase and carry through to the upper neck.
+    for name, reach_angle, lag in (('neck_01', -11., .35 * reach),
+                                   ('neck_02', -5., .40 * follow),
+                                   ('neck_03', 2., -.28 * reach),
+                                   ('head', 10., -.22 * follow)):
+        sagittal, lateral = offsets[name]
+        offsets[name] = (sagittal + np.radians(reach_angle) + lag, lateral)
     for name, (sagittal, lateral) in offsets.items():
         index = names.index(name)
         angles = np.zeros((len(phase), 3))
@@ -62,5 +80,5 @@ def apply_spine(clip, phase, rotations, names, rest_rotations, authored_world):
         chest, neck_base = names.index('spine_04'), names.index('neck_01')
         bank = np.arcsin(np.clip(authored_world[:, chest, 1, 0], -1., 1.))
         forward_local = authored_world[:, neck_base, 2, :]
-        counter = Rotation.from_rotvec(forward_local * (.18 * bank[:, None]))
+        counter = Rotation.from_rotvec(forward_local * (.18 * bank * weight)[:, None])
         rotations[:, neck_base] = rotations[:, neck_base] @ counter.as_matrix()

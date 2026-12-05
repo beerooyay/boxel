@@ -21,7 +21,7 @@ async function sampleAven(t, clips, inspectMesh) {
 }
 
 test("Aven flexes through the back and neck while the skull stays level through each step",async t=>{
-  const sample=await sampleAven(t,['Walk','Trot']);
+  const sample=await sampleAven(t,['Idle','Walk','Trot']);
   const slope=(a,b)=>Math.atan2(b[13]-a[13],b[14]-a[14])*180/Math.PI;
   const span=a=>Math.max(...a)-Math.min(...a);
   for(const clip of ['Walk','Trot']){
@@ -37,10 +37,13 @@ test("Aven flexes through the back and neck while the skull stays level through 
     }
     assert.ok(span(back)>6 && span(back)<13,clip+' back flexion');
     assert.ok(span(neck)>11 && span(neck)<17,clip+' neck excursion');
-    assert.ok(Math.max(...neck)<(clip==='Walk'?67.2:68.1),clip+' upper neck crest');
-    assert.ok(Math.max(...skullRoll)<4,clip+' head bank');
-    assert.ok(span(skull)<9,clip+' gaze stability');
+    assert.ok(Math.max(...neck)<57,clip+' upper neck crest');
+    assert.ok(neck.reduce((a,b)=>a+b)/neck.length<51,clip+' averages a forward reach');
+    assert.ok(Math.max(...skullRoll)<4.25,clip+' head bank');
+    assert.ok(span(skull)<10,clip+' gaze stability');
   }
+  const stand=sample('Idle',0);
+  assert.ok(slope(stand('neck_01'),stand('head'))>60,'upright standing carriage');
 });
 
 test("Aven's back and neck join the authored walk and trot transitions without a pose jump",async t=>{
@@ -141,6 +144,45 @@ test("Aven's outer digits track forward on all four loaded paws",async t=>{
       assert.ok(Math.abs(average)<9,clip+' outside edge, paw '+paw.id+' angle '+average);
     }
     assert.ok(Math.abs(foreAngles[0]-foreAngles[1])<1.5,clip+' left and right outer front digits '+foreAngles);
+  }
+});
+
+test("Aven's hind pads align from heel to the middle of the toe row",async t=>{
+  const axes=[];
+  const sample=await sampleAven(t,['Idle','Walk','Bound'],([positions,,weights,joints],palette)=>{
+    for(const side of [1,-1]) {
+      const bands=[[],[]];
+      for(let i=0;i<positions.length/3;i++) {
+        const [x,y,z]=positions.subarray(3*i,3*i+3);
+        if(x*side<.1)continue;
+        if(y<.12 && z>=-.56 && z<-.525)bands[0].push(i);
+        if(y<.08 && z>=-.43 && z<-.39)bands[1].push(i);
+      }
+      const centre=band=>{
+        assert.ok(band.length>20);
+        let x=0,z=0;
+        for(const i of band) {
+          const [vx,vy,vz]=positions.subarray(3*i,3*i+3);
+          for(let j=4*i;j<4*i+4;j++) {
+            const m=palette[joints[j]], w=weights[j];
+            x+=w*(m[0]*vx+m[4]*vy+m[8]*vz+m[12]);
+            z+=w*(m[2]*vx+m[6]*vy+m[10]*vz+m[14]);
+          }
+        }
+        return [x/band.length,z/band.length];
+      };
+      axes.push(()=>{
+        const [heel,digits]=bands.map(centre);
+        return side*Math.atan2(digits[0]-heel[0],digits[1]-heel[1])*180/Math.PI;
+      });
+    }
+  });
+  for(const [clip,phases] of [['Idle',[0,0]],['Walk',[.2,.7]],['Bound',[.08,.2]]]) {
+    for(const [side,phase] of phases.entries()) {
+      sample(clip,phase);
+      const heading=axes[side]();
+      assert.ok(Math.abs(heading)<8,clip+' hind pad heading '+heading);
+    }
   }
 });
 

@@ -12,7 +12,7 @@ def align_outer_toes(points):
     p = np.asarray(points, dtype=np.float64)
     out = p.copy()
     lateral, y, z = np.abs(p[:, 0]), p[:, 1], p[:, 2]
-    for x0, z0, heading, inward in ((.225, .400, 24, 19), (.322, -.500, 45, 24)):
+    for x0, z0, heading, inward in ((.225, .400, 24, 19), (.322, -.500, 45, 15)):
         # The scan's outer toe and its neighbouring toe diverge from the pad.
         # Distance across that ray isolates the outer digit through the web.
         angle = np.deg2rad(heading)
