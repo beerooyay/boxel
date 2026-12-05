@@ -30,6 +30,16 @@ def align_outer_toes(points):
         sine, cosine = np.sin(turn), np.cos(turn)
         out[:, 0] += np.sign(p[:, 0]) * ((cosine-1)*dx + sine*dz)
         out[:, 2] += -sine*dx + (cosine-1)*dz
+        if z0 > 0:
+            # The right pinky's shaft flares farther than the left in the scan.
+            # Turn it at its own knuckle. Taper across its web and at the claw.
+            shaft = amount * (p[:, 0] < 0) * smooth(-.065, -.018, across)
+            shaft *= 1 - .95*smooth(.485, .510, out[:, 2])
+            turn = -np.deg2rad(8.8)*shaft
+            sine, cosine = np.sin(turn), np.cos(turn)
+            dx, dz = -out[:, 0] - .250, out[:, 2] - .450
+            out[:, 0] -= (cosine-1)*dx + sine*dz
+            out[:, 2] += -sine*dx + (cosine-1)*dz
     # Preserve the volume of the forepad behind the steered outer digit.
     # Its outside edge is steeper on the right side of this scan.
     pad = smooth(.227, .244, lateral) * (1-smooth(.268, .296, lateral))

@@ -121,21 +121,26 @@ test("Aven's outer digits track forward on all four loaded paws",async t=>{
   const sample=await sampleAven(t,['Walk','Trot'],(mesh,palette)=>{
     for(const paw of paws) paw.edge=paw.depths.map(z=>outsidePawEdge(mesh,palette,paw.sign,z));
   });
-  for(const clip of ['Walk','Trot']) for(const paw of paws){
-    const gait=profiles.clips[clip], angles=[];
-    for(const contact of [.25,.40,.55,.70]){
-      const bone=sample(clip,(1-gait.phase[paw.id]+contact*gait.duty[paw.id])%1);
-      const [a,b]=paw.edge.map(point=>point());
-      angles.push(paw.sign*Math.atan2(b[0]-a[0],b[1]-a[1])*180/Math.PI);
-      // The metatarsus rolls onto the toes during the last part of stance.
-      if(paw.id%2===0 && contact<=.55){
-        const hock=bone('foot_'+paw.side),toe=bone('toes_'+paw.side);
-        const track=paw.sign*Math.atan2(toe[12]-hock[12],toe[14]-hock[14])*180/Math.PI;
-        assert.ok(track>24 && track<37,clip+' hock-to-toe heading '+track);
+  for(const clip of ['Walk','Trot']){
+    const foreAngles=[];
+    for(const paw of paws){
+      const gait=profiles.clips[clip], angles=[];
+      for(const contact of [.25,.40,.55,.70]){
+        const bone=sample(clip,(1-gait.phase[paw.id]+contact*gait.duty[paw.id])%1);
+        const [a,b]=paw.edge.map(point=>point());
+        angles.push(paw.sign*Math.atan2(b[0]-a[0],b[1]-a[1])*180/Math.PI);
+        // The metatarsus rolls onto the toes during the last part of stance.
+        if(paw.id%2===0 && contact<=.55){
+          const hock=bone('foot_'+paw.side),toe=bone('toes_'+paw.side);
+          const track=paw.sign*Math.atan2(toe[12]-hock[12],toe[14]-hock[14])*180/Math.PI;
+          assert.ok(Math.abs(track)<9,clip+' hock-to-toe heading '+track);
+        }
       }
+      const average=angles.reduce((a,b)=>a+b,0)/angles.length;
+      if(paw.id%2===1)foreAngles.push(average);
+      assert.ok(Math.abs(average)<9,clip+' outside edge, paw '+paw.id+' angle '+average);
     }
-    const average=angles.reduce((a,b)=>a+b,0)/angles.length;
-    assert.ok(Math.abs(average)<16,clip+' outside edge, paw '+paw.id+' angle '+average);
+    assert.ok(Math.abs(foreAngles[0]-foreAngles[1])<1.5,clip+' left and right outer front digits '+foreAngles);
   }
 });
 
@@ -179,4 +184,34 @@ test('the inner forearm follows the leg clear of the pale chest fur',async t=>{
     samples[Number(x>0)]++;
   }
   assert.ok(samples.every(count=>count>100),'both elbows were sampled');
+});
+
+
+test('Aven brings the hind hocks forward at touchdown and tracks the spine through flight',async t=>{
+  // Each leg has its own touchdown on the galloping lead. Jump timings are
+  // the hind contacts, following the first forepaw landing.
+  const cases=[
+    ['Walk',[0,.5],.117], ['Bound',[0,.12],.060],
+    ['Leap',[.8,.8],-.16], ['Jump_Launch',[.73,.73],-.16],
+    ['Jump_Launch_Far',[.73,.73],-.14], ['Gallop_Leap',[1],.074]
+  ];
+  const sample=await sampleAven(t,cases.map(([clip])=>clip));
+  for(const [clip,contacts,minReach] of cases){
+    for(const [index,contact] of contacts.entries()){
+      const side=index===0?'l':'r', bone=sample(clip,contact);
+      const reach=bone('foot_'+side)[14]-bone('thigh_'+side)[14];
+      assert.ok(reach>minReach,clip+' '+side+' hind hock reach '+reach);
+    }
+    for(let frame=0;frame<=90;frame++){
+      const bone=sample(clip,frame/90),back=bone('spine_01'),chest=bone('spine_04');
+      const heading=Math.atan2(chest[12]-back[12],chest[14]-back[14]);
+      for(const side of ['l','r']){
+        const hock=bone('foot_'+side),knuckle=bone('toes_'+side);
+        // A tucked foot can point behind him or downward. The distance out of
+        // the travel plane stays meaningful even as its horizontal reach vanishes.
+        const across=(knuckle[12]-hock[12])*Math.cos(heading)-(knuckle[14]-hock[14])*Math.sin(heading);
+        assert.ok(Math.abs(across)<.025,clip+' '+side+' hock-to-knuckle lateral excursion '+across);
+      }
+    }
+  }
 });

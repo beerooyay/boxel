@@ -77,7 +77,30 @@ def world_pose(local_p, local_r, order, parents):
     return p, r
 
 
-def change_limb(p, r, src_p, src_r, rest_p, names, side, fore, gain):
+def hind_recovery(target, toe, toe_rotation, time, loop):
+    """Round the free hock's recovery arc while leaving each load-bearing sole in place."""
+    # The outer part of the toe remains in contact after the hock starts to
+    # rise. Measure the end of the digit rather than using hock height as lift.
+    tip_height = toe[:, 1] + .09 * toe_rotation[:, 1, 1]
+    # Keep the first 2 cm of toe clearance intact, including the light
+    # grazing contact where the bound joins its running leap.
+    airborne = smooth((tip_height - .060) / .065)
+    if not np.any(airborne):
+        return
+    # Average at time offsets, not adjacent keys: carried clips have uneven
+    # sample intervals. Symmetric weights keep the apex and touchdown on time.
+    delta = np.zeros_like(target[:, 1:])
+    for offset, weight in ((1/30, .24), (2/30, .125), (3/30, .035)):
+        for direction in (-1, 1):
+            t = time + direction * offset
+            if loop:
+                t %= time[-1]
+            for col in (1, 2):
+                delta[:, col-1] += weight * (np.interp(t, time, target[:, col]) - target[:, col])
+    target[:, 1:] += airborne[:, None] * delta
+
+
+def change_limb(p, r, src_p, src_r, rest_p, names, side, fore, gain, time=None, loop=False):
     """Solve the two long bones, preserving the authored hinge plane and distal pose."""
     socket, hinge, ankle, toe = [names.index(f'{bone}_{side}') for bone in
         (('upperarm','lowerarm','hand','fingers') if fore else ('thigh','calf','foot','toes'))]
@@ -96,6 +119,12 @@ def change_limb(p, r, src_p, src_r, rest_p, names, side, fore, gain):
         p[:, blade, 2] += .58*dz
         r[:, blade] = roll @ r[:, blade]
         p[:, socket] = p[:, blade] + transform(roll, arm)
+    else:
+        # Move the complete planted track forward, including the stance a
+        # jump departs from and returns to. A constant offset does not slide
+        # a loaded sole or shorten the distance covered by a walking cycle.
+        target[:, 2] += .043
+        hind_recovery(target, src_p[:, toe], src_r[:, toe], time, loop)
 
     base = p[:, socket]
     upper = src_p[:, hinge] - src_p[:, socket]
@@ -178,13 +207,16 @@ def retarget(rig, apply_spine, apply_foreleg):
         phase = sample_times.astype(float)/duration
         gain = extra_reach(clip, phase, duration)
         adjusted = local_r.copy()
-        if np.any(gain):
+        moving = np.any(gain)
+        if moving:
             apply_spine(clip, phase, adjusted, names, rest_r, before_r)
         p, r = world_pose(local_p, adjusted, order, parents)
-        if np.any(gain):
-            for side in 'lr':
-                for fore in (False, True):
-                    change_limb(p,r,before_p,before_r,world_rest[0],names,side,fore,gain)
+        for side in 'lr':
+            if clip not in ('Swim', 'Upright', 'UprightIdle'):
+                change_limb(p, r, before_p, before_r, world_rest[0], names, side, False,
+                            gain, sample_times, loop=clip in STRIDES)
+            if moving:
+                change_limb(p, r, before_p, before_r, world_rest[0], names, side, True, gain)
         apply_foreleg(clip, phase, p, r, names)
         if np.array_equal(p,before_p) and np.array_equal(r,before_r):
             continue

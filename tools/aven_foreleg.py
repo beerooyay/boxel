@@ -1,4 +1,4 @@
-"""Set Aven's elbow clearance and forepaw heading in glTF model space."""
+"""Set Aven's elbow clearance and the direction of his paws in glTF model space."""
 import numpy as np
 from scipy.spatial.transform import Rotation
 
@@ -10,6 +10,9 @@ def apply_foreleg(clip, phase, positions, rotations, names):
     # Swimming and upright poses use the forearms as paddles or raised hands.
     if clip in ('Swim', 'Upright', 'UprightIdle'):
         return
+
+    trunk = positions[:, names.index('spine_04')] - positions[:, names.index('spine_01')]
+    trunk_heading = np.arctan2(trunk[:, 0], trunk[:, 2])
 
     for side, sign in [('l', 1), ('r', -1)]:
         upper, lower, hand, fingers = [
@@ -58,17 +61,32 @@ def apply_foreleg(clip, phase, positions, rotations, names):
         # The shared bake rebuilds the half-influence wrist and knuckle
         # from these final distal poses, preserving the original hinge rule.
 
-        # Steer the hind metatarsus and its toes together about the hock.
-        # The hip, stifle and hock centres keep the loaded track from the IK.
         hock, toes = [names.index(f'{bone}_{side}') for bone in ('foot', 'toes')]
-        forward = rotations[:, toes, :, 1]
-        hind_heading = np.arctan2(sign * forward[:, 0], forward[:, 2])
-        steer = np.clip(np.deg2rad(27) - hind_heading, -np.deg2rad(14),
-                        np.deg2rad(21) if clip == 'Canter' else 0)
-        turn = Rotation.from_euler('y', sign * steer * np.clip(forward[:, 2] / .4, 0, 1))
-        positions[:, toes] = positions[:, hock] + turn.apply(positions[:, toes] - positions[:, hock])
-        for bone in (hock, toes):
-            rotations[:, bone] = turn.as_matrix() @ rotations[:, bone]
+        # The hock and knuckles follow the animal's forward plane. Projecting
+        # in 3D keeps the motion continuous as the shaft passes through vertical
+        # and the paw folds back behind the ankle.
+        heading = trunk_heading + sign*np.deg2rad(5)
+        track = np.column_stack((np.sin(heading), np.zeros_like(heading), np.cos(heading)))
+        shaft = positions[:, toes] - positions[:, hock]
+        depth = np.sum(shaft * track, axis=1)
+        lateral = shaft[:, 0]*track[:, 2] - shaft[:, 2]*track[:, 0]
+        # Carry the sideways sweep into fore/aft flexion, retaining the
+        # authored clearance. Ease through the five-centimetre zone around a
+        # vertical metatarsus so the hock can roll over the knuckle smoothly.
+        sweep = depth * np.sqrt(1 + lateral**2 / (depth**2 + .05**2))
+        aligned = track * sweep[:, None]
+        aligned[:, 1] = shaft[:, 1]
+        aligned = unit(aligned) * np.linalg.norm(shaft, axis=1, keepdims=True)
+        positions[:, toes] = positions[:, hock] + aligned
+        rotations[:, hock] = swing(shaft, aligned) @ rotations[:, hock]
+
+        # The scanned outside edge has a different local direction on each
+        # paw. Guide that edge directly so straightening the metatarsus does
+        # not twist the toes inward or make the airborne foot fan sideways.
+        pinky_axis = [.40449, .89231, .20042] if side == 'l' else [-.40334, .85933, .31443]
+        pinky = rotations[:, toes] @ pinky_axis
+        toe_turn = Rotation.from_euler('y', heading - np.arctan2(pinky[:, 0], pinky[:, 2]))
+        rotations[:, toes] = toe_turn.as_matrix() @ rotations[:, toes]
 
 
 def ease(lo, hi, value):
