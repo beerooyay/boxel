@@ -168,3 +168,20 @@ This is a parallel asset. The existing ShoreWalk adapter still expects the old j
 - **Swim and the upright stance/walk** have not been rebuilt on this rig. The timing research in `../motion/` still applies.
 - **Plume and ear motion** is parametric. In Unreal, layer AnimDynamics or Control Rig springs on the plume chains for real follow-through.
 - **Trot ↔ Gallop** still use a sync-group blend. Their body models differ (the gallop's arch/extension against the trot's wave), so a phase morph like Walk ↔ Trot needs its own design.
+
+## Web demo staging
+
+`tools/stage-rivergale-rig2.py /path/to/gltfpack` publishes `Build/RivergaleRig2.glb` to
+`demo/tarnid-rigs/Rivergale.{glb,pads}` and rewrites the Rivergale entry of `profiles.json`
+(`npx gltfpack` works; the script encodes the 2k WebP coat itself).
+
+- Gallop ships as `Bound` and Jump as `Leap` (the names the web controller plays); the
+  transition clips ride along for future wiring.
+- Codex's web clips (Canter, Swim, Upright, UprightIdle, TurnLeft/Right) are carried over
+  from the previously staged GLB: bones renamed, rest deltas folded in, hinge helpers
+  synthesised as `slerp(rest, distal, .5)` (matches the baked clips to 0.04 deg).
+- Paw probes are sampled from the left soles and mirrored.
+- Profile: floor 0 (rig 2 stands on the ground), gait timing from the gait tables,
+  gait switch speeds trot .95 / canter 1.68 / bound 2.5 m/s, `sway: 0` (the clips carry
+  their own spine/neck cadence, so the controller's step sway is off; turn, lean and
+  slide tilts stay).

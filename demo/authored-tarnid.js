@@ -44,6 +44,11 @@ function tilt(matrix, a, b, angle){
   }
 }
 
+const boneAliases={Pelvis:'pelvis',Chest:'spine_04',Neck:'neck_01',Head:'head',TailBase:'tail_root'};
+for(const [side,s] of [['L','l'],['R','r']]) Object.assign(boneAliases,{
+  ['Scapula_'+side]:'scapula_'+s,['UpperFore_'+side]:'upperarm_'+s,['LowerFore_'+side]:'lowerarm_'+s,
+  ['ForePaw_'+side]:'hand_'+s,['Thigh_'+side]:'thigh_'+s,['Shin_'+side]:'calf_'+s,['HindPaw_'+side]:'toes_'+s});
+
 const octahedron=[0,2,3, 0,3,4, 0,4,5, 0,5,2, 1,3,2, 1,4,3, 1,5,4, 1,2,5];
 
 export async function loadAuthoredTarnid(gl, shader, species, seed){
@@ -61,11 +66,20 @@ export async function loadAuthoredTarnid(gl, shader, species, seed){
 
 function poseController(rig,shader,species,seed,profile,padBytes){
   const { floor }=profile;
-  const node=rig.nodeIndex, bones=rig.world, root=node('Root')>=0?node('Root'):node('Pelvis');
+  // The Unreal-era rigs use capitalised bone names; Rivergale rig 2 uses the
+  // lower-case Blender/UE5 skeleton names. Ask for either.
+  const node=name=>{
+    const found=rig.nodeIndex(name);
+    return found>=0||!boneAliases[name]?found:rig.nodeIndex(boneAliases[name]);
+  };
+  const bones=rig.world, root=node('Root')>=0?node('Root'):node('Pelvis');
   const pelvis=node('Pelvis'), chest=node('Chest'), head=node('Head'), neck=node('Neck');
   const spine=['Spine','spine_01','spine_02','spine_03'].map(node).filter(i=>i>=0);
   const scapula=[node('Scapula_L'),node('Scapula_R')];
   const tail=['TailBase','Tail1','UpperTail1','LowerTail1','plume_upper_l_01','plume_upper_r_01'].map(node).filter(i=>i>=0);
+  // Gait changes and procedural step sway can be tuned per creature.
+  const gaitSpeed={trot:1.38,canter:2.42,bound:3.55,...profile.gaits};
+  const sway=profile.sway??1;
   const voice=gestures(species.form);
   const pads=decodePads(padBytes,rig.boneNames);
   const padCentres=Array.from({length:4},()=>new Float32Array(3));
@@ -152,23 +166,24 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     const wave=Math.sin(phase*2*Math.PI), lag=Math.sin(phase*2*Math.PI-.9);
     const swell=Math.sin(flexCycle*2*Math.PI);
     const axial=species.id==='Bracken'?1.28:species.id==='Rivergale'?.73:1;
-    const rearRoll=axial*(-.048*stepAmount*lag+.06*lean-.054*skim*swell);
-    const frontRoll=axial*(.073*stepAmount*wave+.12*lean+.072*skim*swell);
+    const step=sway*stepAmount;
+    const rearRoll=axial*(-.048*step*lag+.06*lean-.054*skim*swell);
+    const frontRoll=axial*(.073*step*wave+.12*lean+.072*skim*swell);
     rig.apply(live,(i,world)=>{
       const m=world[i];
       if(i===pelvis){tilt(m,0,1,rearRoll);tilt(m,1,2,.025*skim*swell);}
       if(spine.includes(i)) {
-        tilt(m,2,0,(.052*stepAmount*wave+.075*turn)*axial/spine.length);
-        tilt(m,1,2,(.030*stepAmount*lag-.041*load)*axial/spine.length);
+        tilt(m,2,0,(.052*step*wave+.075*turn)*axial/spine.length);
+        tilt(m,1,2,(.030*step*lag-.041*load)*axial/spine.length);
       }
       if(i===chest){tilt(m,0,1,frontRoll);tilt(m,2,0,-.051*axial*turn);}
       if(i===neck){
         tilt(m,0,1,-.44*frontRoll);
-        tilt(m,1,2,.047*stepAmount*lag+.063*load+voice.nod);
+        tilt(m,1,2,.047*step*lag+.063*load+voice.nod);
       }
       if(scapula.includes(i)){
         const side=i===scapula[0]?1:-1;
-        tilt(m,1,2,side*(.026*stepAmount*wave+.064*skim*swell));
+        tilt(m,1,2,side*(.026*step*wave+.064*skim*swell));
       }
       if(tail.includes(i))tilt(m,2,0,(-.065*turn+voice.voice.swing*voice.wagWeight*Math.sin(voice.wagPhase))/Math.sqrt(tail.length));
     });
@@ -191,7 +206,8 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     load=mix(load,isSliding?mix(.61,1.0,ride.dig):0,-Math.expm1(-9*dt));
     flexCycle=(flexCycle+dt*(.7+.65*skim))%1;
     stepAmount=mix(stepAmount,grounded&&!isSliding?clamp(speed/1.6):0,-Math.expm1(-8*dt));
-    const gaitOnLand=pace<.11?'Idle':!running?'Walk':pace>3.55?'Bound':pace>2.42?'Canter':pace>1.38?'Trot':'Walk';
+    const gaitOnLand=pace<.11?'Idle':!running?'Walk':pace>gaitSpeed.bound?'Bound':
+      pace>gaitSpeed.canter?'Canter':pace>gaitSpeed.trot?'Trot':'Walk';
     const next=isSliding?'Slide':swimming?'Swim':push>=0||jumpPhase>=0?'Leap':scrambling?'Scramble':gaitOnLand;
     if(next!==gait){
       from.forEach((value,i)=>value.set(live[i]));
