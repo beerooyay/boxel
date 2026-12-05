@@ -44,8 +44,8 @@ export function createLife(node, tilt, seed=0){
     set(['UpperFore_'+side],6.5); set(['LowerFore_'+side],-2.5); set(['wrist_'+s],-2); set(['ForePaw_'+side],-4);
     // Hinds stood bowed (hocks out, paws in): angle the metatarsus back out
     // under the hock and bring the shin in.
-    set(['Thigh_'+side],2); set(['Shin_'+side],-2.5); set(['foot_'+s],5); set(['hock_'+s],2.5);
-    set(['toejoint_'+s],-2.25); set(['HindPaw_'+side],-4.5);
+    set(['Thigh_'+side],-1); set(['Shin_'+side],0); set(['foot_'+s],0); set(['hock_'+s],0);
+    set(['toejoint_'+s],0); set(['HindPaw_'+side],-1.5);
   }
   const plumeOf=new Map();
   const plumes=['upper_l','upper_r','lower_l','lower_r'].map(name=>{
