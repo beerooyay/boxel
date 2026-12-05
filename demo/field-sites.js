@@ -1,26 +1,27 @@
 // These are ground locations, so the terrain, the player and the map share coordinates.
-import { caveCenter, spring, summit, trailDistance } from './landmarks.js';
-import { lakeOutlets, outletPoint } from './lake-outlets.js';
+import { metres, locationOf, caveCenter, spring, summit, trailDistance, lakeOutlets, outletPoint } from './valley-layout.js';
 
-const rings = { id:'rings', name:'Drumcap Hollow', point:[15,43], radius:12, cue:'Throw at the three drumcaps' };
-const lanterns = { id:'lanterns', name:'Lantern Grove', point:[-35,54], radius:13, cue:'Gather three blue lantern caps' };
+const rings = { id:'rings', name:'Drumcap Hollow', point:locationOf([15,43]), radius:12, cue:'Throw at the three drumcaps' };
+const lanterns = { id:'lanterns', name:'Lantern Grove', point:locationOf([-35,54]), radius:13, cue:'Gather three blue lantern caps' };
 export const fieldSites = [rings, lanterns,
   { id:'spring', name:'Glass Spring', point:[spring.x,spring.z], radius:12, cue:'Swim in the headwater pool' },
-  { id:'willow', name:lakeOutlets[0].name, point:outletPoint(lakeOutlets[0],36), radius:3, cue:'Wade the western gravel run' },
+  { id:'willow', name:lakeOutlets[0].name, point:outletPoint(lakeOutlets[0],metres(36)), radius:3, cue:'Wade the western gravel run' },
   { id:'reedwater', name:lakeOutlets[1].name, point:outletPoint(lakeOutlets[1],lakeOutlets[1].length-2), radius:5, cue:'Swim to the reed pool' },
   { id:'summit', name:'Summit Lookout', point:summit, radius:4, cue:'Climb to the open summit' },
 ];
-export const amberStones = [[10.7,46.0],[15.9,48.2],[20.6,44.9]];
-const caps = [[-40.3,51.2],[-35.8,59.3],[-29.7,52.8]];
+// Keep distances within each field activity playable with the same throws and touch radii.
+const localTo = ([cx,cz], [dx,dz]) => [cx+dx,cz+dz];
+export const amberStones = [[-4.3,3.0],[.9,5.2],[5.6,1.9]].map(p=>localTo(rings.point,p));
+const caps = [[-5.3,-2.8],[-.8,5.3],[5.3,-1.2]].map(p=>localTo(lanterns.point,p));
 export function clearingAt(x,z,padding=0) {
-  if (Math.abs(x-15)<9+padding && Math.abs(z-43)<8+padding &&
-      ((x-15)/(8.4+padding))**2+((z-43)/(7.2+padding))**2<1) return true;
-  return x < -25+padding && z>48-padding && caps.some(([cx,cz])=>Math.hypot(x-cx,z-cz)<1.55+padding);
+  if (Math.abs(x-rings.point[0])<9+padding && Math.abs(z-rings.point[1])<8+padding &&
+      ((x-rings.point[0])/(8.4+padding))**2+((z-rings.point[1])/(7.2+padding))**2<1) return true;
+  return caps.some(([cx,cz])=>Math.hypot(x-cx,z-cz)<1.55+padding);
 }
 
 // Keep the centre of the meadow open. Spores settle in two arcs around it.
 export const drumcapBeds=[];
-for(const [cx,cz,phase] of [[12,43,.4],[29,55,1.7]]) {
+for(const [cx,cz,phase] of [[rings.point[0]-3,rings.point[1],.4],[metres(29),metres(55),1.7]]) {
   for(let i=0;i<32;i++) {
     const angle=i*2.39996+phase, r=.97*Math.sqrt(i);
     const x=cx+1.32*r*Math.cos(angle), z=cz+r*Math.sin(angle);
@@ -40,7 +41,7 @@ export const caveDrumcaps = [
   [2.48,6.73,.16],[1.86,5.89,.12],[1.57,5.66,.19],
   [-2.38,5.02,.15],[-2.26,4.37,.17],[-1.63,4.20,.12],
   [1.90,3.65,.14],[1.27,3.07,.17],[-1.42,2.39,.13],
-].map(([dx,dz,scale])=>({x:caveCenter[0]+dx,z:caveCenter[1]+dz,scale}));
+].map(([dx,dz,scale])=>({x:caveCenter[0]+metres(dx),z:caveCenter[1]+metres(dz),scale}));
 export const specimenCount=amberStones.length+caps.length+drumcapBeds.length+caveDrumcaps.length;
 export function fieldActivities(heightAt, gathered, save) {
   const capsMask = 7;
@@ -76,7 +77,7 @@ export function fieldActivities(heightAt, gathered, save) {
   }
   const count=mask=>(mask&1)+((mask>>1)&1)+((mask>>2)&1);
   function visit(x,y,z) {
-    if (Math.hypot(x-15,z-43) <= rings.radius) {
+    if (Math.hypot(x-rings.point[0],z-rings.point[1]) <= rings.radius) {
       let cue=`Throw at drumcaps · ${count(hits)}/3`;
       if (response>0) cue='Caught by the pulse · try again';
       else if (hits===7) cue='All three hit · leave to reset';
@@ -84,7 +85,7 @@ export function fieldActivities(heightAt, gathered, save) {
       return {...rings,cue};
     }
     hits=0; wave=null; response=0;
-    if (Math.hypot(x+35,z-54)>lanterns.radius) return null;
+    if (Math.hypot(x-lanterns.point[0],z-lanterns.point[1])>lanterns.radius) return null;
     for (const item of colonies) {
       const bit=1<<(item.index-3);
       if (!(picked&bit) && Math.hypot(x-item.x,z-item.z)<1.25 && Math.abs(y-item.y)<1.7) {
@@ -95,7 +96,7 @@ export function fieldActivities(heightAt, gathered, save) {
   }
   function hit(x,y,z,dx,dy,dz) {
     const length2=dx*dx+dy*dy+dz*dz;
-    if (!length2 || Math.abs(x-15)>10 || Math.abs(z-43)>9) return false;
+    if (!length2 || Math.abs(x-rings.point[0])>10 || Math.abs(z-rings.point[1])>9) return false;
     for (let i=0;i<amberStones.length;i++) {
       const item=items[i], sx=item.x-x, sy=item.y+1.33-y, sz=item.z-z;
       const t=Math.max(0,Math.min(1,(sx*dx+sy*dy+sz*dz)/length2));

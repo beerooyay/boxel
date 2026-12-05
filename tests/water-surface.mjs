@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWaterSurface, waterTexture } from '../demo/water-surface.js';
 import { createSwimWake, sampleWaterline, waterlineEdges, waterPart } from '../demo/swim-wake.js';
-import { falls, riverLevel, riverX, waterLevel, terrainHeight } from '../demo/landmarks.js';
+import { metres, falls, riverLevel, riverX, waterLevel, terrainHeight } from '../demo/valley-layout.js';
 import { lipZ, landingAt } from '../demo/waterfall.js';
 
 const grid = { x0: 0, z0: 0, width: 48, height: 48, step: 0.24 };
@@ -352,19 +352,19 @@ test('the upper race feeds the falls and a scoured pool drains continuously to t
   assert.ok(top - riverLevel(toe) > 2.6);
   assert.ok(riverLevel(toe) - terrainHeight(riverX(toe), toe, 8) > 0.9);
   let prior = Infinity;
-  for (let z = -99; z <= -12; z += 0.025) {
+  for (let z = metres(-99); z <= metres(-12); z += 0.025) {
     const level = waterLevel(riverX(z), z);
     assert.ok(level <= prior + 1e-6);
     prior = level;
   }
 });
 test('both pool banks and the lower river have a walkable gravel shelf through the waterline', () => {
-  for (const z of [-56, -43.8, -43, -42, -40, -33, -25]) {
+  for (const z of [-56, -43.8, -43, -42, -40, -33, -25].map(metres)) {
     const level = riverLevel(z);
     for (const side of [-1, 1]) {
       const height = (d) => terrainHeight(riverX(z) + side * d, z, 6) - level;
       let wetEdge, dryEdge;
-      for (let d = 0.1; d < 5.2; d += 0.025) {
+      for (let d = 0.1; d < metres(5.2); d += 0.025) {
         const h = height(d);
         if (wetEdge === undefined && h >= -0.22) wetEdge = d;
         if (dryEdge === undefined && h >= 0.22) dryEdge = d;

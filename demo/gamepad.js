@@ -7,12 +7,12 @@ function axisPair(x = 0, y = 0) {
 }
 
 export function foxController() {
-  const input = { x: 0, forward: 0, run: false, slide: false };
+  const input = { x: 0, forward: 0, run: false, slide: false, jump: false };
   let previous = [], active = -1, unavailable = false;
   function poll(dt, { started, menu, gallery, toggleMenu, look, jump, throwStone, toggleCamera }) {
     input.x = input.forward = 0;
     input.run = false;
-    input.slide = false;
+    input.slide = input.jump = false;
     if (unavailable || document.hidden || !document.hasFocus()) return;
     let devices;
     try { devices = navigator.getGamepads?.(); }
@@ -57,7 +57,7 @@ export function foxController() {
       else {
         const [x, y] = axisPair(...pad.axes.slice(0, 2));
         const [rx, ry] = axisPair(...pad.axes.slice(2, 4));
-        input.x = x; input.forward = -y; input.run = buttons[7]; input.slide = buttons[1];
+        input.x = x; input.forward = -y; input.run = buttons[7]; input.slide = buttons[1]; input.jump = buttons[0];
         look(rx * Math.abs(rx) * 2.8, ry * Math.abs(ry) * 1.9, dt);
         if (hit(0)) jump();
         if (hit(2)) throwStone();

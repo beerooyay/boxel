@@ -1,12 +1,11 @@
 import { caveCenter } from './landmarks.js';
 
-const [centerX,centerZ] = caveCenter;
 const northReach=18.3, southReach=8;
 export const caveAxis = depth => .44*Math.sin(.36*depth)-.35*Math.sin(.18*depth);
 
 // The south opening stays at the mushroom beds. The long side of the hill
 // shelters the passage until it emerges onto the northern shelf.
-export function createCaveHill(groundAt) {
+export function createCaveHill(groundAt, [centerX,centerZ] = caveCenter, scale = 1) {
   const base = groundAt(centerX,centerZ), positions=[], faces=[];
   const rings=12, slices=64;
   const addSurface = underside => {
@@ -20,7 +19,7 @@ export function createCaveHill(groundAt) {
         // Oblique bedding leaves one projecting cheek and a recessed opposite lip.
         const overhang=side<0 ? r*r*side*side*(1.2*Math.sin(.41*x+.55)+.95*Math.sin(.18*x)) : 0;
         const z=(side<0?northReach:southReach)*r*side*outline+overhang;
-        const floor=groundAt(centerX+x,centerZ+z)-base;
+        const floor=groundAt(centerX+x*scale,centerZ+z*scale)-base;
         const wall=Math.max(0,1-((x-caveAxis(z))/3.2)**2);
         const seam=.42*Math.sin(.59*x+.22*z)+.22*Math.sin(.98*x-.43*z);
         const vault=(3.95+seam)*Math.sqrt(wall);
@@ -29,7 +28,7 @@ export function createCaveHill(groundAt) {
         const roof=shoulder+(5.7+.42*Math.sin(.34*x+.18*z))*(1-r*r)**1.3+1.65*spur;
         const ceiling=floor-1+vault;
         const y=underside ? ceiling : Math.max(floor-.7+roof,ceiling+.48+wall*(.56+.29*Math.sin(.62*x+.17*z))+1.1*spur);
-        positions.push(x,y,z);
+        positions.push(x*scale,y,z*scale);
       }
     }
     for(let i=0;i<rings;i++) for(let j=0;j<slices;j++){
@@ -72,7 +71,7 @@ export function createCaveHill(groundAt) {
   // the sloping ends can be scrambled over. Farther locations cost one AABB.
   function spanAt(x,z) {
     x-=centerX; z-=centerZ;
-    if (Math.abs(x)>15 || z < -northReach-2 || z > southReach+1) return null;
+    if (Math.abs(x)>15*scale || z < (-northReach-2)*scale || z > (southReach+1)*scale) return null;
     const candidates=bins.get(binKey(x,z));
     if (!candidates) return null;
     let bottom=Infinity, top=-Infinity, up=0;
@@ -98,7 +97,7 @@ export function createCaveHill(groundAt) {
     return true;
   }
   function crownGrassTile(x,z,size) {
-    return x<=centerX+15 && x+size>=centerX-15 && z<=centerZ+southReach+1 && z+size>=centerZ-northReach-2 ? crownGrass : null;
+    return x<=centerX+15*scale && x+size>=centerX-15*scale && z<=centerZ+(southReach+1)*scale && z+size>=centerZ-(northReach+2)*scale ? crownGrass : null;
   }
   const pos = Float32Array.from(positions), idx = Uint16Array.from(faces);
   return {

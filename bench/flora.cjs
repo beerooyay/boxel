@@ -3,14 +3,14 @@
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
-function census(stands, local, upland, rosettes, plants, half) {
+function census(stands, local, upland, rosettes, plants, half, scale) {
   const trees = [], hues = [0, 0, 0, 0, 0, 0];
   for (let i = 0; i < stands.sites.length; i += 4) {
     trees.push([stands.sites[i], stands.sites[i+2]]);
     const hue = stands.styles[i+3];
     hues[[0.78, 0.85, 0.91, 0.95, 0.985, Infinity].findIndex(limit => hue < limit)]++;
   }
-  const proceduralInGrove = trees.filter(([x,z]) => ((x-18)/16)**2+((z-36)/13)**2 <= 1).length;
+  const proceduralInGrove = trees.filter(([x,z]) => ((x/scale-18)/16)**2+((z/scale-36)/13)**2 <= 1).length;
   const inside = ([x,z]) => Math.abs(x) <= half && Math.abs(z) <= half;
   const closePairs = [];
   for (let i = 0; i < trees.length; i++) {
@@ -73,7 +73,7 @@ async function main() {
         const at = '  const heightRange = bakeGroundLight(';
         assert(source.includes(at), 'Missing valley construction hook');
         const probe = '  window.floraCensus = (' + census.toString() +
-          ')(stands, sc.trees, highSites.instances, rosettes, pl, WORLD_HALF);\n';
+          ')(stands, sc.trees, highSites.instances, rosettes, pl, WORLD_HALF, typeof LAYOUT_SCALE === "number" ? LAYOUT_SCALE : 1);\n';
         await route.fulfill({ response, body: source.replace(at, probe+at) });
       });
       url.search = lab ? '?grass-lab' : '';

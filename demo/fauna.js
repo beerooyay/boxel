@@ -1,3 +1,4 @@
+import { metres } from './valley-layout.js';
 import { windDirection } from './wind.js';
 // A sailwing has two pairs of hinged membranes, a segmented abdomen and paired streamers.
 // The same articulated mesh is instanced throughout the watershed and in its reflection.
@@ -228,7 +229,8 @@ function makeRoutes(groundAt, waterLevel, riverX, sc, forest, random) {
       obstacles.push({ x: pos[i], y: pos[i + 1], z: pos[i + 2], radius: Math.max(scale[i], scale[i + 2]), height: scale[i + 1] * 1.38 });
     }
   }
-  for (const [habitat, cx, cz, rx, rz, count] of habitats) {
+  for (const [habitat, surveyX, surveyZ, rx, rz, count] of habitats) {
+    const cx=metres(surveyX), cz=metres(surveyZ);
     const river = habitat === 'river', water = habitat !== 'meadow';
     const nearby = obstacles.filter(o => Math.abs(o.z - cz) <= rz + 2 * o.radius + 3
       && Math.abs(o.x - (river ? riverX(cz) : cx)) <= rx + 2 * o.radius + (river ? 12 : 3));

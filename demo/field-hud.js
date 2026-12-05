@@ -1,5 +1,5 @@
 // North is -z in the valley. The chart uses the same height and water surfaces as the player.
-import { WORLD_HALF, approachWalks, groundTrails, valleyWalks, shoreWalk, crestWalk, waterLevel, summit, caveMouth } from './landmarks.js';
+import { WORLD_HALF, approachWalks, groundTrails, valleyWalks, shoreWalk, crestWalk, waterLevel, summit, caveMouth } from './valley-layout.js';
 
 import { fieldSites } from './field-sites.js';
 
@@ -12,8 +12,10 @@ const route = [
   { name: 'Summit Lookout', cue: 'Climb the switchbacks', point: summit },
 ];
 const crests = {
-  rivergale: ['plume', '#a5e8eb'], bracken: ['mineral', '#f3ca87'],
-  pandan: ['heavy', '#e1c797'], ajax: ['streamer', '#acd1db'],
+  aven: ['plume', '#a3d8d4'], bracken: ['mineral', '#ffaf51'],
+  basko: ['heavy', '#cd9463'], selka: ['streamer', '#91b8c3'],
+  lirren: ['wild', '#dac6aa'], sivik: ['wild', '#f28a44'],
+  rime: ['wild', '#b9dde6'], orrum: ['wild', '#c0a98a'],
 };
 const gaitNames = { Idle:'At rest', Walk:'Walking', Trot:'Trotting', Canter:'Running', Bound:'Sprinting',
   Gallop:'Running', Gallop_Jump:'Leaping', Leap:'Leaping', Slide:'Sliding', Swim:'Swimming', Scramble:'Scrambling' };
@@ -21,7 +23,7 @@ const gaitNames = { Idle:'At rest', Walk:'Walking', Trot:'Trotting', Canter:'Run
 // Paint the chart once. Row slices avoid a large startup cost when entering on touch devices.
 function surveyChart(heightAt, roofAt, ready) {
   const atlas = document.createElement('canvas');
-  const size = 256, span = WORLD_HALF * 2;
+  const span = WORLD_HALF * 2, size = span;
   atlas.width = atlas.height = size;
   const pen = atlas.getContext('2d');
   if (!pen) return;

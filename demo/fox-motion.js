@@ -27,6 +27,13 @@ export function advanceFlight(player, ground, dt) {
   return false;
 }
 
+// Follow the collision body through the arc. A short velocity lead offsets
+// camera damping on ascent and descent, then naturally goes to zero at the apex.
+export function followFlightHeight(previous, y, vy, dt) {
+  const target = y + .025 * vy;
+  return previous + (target - previous) * -Math.expm1(-22 * dt);
+}
+
 export function steerFox(pose, mx, forward, cameraYaw, sprint, dt, airborne) {
   const strength = Math.min(1, Math.hypot(mx, forward));
   const reverse = forward < -0.24 && -forward > Math.abs(mx)*0.9;

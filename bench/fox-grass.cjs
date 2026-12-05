@@ -59,9 +59,17 @@ async function main() {
     const ground = await page.evaluate(() => __game.state().player.y);
     await page.keyboard.press('Space');
     await page.waitForFunction(y => __game.state().player.y > y+1.0, ground);
+    const lifted = await page.evaluate(readContacts);
+    assert.equal(lifted.direct, 0, 'raised paws must clear short grass');
+    // A blade the paw just released can still pass a push to its neighbour on
+    // the next contact tick. Sample the settled patch near the top of the arc.
+    await page.waitForFunction(y => {
+      const p = __game.state().player;
+      return !p.grounded && p.y > y + 2 && p.vy < 1;
+    }, ground);
     const airborne = await page.evaluate(readContacts);
-    assert.equal(airborne.neighbourOnly, 0, 'no donor pressure while airborne');
-    assert.equal(airborne.direct, 0, 'raised paws must clear short grass');
+    assert.equal(airborne.direct, 0);
+    assert.equal(airborne.neighbourOnly, 0, 'the local push must subside during flight');
     await page.waitForFunction(() => __game.state().player.grounded);
     const landed = await measure();
     assert(landed.direct > 0);

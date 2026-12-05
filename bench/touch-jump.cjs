@@ -20,25 +20,35 @@ async function main() {
     const stick = await center('#stick', 1);
     const jump = await center('#bJump', 2);
     await touch('touchStart', [stick]);
-    stick.y -= 38;
+    // A partial stick keeps Aven walking so a press can become a charge.
+    // At full gallop she has a separate immediate running leap.
+    stick.y -= 30;
     await touch('touchMove', [stick]);
-    await page.waitForFunction(() => {
-      const p = window.__game.state().player;
-      return p.grounded && Math.hypot(p.vx, p.vz) > .8;
-    });
-    await touch('touchStart', [stick, jump]);
-    const takeoff = await page.waitForFunction(() => {
-      const p = window.__game.state().player;
-      return !p.grounded && p.vy > 0 && [p.x, p.z];
-    }, null, { timeout: 10000 });
-    const airborneTravel = await page.waitForFunction(([x,z]) => {
-      const p = window.__game.state().player;
-      const distance = Math.hypot(p.x-x,p.z-z);
-      return !p.grounded && distance > .25 && distance;
-    }, await takeoff.jsonValue(), { timeout: 10000 });
-    await touch('touchEnd', []);
-    console.log('Jump advanced with both contacts held (metres)', await airborneTravel.jsonValue());
-    await page.waitForFunction(() => window.__game.state().player.grounded);
+    for (const held of [false,true]) {
+      await page.waitForFunction(() => {
+        const {player,clip}=window.__game.state();
+        return clip==='Walk' && player.grounded && Math.hypot(player.vx,player.vz)>.4;
+      }, null, {timeout:30000});
+      const before=await page.evaluate(()=>window.__game.state().pose.landingTime);
+      await touch('touchStart',[stick,jump]);
+      if (held) await page.waitForFunction(start=>{
+        const {player,pose,clip}=window.__game.state();
+        return player.grounded && clip==='Jump_Hold' && pose.landingTime>start+.7;
+      },before,{timeout:15000});
+      // Chromium takes the contacts to END; the first thumb stays on the stick.
+      await touch('touchEnd',[jump]);
+      const takeoff=await page.waitForFunction(expected=>{
+        const {player,clip}=window.__game.state();
+        return clip===expected && !player.grounded && player.vy>0 && [player.x,player.z];
+      }, held?'Jump_Launch_Far':'Jump_Launch', {timeout:15000});
+      const airborneTravel=await page.waitForFunction(([x,z])=>{
+        const p=window.__game.state().player, distance=Math.hypot(p.x-x,p.z-z);
+        return !p.grounded && distance>.25 && distance;
+      }, await takeoff.jsonValue(), {timeout:15000});
+      console.log(held?'Charged jump':'Tapped jump', 'with stick held (metres)',await airborneTravel.jsonValue());
+      await page.waitForFunction(()=>window.__game.state().player.grounded);
+    }
+    await touch('touchEnd',[]);
   } finally {
     await browser.close();
   }

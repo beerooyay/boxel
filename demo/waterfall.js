@@ -1,4 +1,4 @@
-import { falls, riverLevel, riverX } from './landmarks.js';
+import { LAYOUT_SCALE, metres, falls, riverLevel, riverX } from './valley-layout.js';
 
 const top = riverLevel(falls.lip),
   bottom = riverLevel(falls.lip + falls.reach);
@@ -17,8 +17,8 @@ float swimmerWaterline(vec2 p,float localLevel){
 }`;
 
 export const fallsBounds = {
-  x0: Math.min(lipX, footX) - 3.5,
-  z0: falls.lip - 1.0,
+  x0: Math.min(lipX, footX) - metres(3.5),
+  z0: falls.lip - metres(1.0),
   y0: bottom - 0.35,
   y1: top + 0.6,
   pad: 0.18
@@ -37,7 +37,14 @@ export function landingAt(s) {
   const z = lipZ(s) + pourReach(s);
   return [riverX(z) + s * falls.halfWidth * 1.07, z];
 }
-const outfallGLSL = `
+// Same lower-reach centreline as the CPU survey. The sheet, spray and foam
+// meet at one world coordinate even when the valley footprint changes.
+const channelGLSL = `
+float fallsChannelX(float worldZ){
+  float z=worldZ/${LAYOUT_SCALE}.;
+  return ${LAYOUT_SCALE}.*(-5.+3.4*sin(z*.13)+1.4*sin(z*.29+.8));
+}`;
+const outfallGLSL = channelGLSL + `
 float landingZ(float s){
   float cleft=(s+0.38)/0.16;
   float seam=0.5+0.5*sin(8.7*s+0.4*sin(4.2*s));
@@ -127,7 +134,7 @@ export const plungeGLSL =
 float plungeFoam(vec2 p, float t) {
   float reach = p.y-(${(falls.lip + falls.reach).toFixed(3)});
   if (reach < -1.45 || reach > 8. || abs(p.x-(${footX.toFixed(3)})) > 6.) return 0.;
-  float lane = p.x+5.-3.4*sin(p.y*0.13)-1.4*sin(p.y*0.29+0.8);
+  float lane = p.x-fallsChannelX(p.y);
   reach=p.y-landingZ(clamp(lane/${(falls.halfWidth * 1.07).toFixed(4)},-1.,1.));
   float trail = smoothstep(-1.15,0.25,reach)*(1.-smoothstep(1.1,7.6,reach));
   float travel=reach/(0.82+0.14*cos(lane*1.9));
@@ -149,14 +156,14 @@ float plungeFoam(vec2 p, float t) {
 // horizontal tongue over the ledge and gravity-stretched threads in its lower half.
 export function createWaterfall(gl, program, worldVertex, vao) {
   const curtain = program(
-    worldVertex +
+    worldVertex + channelGLSL +
       `
 layout(location=0) in vec4 aSheet;
 out vec3 vWP; out vec2 vSheet;
 void main() {
   float s=aSheet.x, t=aSheet.y, fall=max(0.,t);
   float z=aSheet.z+aSheet.w*t;
-  float x = -5.+3.4*sin(z*.13)+1.4*sin(z*.29+.8);
+  float x = fallsChannelX(z);
   float width=${falls.halfWidth}*(0.99+0.08*fall*fall);
   float folds=sin(12.5*s+2.7*t-1.8*uTime)+0.45*sin(22.*s-6.2*t+2.4*uTime);
   vec2 inlet=vec2(x+s*width,aSheet.z-0.37);
@@ -234,7 +241,7 @@ void main(){
   float along=fract(r.x+0.15*(burst.x-0.5));
   float lane=along<0.28 ? mix(-0.97,-0.45,along/0.28) : mix(-0.31,0.97,(along-0.28)/0.72);
   float z=landingZ(lane);
-  float x=-5.+3.4*sin(z*.13)+1.4*sin(z*.29+.8)+lane*${(falls.halfWidth * 1.07).toFixed(4)};
+  float x=fallsChannelX(z)+lane*${(falls.halfWidth * 1.07).toFixed(4)};
   float lift=4.905*life*life*u*(1.-u);
   float spread=(burst.x-0.49)*0.64+0.26*lane, downstream=0.28+0.62*burst.y;
   vec3 p=vec3(x+spread*u,${bottom.toFixed(3)}+0.055,z+0.02+downstream*u);

@@ -1,15 +1,14 @@
 // Submerged rosettes grow in small colonies on the shelves. Each blade is a
 // seven-triangle opaque ribbon. Only its free end bends in the local current.
-import { lakeOutlets, outletPoint } from './lake-outlets.js';
-import { riverX, riverCurrent, spring, waterLevel } from './landmarks.js';
+import { metres, locationOf, lakeOutlets, outletPoint, riverX, riverCurrent, spring, waterLevel } from './valley-layout.js';
 
 export function aquaticMeadow(groundAt, random, sparse) {
   const roots=[], leaves=[], current=[0,0];
   const sites=[
-    [14.5,20.5], [.1,20.3], [-9.4,28], [-27.8,21.2], [-22.9,3.5], [-16.5,-12.8], [12.1,-1.4],
-    [spring.x-9,spring.z], [spring.x+7,spring.z+4]
-  ];
-  for (const z of [-82,-70,-58,-51,-40,-34,-18]) sites.push([riverX(z)+.72*Math.sin(z),z]);
+    [14.5,20.5], [.1,20.3], [-9.4,28], [-27.8,21.2], [-22.9,3.5], [-16.5,-12.8], [12.1,-1.4]
+  ].map(locationOf);
+  sites.push([spring.x-metres(9),spring.z], [spring.x+metres(7),spring.z+metres(4)]);
+  for (const z of [-82,-70,-58,-51,-40,-34,-18].map(metres)) sites.push([riverX(z)+.72*Math.sin(z),z]);
   for (const reach of lakeOutlets) {
     for (let s=9; s<reach.length+1; s+=7) sites.push(outletPoint(reach,s));
   }

@@ -1,27 +1,21 @@
 import { animalById } from './animal-catalog.js';
-import { interpolate, loadAnimal } from './animal-rig.js';
+import { loadPlayerAnimal } from './fox.js';
+import { locationOf } from './valley-layout.js';
 
-// Trail clearings, in world metres. Each walking loop leaves space for the
-// animal's body at the waterline, nearby boulders and tree trunks.
+// Survey coordinates locate each clearing in the valley. Loop radii remain in
+// physical metres so an individual covers the same distance in each gait cycle.
 const homes = [
-  // model, centre x/z, loop radii
-  ['Deer',        16,    32.5, 2.30, 1.40],
-  ['Stag',        31.5,  35.5, 2.50, 1.70],
-  ['ShibaInu',     6,    32.5, 1.65, 1.24],
-  ['Alpaca',     -30,    48, 2.70, 1.80],
-  ['Bull',       -33.5,  86, 2.80, 2.00],
-  ['Cow',        -41,    86.5, 2.65, 1.95],
-  ['Donkey',     -71.5,  40.5, 2.70, 1.80],
-  ['Horse',       42,   101, 3.35, 2.40],
-  ['Horse_White', 55.5,  81, 2.60, 1.65],
-  ['Husky',      -32,   -78, 2.15, 1.70],
-  ['Wolf',        77.5, -32, 2.65, 1.75],
+  ['Lirren',  16,    32.5, 2.30, 1.40], // meadow at the treeline
+  ['Sivik',  -30,    48,   2.70, 1.80], // woodland clearing
+  ['Orrum',   77.5, -32,   2.65, 1.75], // eastern rock shelf
+  ['Rime',   -32,   -78,   2.15, 1.70], // northern uplands
 ];
 const TAU = Math.PI * 2, SAMPLES = 48;
 const smooth = x => { const u = Math.max(0, Math.min(1, x)); return u*u*(3-2*u); };
 
-function makeRoute([name, cx, cz, rx, rz], i, ground) {
-  const { scale, url } = animalById(name);
+function makeRoute([name, x, z, rx, rz], i, ground) {
+  const [cx,cz] = locationOf([x,z]);
+  const species = animalById(name), scale = species.scale;
   const samples = new Float32Array(3 * (SAMPLES + 1));
   let y0 = Infinity, y1 = -Infinity;
   // Sample the rendered terrain during world construction. Use the support
@@ -35,11 +29,11 @@ function makeRoute([name, cx, cz, rx, rz], i, ground) {
     y0 = Math.min(h, y0); y1 = Math.max(h, y1);
   }
   const reach = 5.4*scale;
-  return { name, url, cx, cz, scale, rx, rz, samples, offset: i * 7.17 + 1.2,
-    move: 4.5 + (i % 3)*0.85, rest: 4.8 + ((i*7) % 5)*0.92, stride: 3.4*scale,
+  return { species, cx, cz, rx, rz, samples, offset: i * 7.17 + 1.2,
+    move: 4.5 + (i % 3)*0.85, rest: 4.8 + ((i*7) % 5)*0.92,
     origin: new Float32Array([cx + rx, samples[0], cz]), basis: new Float32Array(9),
     bounds: { x0: cx-rx, z0: cz-rz, y0: y0-reach, y1: y1+7*scale, pad: reach },
-    sampledAt: -Infinity, retryAt: 0, rig: null, loading: false };
+    sampledAt: -Infinity, retryAt: 0, actor: null, loading: false, selected: false };
 }
 
 function place(animal, t) {
@@ -60,30 +54,8 @@ function place(animal, t) {
   basis[0] = basis[4]*basis[8] - basis[5]*basis[7];
   basis[1] = basis[5]*basis[6] - basis[3]*basis[8];
   basis[2] = basis[3]*basis[7] - basis[4]*basis[6];
-  animal.walk = smooth(elapsed/0.65) * smooth((move-elapsed)/0.65);
-  animal.walkPhase = progress * (0.25*TAU*Math.hypot(rx,rz)/Math.SQRT2) / animal.stride;
-  const stop = elapsed < move/2 ? leg-1 : leg;
-  animal.restClip = (stop+3) % 3 === 0 ? 'Idle' : 'Eating';
-}
-
-function pose(animal, t) {
-  const { rig, still, walking, walk, walkPhase, restClip } = animal;
-  if (walk < 1) {
-    const clip = rig.clips[restClip];
-    rig.sample(still, clip, (t+animal.offset) % clip.duration);
-  }
-  if (walk > 0) {
-    const clip = rig.clips.Walk;
-    rig.sample(walking, clip, (walkPhase % 1) * clip.duration);
-  }
-  if (walk > 0 && walk < 1) {
-    for (let i = 0; i < still.length; i++) {
-      interpolate(still[i], still[i], 0, walking[i], 0, 3, walk, 0);
-      interpolate(still[i], still[i], 3, walking[i], 3, 4, walk, 3);
-    }
-  }
-  rig.apply(walk === 1 ? walking : still);
-  animal.sampledAt = t;
+  const u = Math.min(1, elapsed/move);
+  animal.speed = forward * TAU/4 * 6*u*(1-u)/move;
 }
 
 export function createWildlife(gl, shader, ground, outsideView, coarse) {
@@ -93,9 +65,7 @@ export function createWildlife(gl, shader, ground, outsideView, coarse) {
   async function request(animal) {
     pending++; animal.loading = true;
     try {
-      const rig = await loadAnimal(gl, shader, animal.url, ['Idle', 'Walk', 'Eating']);
-      animal.still = rig.rest.map(n => n.slice()); animal.walking = rig.rest.map(n => n.slice());
-      animal.rig = rig;
+      animal.actor = await loadPlayerAnimal(gl, shader, animal.species);
     } catch (error) {
       animal.retryAt = performance.now() + 15000;
       console.warn(error);
@@ -103,28 +73,36 @@ export function createWildlife(gl, shader, ground, outsideView, coarse) {
       animal.loading = false; pending--;
     }
   }
-  function update(t, eye) {
+  function update(t, eye, selectedId) {
     for (const a of animals) {
       const dx = a.cx-eye[0], dz = a.cz-eye[2];
-      a.nearby = dx*dx+dz*dz <= preload*preload;
+      a.selected = a.species.id === selectedId;
+      a.nearby = !a.selected && dx*dx+dz*dz <= preload*preload;
       if (!a.nearby) continue;
-      if (!a.rig && !a.loading && pending < 2 && performance.now() >= a.retryAt) request(a);
+      if (!a.actor && !a.loading && pending < 2 && performance.now() >= a.retryAt) request(a);
       place(a, t);
     }
   }
   function draw(planes, eye, t, bind) {
     let bound = false;
     for (const a of animals) {
-      if (!a.nearby || !a.rig || outsideView(planes, a.bounds, 2*a.rx, 2*a.rz)) continue;
+      if (!a.nearby || !a.actor || outsideView(planes, a.bounds, 2*a.rx, 2*a.rz)) continue;
       const dx = a.origin[0]-eye[0], dz = a.origin[2]-eye[2], d2 = dx*dx+dz*dz;
       if (d2 > visible*visible) continue;
       if (!bound) { bind(shader); bound = true; }
       // Reuse the same palette in the reflection. At range the legs occupy few pixels.
-      if (t !== a.sampledAt && (d2 < 18*18 || t < a.sampledAt || t-a.sampledAt >= 1/24)) pose(a, t);
-      a.rig.draw(a.origin, a.basis, a.scale);
+      if (t !== a.sampledAt && (d2 < 18*18 || t < a.sampledAt || t-a.sampledAt >= 1/24)) {
+        // On return to view, start from the current walking speed rather than
+        // feeding an entire absence into the locomotion controller.
+        const dt = Math.min(.1, Math.max(1/120, t-a.sampledAt));
+        a.actor.advance(dt, dt*a.speed, false, 0, -1, false, false, 0);
+        a.sampledAt = t;
+      }
+      a.actor.draw(a.origin, a.basis, 0);
     }
   }
-  return { update, draw, state: () => animals.map(a => ({ name: a.name, home: [a.cx,a.cz],
-    loaded: Boolean(a.rig), position: a.nearby ? Array.from(a.origin) : null,
-    gait: a.nearby ? (a.walk >= 0.5 ? 'Walk' : a.restClip) : null })) };
+  return { update, draw, state: () => animals.filter(a => !a.selected).map(a => ({
+    name: a.species.id, home: [a.cx,a.cz], loaded: Boolean(a.actor),
+    position: a.nearby ? Array.from(a.origin) : null, gait: a.nearby ? a.actor?.gait ?? null : null
+  })) };
 }

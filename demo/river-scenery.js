@@ -1,8 +1,7 @@
 // Distances are metres along each outlet and signed distances across its bank.
 // The west pool sits in a bedding plane. The southern backwater has only a
 // few low stones above water, with colonies of tidecups on its shallower bar.
-import {lakeOutlets, outletPoint, outletAt} from './lake-outlets.js';
-import {falls, riverX} from './landmarks.js';
+import { metres, lakeOutlets, outletPoint, outletAt, falls, riverX } from './valley-layout.js';
 
 const willowBeds=[
   [9,-.86,1.55,.62,.93,.16], [12,-1.00,2.02,.83,.96,.19],
@@ -18,7 +17,7 @@ const reedBeds=[
   [51,-.88,1.67,.63,.98,.88], [54,-.53,1.25,.45,.84,.76]
 ];
 function bankPoint(reach,s,fraction) {
-  const [x,z]=outletPoint(reach,s);
+  const [x,z]=outletPoint(reach,metres(s));
   const surface=outletAt(x,z),w=surface.width,offset=w*fraction;
   return reach.west ? [x,z+offset] : [x+offset,z];
 }
@@ -42,7 +41,7 @@ export function riverPlants({height,level,clear,slope,random,small,draw}) {
     for(const [s,b] of stations) patches.push([...bankPoint(lakeOutlets[i],s,b),i]);
   }
   for(const [run,side] of [[-1,-2.3],[.8,-4.1],[2.3,-3.0],[3.5,3.5],[7.2,-2.9]]) {
-    const z=falls.lip+run; patches.push([riverX(z)+side,z,0]);
+    const z=falls.lip+metres(run); patches.push([riverX(z)+metres(side),z,0]);
   }
   for(const [cx,cz,kind] of patches) {
     const n=kind===1 ? 16 : 12;

@@ -10,7 +10,6 @@ const profiles = {
 };
 
 export function pawToeCount(species) {
-  if (species.id === 'Horse_White') return 0;
   const paw=profiles[species.form];
   return paw ? paw.toes+Number(Boolean(paw.innerThumb)) : 3;
 }

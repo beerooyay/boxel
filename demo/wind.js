@@ -1,6 +1,6 @@
 // Gust strength lives in a translating air mass. Cells are narrower along the
 // flow than across it, so a gust sweeps through a meadow as a front.
-import { WORLD_HALF } from './landmarks.js';
+import { WORLD_HALF } from './valley-layout.js';
 import { CLOUD_WIND } from './weather.js';
 
 const SIZE = 64,

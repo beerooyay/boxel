@@ -1,10 +1,9 @@
-"""Extract the ambient and playable animations from the pinned Quaternius GLBs in a source directory."""
+"""Extract the shared locomotion skeleton used by the procedural Tarnids from Fox.glb."""
 import json
 from pathlib import Path
 import struct
 import sys
 
-WILDLIFE = 'Alpaca Bull Cow Deer Donkey Horse Horse_White Husky ShibaInu Stag Wolf'.split()
 PLAYER_CLIPS = {'Idle', 'Walk', 'Gallop', 'Gallop_Jump'}
 
 
@@ -13,12 +12,12 @@ def repack(path):
     json_size = struct.unpack_from('<I', data, 12)[0]
     model = json.loads(data[20:20 + json_size])
     binary = memoryview(data)[28 + json_size:]
-    clips = PLAYER_CLIPS if path.stem.lower() == 'fox' else PLAYER_CLIPS | {'Eating'}
+    clips = PLAYER_CLIPS
     model['animations'] = [a for a in model['animations'] if a['name'].split('|')[-1] in clips]
     assert {a['name'].split('|')[-1] for a in model['animations']} == clips
     assert len(model['animations']) == len(clips) and len(model['buffers']) == 1
 
-    # Keep the authored skin and every mesh node, including the stag's rigid antlers.
+    # Keep the source skin and mesh nodes.
     refs = []
     joint_indices = set()
     for mesh in model['meshes']:
@@ -80,12 +79,5 @@ def repack(path):
 
 if __name__ == '__main__':
     source = Path(sys.argv[1])
-    target = Path(__file__).resolve().parents[1] / 'demo' / 'animals'
-    inputs = {source / (name + '.glb'): target / (name + '.glb') for name in WILDLIFE}
-    # Existing wildlife-only source directories can still refresh the eleven ambient rigs.
-    if (source / 'Fox.glb').is_file():
-        inputs[source / 'Fox.glb'] = target.parent / 'fox.glb'
-    packed = {output: repack(path) for path, output in inputs.items()}
-    target.mkdir(exist_ok=True)
-    for output, data in packed.items():
-        output.write_bytes(data)
+    target = Path(__file__).resolve().parents[1] / 'demo' / 'fox.glb'
+    target.write_bytes(repack(source / 'Fox.glb'))

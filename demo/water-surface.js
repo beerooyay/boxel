@@ -1,9 +1,11 @@
 // Small surface disturbances move with the current on a fixed wet grid. A dry bank,
 // an emerged rock or a lip between two water levels reflects the outgoing wave.
+import { metres } from './valley-layout.js';
+
 const TILE = 16;
 const DT = 1 / 30;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-export const basinGrid = { x0: -84, z0: -122, step: 0.24, width: 544, height: 880 };
+export const basinGrid = { x0: metres(-84), z0: metres(-122), step: 0.24, width: metres(544), height: metres(880) };
 
 export function createWaterSurface(grid, bedAt) {
   const { x0, z0, width, height, step } = grid;

@@ -4,7 +4,7 @@ import { basinGrid, createWaterSurface, waterTexture, waterSurfaceGLSL } from '.
 import { createPawContacts, createPawTracks, pawImpulse } from './paw-tracks.js';
 import { pawToeCount } from './tarnid-limbs.js';
 import { createSwimWake, swimmerWakeGLSL } from './swim-wake.js';
-import { advanceFlight, jumpDuration, requestJump, steerFox } from './fox-motion.js';
+import { advanceFlight, followFlightHeight, jumpDuration, requestJump, steerFox } from './fox-motion.js';
 import { tarnidSlide } from './tarnid-slide.js';
 import { foxController } from './gamepad.js';
 import { specimenCount, caveDrumcaps, drumcapBeds, amberStones, clearingAt, fieldActivities, fieldSpecimens } from './field-sites.js';
@@ -14,7 +14,7 @@ import { contactVolume, contactGLSL } from './fox-contact.js';
 import { createWildlife } from './wildlife.js';
 import { animalProgram } from './animal-rig.js';
 import { loadPlayerAnimal } from './fox.js';
-import { playableAnimals, playableById, primaryAnimal, unicorn } from './animal-catalog.js';
+import { playableAnimals, playableById, primaryAnimal, individualSeed } from './animal-catalog.js';
 import { DAY_RATE, TIMELAPSE_SECONDS, timelapseTravel } from './sky-clock.js';
 import { bindCapture } from './capture.js';
 import { floraPalette, understoryPigment, writeMeadowColour } from './flora-palette.js';
@@ -39,25 +39,28 @@ import { createAudio } from './audio.js';
 import { bakeGroundLight, groundLight, localAirReach, mistFragment, viewRay } from './valley-light.js';
 import { cameraJitter, depthRange, historyColor, temporalFragment } from './temporal.js';
 import { animalShade, createAnimalShadow, createShadows } from './shadows.js';
-// Tarn: sixteen acres of lake shore and highlands on Tarn, under a ringed giant.
+// Tarn: sixty-five acres of lake shore and highlands on Tarn, under a ringed giant.
 //
-// The world remembers you through three boxel fields on the unbounded plane of 12.5 cm cells:
-//   glow      bioluminescence in the moss and the water   D 3 cells²/s, k 0.45/s, 60 steps/s
-//   moisture  wet feet, splashes, spore rain               D 3 cells²/s, k 0.04/s, 15 steps/s
+// The world remembers you through three boxel fields on the unbounded plane of 25 cm cells:
+//   glow      bioluminescence in the moss and the water   D 0.046875 m²/s, k 0.45/s, 60 steps/s
+//   moisture  wet feet, splashes, spore rain               D 0.046875 m²/s, k 0.04/s, 15 steps/s
 //   wear      trails packed into the soil                  no spread, k 0.008/s, 15 steps/s
 // Each is certified to stay within 1/255 of computing every cell, and only the 16 × 16 blocks
 // that can still matter exist. The renderer sees the map through one R8 texture per field and
 // re-uploads exactly the blocks the engine holds, clearing the ones it lets go.
 
 import { scenicBeds, riverPlants } from './river-scenery.js';
-import { lakeOutlets, outletAt, outletPoint } from './lake-outlets.js';
-import { WORLD_HALF, VALLEY_HALF, groundTrails, meadowDistance, archCrestOffset, caveCenter, archPoint, archStrike, hollowArch, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, terrainHeight, trailCover, trailDistance, riverX, riverCurrent, waterLevel } from './landmarks.js';
+import * as survey from './landmarks.js';
+import { LAYOUT_SCALE, metres, surveyed, locationOf, lakeOutlets, outletAt, outletPoint, WORLD_HALF, VALLEY_HALF, meadowDistance, caveCenter, archStrike, hollowArch, spring, falls, riverLevel, inRestArea, overlooks, rangeWalks, summit, trail, valleyWalks, trailCover, trailDistance, riverX, riverCurrent, waterLevel } from './valley-layout.js';
 import { createCaveHill, caveAxis } from './ridge-landmark.js';
 import { companionWorlds, oceanAtlasFragment, skyBodies } from './worlds.js';
 import { load } from '../ffi/boxel.js';
 
-const EXTENT = 2 * WORLD_HALF, CELL = 0.125, N = EXTENT / CELL;
-const LAKE = [-6, 8];                                     // lake centre (x, z)
+const EXTENT = 2 * WORLD_HALF, N = 2048, CELL = EXTENT / N;
+// Keep the finite reference grid within its original memory budget. Diffusivity
+// is in m²/s, so a wider cell uses a smaller neighbour weight per fixed step.
+const FIELD_SPREAD = 3 * 0.125 ** 2 / CELL ** 2;
+const LAKE = locationOf([-6, 8]);                                     // lake centre (x, z)
 const WATER = 0;                                          // water level
 const BOXEL = 0, DENSE = 1;
 const MODE_NAME = { 0: 'boxel', 1: 'dense' };
@@ -66,7 +69,7 @@ const TEST = qs.has('test');
 const preferReconstruction = !TEST && qs.has('reconstruct');
 let reconstruct = preferReconstruction;
 const GRASS_LAB = !TEST && qs.has('grass-lab');
-const PLOT = { x: 15, z: 42, half: 5 };
+const PLOT = { x: metres(15), z: metres(42), half: 5 };
 const plotDistance = (x, z) => Math.max(Math.abs(x-PLOT.x), Math.abs(z-PLOT.z));
 const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
 const lightMode = qs.has('light');
@@ -106,8 +109,8 @@ const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 // the lake's outline: an ellipse pushed around by lobes, coves and noise, so no stretch of shore is a circle. Measured
 // in half-size coordinates, so the lake is twice the size the noise was drawn for and keeps its shape.
 function lakeD(x, z) {
-  x *= 0.5; z *= 0.5;
-  const east = x - LAKE[0] * 0.5, north = z - LAKE[1] * 0.5;
+  x = surveyed(x) * 0.5; z = surveyed(z) * 0.5;
+  const east = x - surveyed(LAKE[0]) * 0.5, north = z - surveyed(LAKE[1]) * 0.5;
   // Spread the basin widest away from the south entrance and the east trail.
   const dx = east / (east < 0 ? 1.40 : 1.32);
   const dz = north / (north < 0 ? 1.12 : 1.015);
@@ -116,27 +119,29 @@ function lakeD(x, z) {
     + 0.24 * (fbm(x * 0.07 + 31, z * 0.07 - 12, 3) - 0.5);
   return Math.hypot(dx, dz) / wob / 1.1;
 }
-const ISLET = [LAKE[0] + 6.8, LAKE[1] - 5.2], ISLET_WIDTH = 8.05, ISLET_DEPTH = 5.95;
-const OUTCROP = [34, -30];                                // a rocky rise north-east of the lake
-function outcrop(x, z) { return 1 - sm(9, 27, Math.hypot(x - OUTCROP[0], (z - OUTCROP[1]) * 1.25)); }
-function H(x, z, footprint = 0, shapedBanks=true) {
-  const plot = GRASS_LAB ? plotDistance(x, z) : Infinity;
+const ISLET = [LAKE[0] + metres(6.8), LAKE[1] - metres(5.2)], ISLET_WIDTH = metres(8.05), ISLET_DEPTH = metres(5.95);
+const OUTCROP = locationOf([34, -30]);                                // a rocky rise north-east of the lake
+function outcrop(x, z) { return 1 - sm(metres(9), metres(27), Math.hypot(x - OUTCROP[0], (z - OUTCROP[1]) * 1.25)); }
+function H(worldX, worldZ, footprint = 0, shapedBanks=true) {
+  const x = surveyed(worldX), z = surveyed(worldZ);
+  footprint = surveyed(footprint);
+  const plot = GRASS_LAB ? plotDistance(worldX, worldZ) : Infinity;
   if (plot <= 5.6) return 1.8;
   // meadow: small undulation on rolling swells
   const meadow = 0.7 + 1.1 * fbm(x * 0.045 + 3, z * 0.045 - 1) + 0.25 * fbm(x * 0.22, z * 0.22, 3) + 3.2 * (fbm(x * 0.017 - 7, z * 0.017 + 5, 3) - 0.4);
   // Beyond this box even the longest possible lobe lies outside the bank.
-  const d = Math.abs(x - LAKE[0]) < 54 && Math.abs(z - LAKE[1]) < 43 ? lakeD(x, z) : 15;
+  const d = Math.abs(x - surveyed(LAKE[0])) < 54 && Math.abs(z - surveyed(LAKE[1])) < 43 ? lakeD(worldX, worldZ) : 15;
   // a wadeable shelf all round the shore, then a drop into the basin
   const bowl = shapedBanks ? -0.42*(1-sm(7.5,10.4,d))-6.55*(1-sm(1,8.2,d))-0.23
                            : -0.6*(1-sm(8.5,10.8,d))-4.4*(1-sm(1,8.5,d))-0.35;
   const t = shapedBanks ? sm(9.0,14.2,d) : sm(9.6,14,d);
   let h = bowl * (1 - t) + meadow * t;
-  const ix = x - ISLET[0], iz = z - ISLET[1];
+  const ix = x - surveyed(ISLET[0]), iz = z - surveyed(ISLET[1]);
   if (Math.abs(ix) < 15 && Math.abs(iz) < 12) {
     // A bedding shelf with a low landing to the east and a scalloped western scarp.
     const a = Math.atan2(iz, ix), lip = 1 + 0.14*Math.sin(3*a+0.7) + 0.085*Math.sin(5*a-1.1);
     const weathering = vnoise(x*0.60+3.8, z*0.48-9) - 0.5;
-    const r = Math.hypot((ix+iz*0.21)/ISLET_WIDTH, iz/ISLET_DEPTH) / (lip + 0.105*weathering);
+    const r = Math.hypot((ix+iz*0.21)/surveyed(ISLET_WIDTH), iz/surveyed(ISLET_DEPTH)) / (lip + 0.105*weathering);
     const apron = sm(-0.55,0.9,Math.cos(a-0.38));
     const crown = 2.05 - 0.035*ix + 0.13*(vnoise(x*0.65,z*0.65)-0.5);
     const shelf = crown - (0.32+0.85*apron)*sm(0.53,0.88+0.09*weathering,r)
@@ -144,17 +149,17 @@ function H(x, z, footprint = 0, shapedBanks=true) {
     h += (shelf-h)*(1-sm(0.91,1.40,r));
   }
   // A continuous stone shoulder carries the trail. Fractured rock emerges on its flanks.
-  const o = outcrop(x, z);
+  const o = outcrop(worldX, worldZ);
   if (o > 0) {
     const shoulder = 4.3 + 1.35 * vnoise(x * 0.065 + 4, z * 0.065 - 2);
-    const rough = sm(0.9, 4, trailDistance(x, z));
+    const rough = sm(0.9, 4, survey.trailDistance(x, z));
     h += o * (shoulder + rough * 3.8 * (ridged(x * 0.05 + 4, z * 0.05 - 2) - 0.44)) * t;
   }
   const e = Math.hypot(x, z * 1.05);
   h += sm(40, 76, e) * (4 + 8 * fbm(x * 0.04 + 9, z * 0.04 + 2));
   // Keep the mountain skyline anchored to the original valley as the walks extend up its lower slopes.
   const edgeDistance = Math.max(Math.abs(x), Math.abs(z));
-  const scale = edgeDistance > VALLEY_HALF ? 2 - VALLEY_HALF / edgeDistance : 1;
+  const scale = edgeDistance > survey.VALLEY_HALF ? 2 - survey.VALLEY_HALF / edgeDistance : 1;
   const range = e * scale, m = sm(84, 520, range);
   if (m > 0) {
     const mx = x * scale, mz = z * scale;
@@ -170,7 +175,7 @@ function H(x, z, footprint = 0, shapedBanks=true) {
     const prominence = sm(145,270,edgeDistance)*rg*((massif-0.44)*76 + (rg-0.60)*55);
     h += m * m * (23 + 12*massif + 106 * rg + 11 * crag * crag * rg + prominence) + foothills;
   }
-  const height = terrainHeight(x, z, h, shapedBanks);
+  const height = survey.terrainHeight(x, z, h, shapedBanks);
   return plot < 8.0 ? height + (1.8-height)*(1-sm(5.6, 8.0, plot)) : height;
 }
 function normalAt(x, z, e = 0.15) {
@@ -195,8 +200,8 @@ class TerrainState {
 }
 const TOLERANCE = 1 / 255;
 const SPECS = {
-  glow: { spread: 3 / 60, fade: 0.45 / 60, hz: 60, events: 1024 },
-  moist: { spread: 3 / 15, fade: 0.04 / 15, hz: 15, events: 64 },
+  glow: { spread: FIELD_SPREAD / 60, fade: 0.45 / 60, hz: 60, events: 1024 },
+  moist: { spread: FIELD_SPREAD / 15, fade: 0.04 / 15, hz: 15, events: 64 },
   wear: { spread: 0, fade: 0.008 / 15, hz: 15, events: 1024 },
 };
 const cellOf = (m) => Math.floor(m / CELL);
@@ -1123,7 +1128,7 @@ void main(){
     alb = mix(alb, face * (0.73 + 0.46 * n1), cliff);
     N = normalize(N + cliff * (vec3(0., 1., 0.) - N * N.y) * (0.68 * ledge - 0.26 - runnel * 0.20));
   }
-  vec2 hill=(p-vec2(-41.,-35.))/vec2(32.,30.);
+  vec2 hill=(p/${LAYOUT_SCALE}.-vec2(-41.,-35.))/vec2(32.,30.);
   float turf=(1.-smoothstep(.52,1.,dot(hill,hill)))*smoothstep(.27,.72,vN.y+.13*(n2-.5));
   alb=mix(alb,mix(vec3(.044,.116,.023),vec3(.19,.30,.059),n2)*(.70+.64*n3),turf);
   vec2 isle=p-vec2(${ISLET[0].toFixed(3)},${ISLET[1].toFixed(3)});
@@ -1226,7 +1231,7 @@ void main(){
     rough = mix(rough,ridge.a,alpine);
     N = normalize(mix(N,alpineNormal,alpine));
   }
-  vec2 toeDelta=p-vec2(${hollowArch[0]}.,${hollowArch[1]}.);
+  vec2 toeDelta=(p-vec2(${hollowArch[0]}.,${hollowArch[1]}.))/${LAYOUT_SCALE}.;
   vec2 toeStrike=vec2(${archStrike[0].toFixed(6)},${archStrike[1].toFixed(6)});
   vec2 toe=vec2(dot(toeDelta,toeStrike)-30.,dot(toeDelta,vec2(-toeStrike.y,toeStrike.x))-4.);
   float apron=1.-smoothstep(.74,1.,length(toe/vec2(33.,32.)));
@@ -2262,8 +2267,8 @@ const MILKY = lightMode ? null : program(FSQ, galaxyFragment);
 // ---------------------------------------------------------------- geometry
 // Preserve the lake's original triangles. The surrounding highlands use wider
 // intervals on each axis, meeting the inner grid at shared vertices.
-const INNER_RADIUS = 80, INNER_STEPS = lightMode ? 96 : 192, INNER_STEP = INNER_RADIUS / INNER_STEPS;
-const OUTER_STEP = 2 * INNER_STEP, outerSteps = Math.ceil((WORLD_HALF + 12 - INNER_RADIUS) / OUTER_STEP);
+const INNER_RADIUS = metres(80), INNER_STEPS = lightMode ? 96 : 192, INNER_STEP = INNER_RADIUS / INNER_STEPS;
+const OUTER_STEP = 2 * INNER_STEP, outerSteps = Math.ceil((WORLD_HALF + metres(12) - INNER_RADIUS) / OUTER_STEP);
 const NEAR = { S: 2 * (INNER_STEPS + outerSteps), half: INNER_RADIUS + outerSteps * OUTER_STEP };
 function terrainCoord(m) {
   const a = Math.abs(m);
@@ -2552,10 +2557,11 @@ function nearNy(near, x, z) {
   return near.nor[(j * (S + 1) + i) * 3 + 1];
 }
 // Blades per square metre in a full stand. bakeMeadow thins distant tiles.
-const GRASS_DENSITY = lightMode ? 30 : touch ? 70 : TEST ? 64 : 150;
-const START = GRASS_LAB ? [PLOT.x-1.8, PLOT.z+2.5] : [8, 30], SHORE_CAM = [19, 26];
+// Spread the existing blade budget across the larger footprint. Tufts, leaves, and contacts stay life-size.
+const GRASS_DENSITY = (lightMode ? 30 : touch ? 70 : TEST ? 64 : 150) / LAYOUT_SCALE ** 2;
+const START = GRASS_LAB ? [PLOT.x-1.8, PLOT.z+2.5] : locationOf([8, 30]), SHORE_CAM = locationOf([19, 26]);
 function southLanding(x,z) {
-  return GRASS_LAB ? 0 : 1-sm(0.20,1.35,((x-11)/15)**2+((z-28)/8)**2);
+  return GRASS_LAB ? 0 : 1-sm(0.20,1.35,((surveyed(x)-11)/15)**2+((surveyed(z)-28)/8)**2);
 }
 const clearOf = (x, z, level=waterLevel(x,z), ground) => (!GRASS_LAB || plotDistance(x, z) >= 7.8) && trailCover(x, z) < 0.02 && (level === 0 || (ground ?? H(x,z)) > level + 0.2) && Math.hypot(x - START[0], z - START[1]) > 3.5 && Math.hypot(x - SHORE_CAM[0], z - SHORE_CAM[1]) > 3.5;
 const inMap = (x, z, m = 2) => Math.abs(x) < WORLD_HALF - m && Math.abs(z) < WORLD_HALF - m;
@@ -2590,11 +2596,11 @@ function scatter(near, fixed, meshes) {
   const place = ([v,x,z,sx,sy,sz,yaw,tint]) => {
     const reach = Math.max(sx, sz);
     // Keep the tunnel tread and both exit landings free of protruding blocks.
-    const depth=z-caveCenter[1];
+    const depth=surveyed(z-caveCenter[1]);
     if(sy>.10 && depth>-21-reach && depth<11+reach &&
-       Math.abs(x-caveCenter[0]-caveAxis(depth))<1.45+1.25*reach) return;
+       Math.abs(surveyed(x-caveCenter[0])-caveAxis(depth))<1.45+1.25*reach) return;
     // Keep the sightline from the rose meadow to the golden crown open.
-    if (v === 2 && Math.hypot(x - 26, z - 44) < 3) return;
+    if (v === 2 && Math.hypot(x - metres(26), z - metres(44)) < 3) return;
     if (v !== 3 && (meadowDistance(x,z)<.92+reach/16 || clearingAt(x,z,reach) || trailDistance(x,z) < 0.85+1.2*reach || inRestArea(x,z,reach))) return;
     // A worn tread carries embedded grit. Leave ankle-high gravel in the verge.
     if (v===3 && sy>.065 && trailDistance(x,z)<.80+reach) return;
@@ -2624,28 +2630,28 @@ function scatter(near, fixed, meshes) {
     cluster(cx, cz, 0.8 + Math.pow(r(), 1.6) * 2.2, 3 + Math.floor(r() * 6));
   }
   for (let c = 0; c < 26; c++) {
-    const a = r() * 6.28, d = Math.sqrt(r()) * 16;
+    const a = r() * 6.28, d = Math.sqrt(r()) * metres(16);
     cluster(OUTCROP[0] + Math.cos(a) * d, OUTCROP[1] + Math.sin(a) * d / 1.25, 1.1 + Math.pow(r(), 1.3) * 2.6, 2 + Math.floor(r() * 5));
   }
   for (let m = 0; m < 16; m++) {
     let x, z, e, k = 0;
-    do { const a = r() * 6.28; e = 46 + r() * 14; x = Math.cos(a) * e; z = Math.sin(a) * e / 1.05; k++; } while ((H(x, z) > 13 || !inMap(x, z)) && k < 20);
+    do { const a = r() * 6.28; e = metres(46 + r() * 14); x = Math.cos(a) * e; z = Math.sin(a) * e / 1.05; k++; } while ((H(x, z) > 13 || !inMap(x, z)) && k < 20);
     const w = 0.6 + r() * 0.4;
     add(2, x, z, 1.45*w, w*(0.53+0.17*r()), w*(0.95+0.3*r()));
   }
 
   for (let q = 0; q < 26; q++) {
     let x, z, k = 0;
-    do { x = LAKE[0] + (r() * 2 - 1) * 30; z = LAKE[1] + (r() * 2 - 1) * 24; k++; } while ((lakeD(x, z) < 8.6 || lakeD(x, z) > 10.6) && k < 60);
+    do { x = LAKE[0] + (r() * 2 - 1) * metres(30); z = LAKE[1] + (r() * 2 - 1) * metres(24); k++; } while ((lakeD(x, z) < 8.6 || lakeD(x, z) > 10.6) && k < 60);
     const s0 = 0.4 + r() * 0.9; add(q % 2, x, z, s0, s0 * 0.8, s0 * 1.1);
   }
   // Part of the valley gravel collects in shallow bars a few metres
   // offshore. Reserve those stones from the same small-rock budget.
-  const shoals = [[14.5,20.5],[0.1,20.3],[-9.4,28.0],[-27.8,21.2],[-22.9,3.5],[-16.5,-12.8],[12.1,-1.4]];
+  const shoals = [[14.5,20.5],[0.1,20.3],[-9.4,28.0],[-27.8,21.2],[-22.9,3.5],[-16.5,-12.8],[12.1,-1.4]].map(locationOf);
   const barStones = 24, looseStones = (touch ? 900 : 1600) - shoals.length*barStones;
   for (let q = 0; q < looseStones; q++) {
     let x, z, k = 0;
-    if (q < 1000) do { x = LAKE[0] + (r() * 2 - 1) * 34; z = LAKE[1] + (r() * 2 - 1) * 28; k++; } while ((lakeD(x, z) < 9.6 || lakeD(x, z) > 12.4) && k < 60);
+    if (q < 1000) do { x = LAKE[0] + (r() * 2 - 1) * metres(34); z = LAKE[1] + (r() * 2 - 1) * metres(28); k++; } while ((lakeD(x, z) < 9.6 || lakeD(x, z) > 12.4) && k < 60);
     else { x = (r() * 2 - 1) * (VALLEY_HALF - 2); z = (r() * 2 - 1) * (VALLEY_HALF - 2); }
     const s0 = 0.04 + Math.pow(r(), 2) * 0.18; add(3, x, z, s0, s0 * 0.7, s0 * (0.8 + 0.4 * r()));
   }
@@ -2668,7 +2674,7 @@ function scatter(near, fixed, meshes) {
   // fragments below. Keep the whole footprint of each slab off the switchbacks.
   const cliffRand = rng(45780);
   for (let group = 0; group < 65; group++) {
-    const angle = cliffRand() * Math.PI * 2, radius = 6 + cliffRand() * 19;
+    const angle = cliffRand() * Math.PI * 2, radius = metres(6 + cliffRand() * 19);
     const cx = summit[0] + radius * Math.cos(angle), cz = summit[1] + radius * Math.sin(angle);
     const normal = normalAt(cx, cz);
     if (normal[1] > 0.89 || H(cx, cz) < 3.8) continue;
@@ -2706,7 +2712,7 @@ function scatter(near, fixed, meshes) {
   // Low shingle bars follow the outside bends. Each has a few exposed slate slabs among the gravel.
   const gravelRand = rng(31527), extraGravel = rng(14276);
   for (let group = 0; group < 27; group++) {
-    const cz = -67 + gravelRand() * 51, side = Math.sin(cz * 0.13) < 0 ? -1 : 1;
+    const cz = metres(-67 + gravelRand() * 51), side = Math.sin(surveyed(cz) * 0.13) < 0 ? -1 : 1;
     for (let stone = 0; stone < (touch ? 9 : 15); stone++) {
       const gravel = stone < 9 ? gravelRand : extraGravel;
       const z = cz + (gravel() - 0.5) * 4.6, x = riverX(z) + side * (1.55 + 1.72 * gravel());
@@ -2720,16 +2726,16 @@ function scatter(near, fixed, meshes) {
   for (const [side,dz,rx,ry,rz] of [
     [-1.73,4.5,0.71,0.74,0.88], [2.10,5.35,0.80,0.54,0.90],
   ]) {
-    const z=falls.lip+dz;
-    add(1,riverX(z)+side,z,rx,ry,rz,ledgeRand);
+    const z=falls.lip+metres(dz);
+    add(1,riverX(z)+metres(side),z,rx,ry,rz,ledgeRand);
   }
   // Shingle accumulates in tongues along the wash line. Leave bare seams of
   // wet sand between bars, and the centre of the landing pool free for the fox.
   const poolGravel=rng(714931);
   for (const [along,side] of [[2.9,-1],[4.4,1],[6.1,-1],[8.6,1],[10.2,1]]) {
     for (let i=0; i<(touch?13:23); i++) {
-      const z=falls.lip+along+1.42*(poolGravel()-poolGravel());
-      const x=riverX(z)+side*(2.63+1.12*(poolGravel()-poolGravel()));
+      const z=falls.lip+metres(along)+1.42*(poolGravel()-poolGravel());
+      const x=riverX(z)+side*(metres(2.63)+1.12*(poolGravel()-poolGravel()));
       const r=0.055+0.28*poolGravel()**2;
       add(3,x,z,r,0.39*r,(0.94+0.58*poolGravel())*r,poolGravel);
     }
@@ -2737,38 +2743,46 @@ function scatter(near, fixed, meshes) {
   // Common trees, saplings and a few old giants with space for their low branches.
   r = rng(2628268434); // The forest has its own seed, independent of the shoreline.
   const trees = [];
-  // Preserve the established planting seed across local river excavations.
+  // Evaluate the planting mask and the spacing between roots on the survey.
+  // Tree sizes, soil contacts and the actual walkable tread remain in metres.
   const plantingGrade=(x,z)=>H(x,z,0,false);
-  const ground = (x, z) => { const y = plantingGrade(x,z);
-    const slope=Math.hypot(plantingGrade(x+0.15,z)-plantingGrade(x-0.15,z),plantingGrade(x,z+0.15)-plantingGrade(x,z-0.15));
-    return y > 0.3 && y < 11 && 0.30/Math.hypot(0.30,slope) > 0.84 && lakeD(x, z) > 12.3 && clearOf(x,z,waterLevel(x,z,false),y) && Math.hypot(x - START[0], z - START[1]) > 7 && Math.hypot(x - SHORE_CAM[0], z - SHORE_CAM[1]) > 7 && inMap(x, z, 4) && outcrop(x, z) < 0.5; };
+  const ground = (x, z) => {
+    const y = plantingGrade(x,z), step = metres(.15);
+    const slope = Math.hypot(plantingGrade(x+step,z)-plantingGrade(x-step,z),
+      plantingGrade(x,z+step)-plantingGrade(x,z-step));
+    return y > .3 && y < 11 && .30/Math.hypot(.30,slope) > .84 && lakeD(x,z) > 12.3
+      && clearOf(x,z,waterLevel(x,z,false),y) && grovePathCover(x,z) < .02
+      && Math.hypot(x-START[0],z-START[1]) > metres(7)
+      && Math.hypot(x-SHORE_CAM[0],z-SHORE_CAM[1]) > metres(7)
+      && inMap(x,z,metres(4)) && outcrop(x,z) < .5;
+  };
   const room = (x, z, d) => {
-    if (inRestArea(x,z,0.9) || trailDistance(x, z) < (d > 10 ? 3.7 : d > 3 ? 2.8 : 1.65)) return false;
-    for (let q = 0; q < trees.length; q += 5) if (Math.hypot(trees[q] - x, trees[q + 2] - z) < d + (trees[q + 4] > 6 ? 3 : 0)) return false;
+    if (inRestArea(x,z,metres(.9)) || trailDistance(x, z) < metres(d > 10 ? 3.7 : d > 3 ? 2.8 : 1.65)) return false;
+    for (let q = 0; q < trees.length; q += 5) if (Math.hypot(trees[q] - x, trees[q + 2] - z) < metres(d + (trees[q + 4] > 6 ? 3 : 0))) return false;
     return true;
   };
   for (let t = 0; trees.length / 5 < 7 && t < 4000; t++) {
-    const x = (r() * 2 - 1) * (VALLEY_HALF - 6), z = (r() * 2 - 1) * (VALLEY_HALF - 6);
+    const x = (r() * 2 - 1) * (VALLEY_HALF - metres(6)), z = (r() * 2 - 1) * (VALLEY_HALF - metres(6));
     if (ground(x, z) && room(x, z, 12)) trees.push(x, H(x, z) - 0.08, z, r(), 7.5 + r() * 2.8);
   }
   const common = trees.length;
   for (let t = 0; (trees.length - common) / 5 < 88 && t < 12000; t++) {
-    const x = (r() * 2 - 1) * (VALLEY_HALF - 3), z = (r() * 2 - 1) * (VALLEY_HALF - 3);
+    const x = (r() * 2 - 1) * (VALLEY_HALF - metres(3)), z = (r() * 2 - 1) * (VALLEY_HALF - metres(3));
     if (ground(x, z) && room(x, z, 3.8)) trees.push(x, H(x, z) - 0.05, z, r(), 3.4 + r() * 3.0);
   }
   const grown = trees.length;
   const sapling = (x, z) => { if (ground(x, z) && room(x, z, 1.3)) trees.push(x, H(x, z) - 0.03, z, r(), 1.1 + r() * 1.3); };
-  for (let q = common; q < grown; q += 5) if (r() < 0.45) for (let k = 0, m = 2 + Math.floor(r() * 4); k < m; k++) { const a = r() * 6.28, d = 2 + r() * 2.8; sapling(trees[q] + Math.cos(a) * d, trees[q + 2] + Math.sin(a) * d); }
+  for (let q = common; q < grown; q += 5) if (r() < 0.45) for (let k = 0, m = 2 + Math.floor(r() * 4); k < m; k++) { const a = r() * 6.28, d = metres(2 + r() * 2.8); sapling(trees[q] + Math.cos(a) * d, trees[q + 2] + Math.sin(a) * d); }
   for (let g = 0; g < 14; g++) {
-    const cx = (r() * 2 - 1) * (VALLEY_HALF - 6), cz = (r() * 2 - 1) * (VALLEY_HALF - 6);
-    for (let k = 0, m = 3 + Math.floor(r() * 5); k < m; k++) sapling(cx + (r() - 0.5) * 6, cz + (r() - 0.5) * 6);
+    const cx = (r() * 2 - 1) * (VALLEY_HALF - metres(6)), cz = (r() * 2 - 1) * (VALLEY_HALF - metres(6));
+    for (let k = 0, m = 3 + Math.floor(r() * 5); k < m; k++) sapling(cx + (r() - 0.5) * metres(6), cz + (r() - 0.5) * metres(6));
   }
   // Give each outer walk a different skyline. Preserve the original valley's placement seeds.
   const upland = rng(319375);
   for (const [habitat, points] of Object.entries(rangeWalks)) {
     for (let i = 0; i < 45; i++) {
-      const [x, z] = besideWalk(points, upland, 3.4, 15);
-      if (Math.max(Math.abs(x), Math.abs(z)) < VALLEY_HALF || !inMap(x, z, 5)) continue;
+      const [x, z] = besideWalk(points, upland, metres(3.4), metres(15));
+      if (Math.max(Math.abs(x), Math.abs(z)) < VALLEY_HALF || !inMap(x, z, metres(5))) continue;
       const y = nearH(near, x, z);
       if (y < waterLevel(x, z) + 0.2 || nearNy(near, x, z) < 0.76) continue;
       if (habitat === 'east' && i % 3 === 0 && trailDistance(x, z) > 3.7) {
@@ -2790,14 +2804,14 @@ function scatter(near, fixed, meshes) {
   }
   // A few wind-shaped trees frame the uphill lip of each inner terrace.
   for (const [x,z,h] of [[-51,-21,3.8],[-25,-35,3.2],[-47,-41,4.4],[-50,13,3.3],
-    [47,41,3.8],[39,-35,3.4],[10,-49,3.1],[-23,53,3.6]]) {
+    [47,41,3.8],[39,-35,3.4],[10,-49,3.1],[-23,53,3.6]].map(locationOf)) {
     if (room(x,z,1.85) && nearNy(near,x,z)>0.60)
       trees.push(x,nearH(near,x,z)-0.12,z,0.59+0.33*upland(),h);
   }
   // Flat shoals around the new spring leave gaps for wading and the outlet.
   for (let i = 0; i < 160; i++) {
     const angle = upland() * Math.PI * 2, radius = 0.68 + 0.52 * upland();
-    const x = spring.x + Math.cos(angle) * 17.5 * radius, z = spring.z + Math.sin(angle) * 12 * radius;
+    const x = spring.x + Math.cos(angle) * metres(17.5) * radius, z = spring.z + Math.sin(angle) * metres(12) * radius;
     const scale = i % 19 === 0 ? 0.65 + 0.52 * upland() : 0.07 + 0.19 * upland();
     add(i % 19 === 0 ? 0 : 3, x, z, scale * 1.3, scale * 0.55, scale, upland);
   }
@@ -2808,9 +2822,9 @@ function scatter(near, fixed, meshes) {
   for (let t = 0; t < 4500 && recruits < 100; t++) {
     const parent = 5 * Math.floor(groveRand() * existing / 5);
     if (trees[parent+4] < 3.0) continue;
-    const angle = groveRand()*Math.PI*2, reach = 3.6 + groveRand()*5.8;
+    const angle = groveRand()*Math.PI*2, reach = metres(3.6 + groveRand()*5.8);
     const x = trees[parent]+Math.cos(angle)*reach, z = trees[parent+2]+Math.sin(angle)*reach;
-    if (!ground(x,z) || !room(x,z,2.75) || trailDistance(x,z)<2.8) continue;
+    if (!ground(x,z) || !room(x,z,2.75) || trailDistance(x,z)<metres(2.8)) continue;
     const h = 2.8 + 4.1*groveRand()**1.4;
     trees.push(x,nearH(near,x,z)-0.06,z,groveRand(),h);
     recruits++;
@@ -2823,7 +2837,7 @@ function scatter(near, fixed, meshes) {
     if (clearingAt(x,z,trees[i+4]*.18) || ground<waterLevel(x,z)+0.09 || (roof && ground+trees[i+4]>=roof.bottom && ground<=roof.top)) trees.splice(i,5);
   }
   // Seat the north-exit erratic before the procedural stones and trees reserve space.
-  place([0,45.0492,-37.1499,3.0451,3.6918,4.2538,5.15255,.44487]);
+  place([0,metres(45.0492),metres(-37.1499),3.0451,3.6918,4.2538,5.15255,.44487]);
   // Roots keep their space. Reserve the larger stone landmarks before scattering
   // extra desktop gravel, so quality settings agree on where the boulders sit.
   for (let i = 0; i < trees.length; i += 5) {
@@ -2846,7 +2860,7 @@ function scatter(near, fixed, meshes) {
     [3.08,1.64, 0.95,1.38,1.16, 0.78,0.29], [2.51,2.54, 0.91,0.83,0.83, 1.14,0.04],
     [3.61,3.12, 1.04,0.79,0.95, 2.94,0.21], [3.91,4.04, 0.74,0.60,0.70, 0.52,0.45],
   ]) {
-    const z = falls.lip + run, x = riverX(z) + lane;
+    const z = falls.lip + metres(run), x = riverX(z) + metres(lane);
     const ground = groundAt(x,z);
     let toe = ground;
     for (let i=0; i<12; i++) {
@@ -2903,7 +2917,7 @@ function scatter(near, fixed, meshes) {
 // Spiral crowns grow in small colonies at the margins of groves, treads and water.
 function growRosettes(sc, near, leaves) {
   const r = rng(11497);
-  const pockets = [[15, 27], [-28, 14], [-5, -39], [-25, -87], [-101, 5], [104, -18], [10, 102]];
+  const pockets = [[15, 27], [-28, 14], [-5, -39], [-25, -87], [-101, 5], [104, -18], [10, 102]].map(locationOf);
   for (let i = 0; i < sc.trees.length; i += 10) pockets.push([sc.trees[i], sc.trees[i + 2]]);
   for (const walk of [trail, ...Object.values(valleyWalks), ...Object.values(rangeWalks)]) {
     for (let i = 1; i < walk.length; i += 3) pockets.push(walk[i]);
@@ -2963,7 +2977,7 @@ function plantScatter(sc, near, shelterAt) {
   for (let q = 0; q < sc.trees.length; q += 5) coreAnchor(sc.trees[q], sc.trees[q + 2]);
   for (const v of [0, 1]) for (let q = 0; q < sc.rv[v].length; q += 4) if (sc.rs[v][q] > 0.9) coreAnchor(sc.rv[v][q], sc.rv[v][q + 2]);
   const nearA = (r0, r1) => { const a = anchors[Math.floor(r() * anchors.length)], t = r() * 6.2832, d = r0 + r() * (r1 - r0); return [a[0] + Math.cos(t) * d, a[1] + Math.sin(t) * d]; };
-  const shoreP = (d0, d1) => { let x, z, k = 0; do { x = LAKE[0] + (r() * 2 - 1) * 38; z = LAKE[1] + (r() * 2 - 1) * 32; k++; } while ((lakeD(x, z) < d0 || lakeD(x, z) > d1) && k < 60); return [x, z]; };
+  const shoreP = (d0, d1) => { let x, z, k = 0; do { x = LAKE[0] + (r() * 2 - 1) * metres(38); z = LAKE[1] + (r() * 2 - 1) * metres(32); k++; } while ((lakeD(x, z) < d0 || lakeD(x, z) > d1) && k < 60); return [x, z]; };
   const anywhere = () => [(r() * 2 - 1) * (VALLEY_HALF - 2), (r() * 2 - 1) * (VALLEY_HALF - 2)];
   const place = (gen) => { for (let t = 0; t < 30; t++) { const [x, z] = gen(); if (ok(x, z)) return [x, z]; } return null; };
   const k = touch ? 0.65 : 1;
@@ -3283,9 +3297,10 @@ function outsideView(planes, tile, width, depth = width) {
 // ---------------------------------------------------------------- build the scene
 const loc = (p, n) => gl.getAttribLocation(p, n);
 bootStatus('Building the valley terrain and trees…');
-const highSites = highCanopySites(H, vnoise, rng(914), VALLEY_HALF, trailCover, waterLevel);
+const grovePathCover = (x,z) => survey.trailCover(surveyed(x), surveyed(z));
+const highSites = highCanopySites(H, vnoise, rng(914), VALLEY_HALF, grovePathCover, waterLevel);
 function caveFloorGrowth(x,z) {
-  const depth=z-caveCenter[1], dx=x-caveCenter[0];
+  const depth=surveyed(z-caveCenter[1]), dx=surveyed(x-caveCenter[0]);
   if(depth < -21 || depth > 11 || Math.abs(dx)>5) return 1;
   const side=Math.abs(dx-caveAxis(depth));
   // Damp clumps gather along each wall. Leave a dry lane down the middle.
@@ -3293,7 +3308,7 @@ function caveFloorGrowth(x,z) {
   const verge=sm(.85,1.8,side)*pockets;
   return Math.max(verge,sm(2.8,4.2,side),sm(7,11,depth),1-sm(-21,-16,depth));
 }
-const caveHill = createCaveHill(H);
+const caveHill = createCaveHill(H, caveCenter, LAYOUT_SCALE);
 const { near, terrainFloor, wm, pondweed, surface, boulderCells, sc, rocks, forest, leaves, grass, plants, coilView, lanternView, sailwings, wildlife, heightRange } = buildValley();
 const far = (() => {
   const mesh=terrainFar(), terrain=uploadTerrain(mesh);
@@ -3306,7 +3321,7 @@ function uploadRidgeTrees(mesh) {
   for(let id=0;id+stride+1<mesh.pos.length/3;id++) {
     if(id%stride===sectors || random()>0.22) continue;
     const k=3*id, x=mesh.pos[k], y=mesh.pos[k+1], z=mesh.pos[k+2];
-    if(Math.max(Math.abs(x),Math.abs(z))<NEAR.half+8 || Math.hypot(x,z)>520 ||
+    if(Math.max(Math.abs(x),Math.abs(z))<NEAR.half+8 || Math.hypot(x,z)>metres(520) ||
        y<8 || y>80 || mesh.packedNormals[id*4+1]<21500) continue;
     const grove=vnoise(x*0.044,z*0.044);
     if(grove<0.46 || y>32+42*grove) continue;
@@ -3378,14 +3393,16 @@ function buildValley() {
   // the shoulders between treads and keep the steep mineral faces exposed.
   const canopySites = Array.from(sc.trees);
   for (const [x,z,h] of [[-50.2,-25,2.8],[-48.4,-24.6,1.45],[-35.8,-29.2,2.8],[-33.8,-29.8,1.35],
-    [-29.2,-27.4,1.95],[-48.4,-16.6,2.4],[-35.8,-12.4,1.65],[-26.8,-19,1.2],[-43,-14.2,1.35]]) {
+    [-29.2,-27.4,1.95],[-48.4,-16.6,2.4],[-35.8,-12.4,1.65],[-26.8,-19,1.2],[-43,-14.2,1.35]].map(locationOf)) {
     const y = nearH(near,x,z);
     if (nearNy(near,x,z) > 0.74 && trailDistance(x,z) > 2.5 && !rockAt(x,y+0.12,z,0.22,boulderCells))
       canopySites.push(x,y,z,vnoise(x*2.31,z*1.14),h);
   }
-  const corridors=walkingCorridor(groundTrails,[]), lowerBranches=new WeakMap();
+  // Preserve the open strip beside each surveyed trail as the valley widens:
+  // test the crown in the original planting plan, then render its actual size.
+  const corridors=walkingCorridor(survey.groundTrails,[]), lowerBranches=new WeakMap();
   const plantedRoots=new Set();
-  const treadHeight=(x,z)=>nearH(near,x,z);
+  const treadHeight=(x,z)=>nearH(near,metres(x),metres(z));
   const stands = forestStands(canopySites, highSites.instances, [sx,nearH(near,sx,sz)-0.08,sz,5.65,0.7317], vnoise, rng,
     (x,z,plantedY) => {
       const soil=Math.max(Math.abs(x),Math.abs(z)) < NEAR.half ? nearH(near,x,z) : H(x,z);
@@ -3396,7 +3413,7 @@ function buildValley() {
       const radius=h*(mesh.radius*spread+.18)+.12;
       if (meadowDistance(x,z)<1+radius/16) return false;
       if (!lowerBranches.has(mesh)) lowerBranches.set(mesh,lowCanopyRadii(mesh));
-      if (walkingClearance(corridors,treadHeight,x,y,z,h,spread,mesh,lowerBranches.get(mesh))<1) return false;
+      if (walkingClearance(corridors,treadHeight,surveyed(x),y,surveyed(z),h,spread,mesh,lowerBranches.get(mesh))<1) return false;
       plantedRoots.add(x+','+z);
       return true;
     });
@@ -3425,22 +3442,23 @@ function buildValley() {
       // The rose bench follows the east hillside. Smaller colonies follow the
       // sheltered west bank and a reach of the upper river. Break up their edges.
       const warp = (stand-0.5)*4, drift = (tuftBed-0.5)*0.22;
-      const bench = ((x-19-0.62*(z-36)+warp)/6.8)**2 + ((z-36)/13)**2;
-      const fen = ((x+30+warp)/9)**2 + ((z+6)/13)**2;
-      const upper = ((x-riverX(z)-6+warp)/5.2)**2 + ((z+46)/12)**2;
+      const sx = surveyed(x), sz = surveyed(z);
+      const bench = ((sx-19-0.62*(sz-36)+warp)/6.8)**2 + ((sz-36)/13)**2;
+      const fen = ((sx+30+warp)/9)**2 + ((sz+6)/13)**2;
+      const upper = ((sx-survey.riverX(sz)-6+warp)/5.2)**2 + ((sz+46)/12)**2;
       // Wind keeps the south landing cropped. Rose tufts collect in two
       // sheltered pockets; the silvery sedge between them opens onto the islet.
       const landing = southLanding(x,z);
-      const westTufts = ((x-4+0.45*(z-31)+0.38*warp)/3.0)**2+((z-31)/5.4)**2;
-      const eastTufts = ((x-18-0.64*(z-28)+0.44*warp)/3.1)**2+((z-28)/4.0)**2;
+      const westTufts = ((sx-4+0.45*(sz-31)+0.38*warp)/3.0)**2+((sz-31)/5.4)**2;
+      const eastTufts = ((sx-18-0.64*(sz-28)+0.44*warp)/3.1)**2+((sz-28)/4.0)**2;
       const pockets = landing*(1-sm(0.05,1.1,Math.min(westTufts,eastTufts)+drift));
       const broadRose = 1-sm(0.30,1.38,Math.min(bench,fen,upper)+drift);
       const rose = GRASS_LAB ? 0 : Math.max(broadRose*(1-0.6*landing),pockets)*(1-0.33*damp);
-      const hill=1-sm(.52,1,((x-summit[0])/32)**2+((z-summit[1])/30)**2);
-      const dx=x-hollowArch[0], dz=z-hollowArch[1];
+      const hill=1-sm(.52,1,((sx-survey.summit[0])/32)**2+((sz-survey.summit[1])/30)**2);
+      const dx=sx-survey.hollowArch[0], dz=sz-survey.hollowArch[1];
       const along=dx*archStrike[0]+dz*archStrike[1], across=dz*archStrike[0]-dx*archStrike[1];
-      const arch=(1-sm(8,13,Math.abs(across-archCrestOffset(along))))*sm(-25,-20,along)*(1-sm(28,38,along));
-      const lip=across-archCrestOffset(along);
+      const arch=(1-sm(8,13,Math.abs(across-survey.archCrestOffset(along))))*sm(-25,-20,along)*(1-sm(28,38,along));
+      const lip=across-survey.archCrestOffset(along);
       const crestDrift=((along+6)/5.4)**2+((lip-2.4-.55*Math.sin(along*.62))/1.6)**2;
       const shoulderDrift=((along-13)/4.1)**2+((lip-3.6+.22*(along-13))/2.0)**2;
       const pocketsOfRose=1-sm(.24,1.18,Math.min(crestDrift,shoulderDrift)+.50*(tuftBed-.5));
@@ -3448,8 +3466,8 @@ function buildValley() {
       const blush=Math.max(.74*scattered,pocketsOfRose)*arch;
       // Strands follow the two beds, with irregular sheltered pockets and an open tread.
       let bedGrass=0, petal=0, pollen=0;
-      if (!GRASS_LAB && x>0 && x<42 && z>31 && z<67) {
-        const radius=Math.min(Math.hypot((x-12)/10,(z-43)/8),Math.hypot((x-29)/10,(z-55)/8));
+      if (!GRASS_LAB && sx>0 && sx<42 && sz>31 && sz<67) {
+        const radius=Math.min(Math.hypot((sx-12)/10,(sz-43)/8),Math.hypot((sx-29)/10,(sz-55)/8));
         bedGrass=(1-sm(.58,1.12,radius+.17*(tuftBed-.5)))*sm(1.15,2.65,trailDistance(x,z));
         const band=Math.sin(.62*x-.36*z+3.4*tuftBed+stand);
         petal=.81*bedGrass*sm(.04,.86,band);
@@ -3478,7 +3496,7 @@ function buildValley() {
         data[i+1] = 0.62+1.60*sedge;
         return;
       }
-      const edge = Math.max(Math.abs(x), Math.abs(z)), upland = sm(51, 85, edge);
+      const edge = Math.max(Math.abs(x), Math.abs(z)), upland = sm(51, 85, surveyed(edge));
       const moisture = water > 0.02 ? sm(0.04, 0.80, y - water) : 1;
       const grade = nearNy(near, x, z);
       const soil = sm(0.49-.21*hill, 0.79-.16*hill, grade) * (1 - 0.73 * outcrop(x, z));
@@ -3993,7 +4011,7 @@ const pawContacts = createPawContacts(terrainFloor,
       terrainFloor(x,z+.10)-terrainFloor(x,z-.10))/.20;
     const dirt = !sand && (trailCover(x,z)>.06 || bank<7 && outcrop(x,z)<.29);
     if ((sand || dirt) && slope<.69) pawTracks.add(x,z,foxPose.yaw,radius,
-      pawToeCount(fox.species),sand?.93:.73,sand?'wet sand':'loose dirt',fox.species.id==='Rivergale' ? (leg%2===0 ? 1 : -1) : 0);
+      pawToeCount(fox.species),sand?.93:.73,sand?'wet sand':'loose dirt',fox.species.form==='plume' ? (leg%2===0 ? 1 : -1) : 0);
   },
   (x,z,depth,radius)=>{
     const level=waterLevel(x,z);
@@ -4040,7 +4058,7 @@ function advanceWater(dt) {
 function spore(r, cx, cz) {
   // The moisture sheet covers the world. Individual impacts follow the shower
   // around the hiker at constant density as the playable area grows.
-  const radius = VALLEY_HALF - 2, margin = WORLD_HALF - radius - 2;
+  const radius = survey.VALLEY_HALF - 2, margin = WORLD_HALF - radius - 2;
   const x = Math.max(-margin, Math.min(margin, cx)) + (r() * 2 - 1) * radius;
   const z = Math.max(-margin, Math.min(margin, cz)) + (r() * 2 - 1) * radius, y = H(x, z);
   if (y < waterLevel(x,z)) wetContact(x,z,0.24,0.30);
@@ -4048,22 +4066,22 @@ function spore(r, cx, cz) {
 }
 
 // Pods ride the surface to the lip, then fall for the same flight time as the curtain.
-const PODS = 8;
+const PODS = 8, podStart = metres(-62), podEnd = metres(-14);
 const podPaths = Array.from({ length: PODS }, (_, i) => {
   const lane = 0.22 + 0.11 * Math.sin(i * 2.7);
   const lip = lipZ(lane), [footX, footZ] = landingAt(lane);
   const head = riverLevel(falls.lip), drop = head - riverLevel(footZ);
   const flightTime = Math.sqrt(2 * drop / 9.81);
-  const drift = (48 - (footZ - lip)) / (70 - flightTime);
-  const takeoff = (lip + 62) / drift;
-  return { lane, lip, footX, footZ, head, flightTime, drift, takeoff, landing: takeoff + flightTime };
+  const drift = 0.67, takeoff = (lip - podStart) / drift;
+  const landing = takeoff + flightTime, period = landing + (podEnd-footZ)/drift;
+  return { lane, lip, footX, footZ, head, flightTime, drift, takeoff, landing, period };
 });
-const podAge = (i, t) => (70 * i / PODS + t) % 70;
+const podAge = (i, t) => (podPaths[i].period * i / PODS + t) % podPaths[i].period;
 function podPosition(i, t) {
   const path = podPaths[i], age = podAge(i, t);
   let z, level;
   const flight = Math.min(1, Math.max(0, (age - path.takeoff) / path.flightTime));
-  if (age < path.takeoff) z = -62 + age * path.drift;
+  if (age < path.takeoff) z = podStart + age * path.drift;
   else if (age < path.landing) z = path.lip + (path.footZ - path.lip) * flight;
   else z = path.footZ + (age - path.landing) * path.drift;
   const guide = 1 - sm(0, 3, Math.max(0, path.lip - z, z - path.footZ));
@@ -4155,8 +4173,7 @@ const player = { x: START[0], z: START[1], y: 0, yaw: GRASS_LAB ? 0.05 : 0.16, p
 player.y = H(player.x, player.z);
 function readPreference(key) {
   try {
-    const value=localStorage.getItem('tarn.' + key);
-    return value===null && key==='individual.Ajax' ? localStorage.getItem('tarn.individual.Reedwake') : value;
+    return localStorage.getItem('tarn.' + key);
   } catch { return null; }
 }
 function savePreference(key, value) {
@@ -4278,15 +4295,20 @@ function updateFox(dt, ground, distance, alongBody, running) {
   foxPose.landingTime += dt;
   const settle = player.grounded ? foxPose.impact * sm(0,0.055,foxPose.landingTime) * (1-sm(0.055,0.23,foxPose.landingTime)) : 0;
   const rideHeight=slide.ride.active?Math.max(0,player.y-ground):0;
-  const sole = ground + rideHeight + Math.min(0.10*size,Math.max(-0.05,0.225*(front+rear-2*ground))) + 0.02;
-  foxPose.height = player.grounded ? Math.max(ground - 0.05, foxPose.height + (sole-foxPose.height)*ease) : player.y + 0.02;
-  const follow = player.swimming || skimming || player.onStone ? player.y : ground + 0.65*Math.max(0, player.y-ground);
-  chase.height += (follow - chase.height) * -Math.expm1(-10*dt);
+  const padClearance = fox?.jump && !player.swimming && !slide.ride.active ? 0 : .02;
+  const sole = ground + rideHeight + Math.min(0.10*size,Math.max(-0.05,0.225*(front+rear-2*ground))) + padClearance;
+  foxPose.height = player.grounded ? Math.max(ground - 0.05, foxPose.height + (sole-foxPose.height)*ease) : player.y + padClearance;
+  if (flying && fox?.jump) {
+    chase.height = followFlightHeight(chase.height, player.y, player.vy, dt);
+  } else {
+    const follow = player.swimming || skimming || player.onStone ? player.y : ground + 0.65*Math.max(0, player.y-ground);
+    chase.height += (follow - chase.height) * -Math.expm1(-10*dt);
+  }
   const reverse = Math.abs(alongBody) > 0.0001 ? alongBody < 0 : foxPose.backing;
   const stride = Math.max(distance, Math.abs(foxPose.turn)*0.33) * (reverse ? -1 : 1);
   const phase = player.grounded || player.swimming ? -1 : Math.min(0.94, 0.24 + 0.70*player.flight/(player.flightDuration ?? jumpDuration));
   const grade = player.grounded ? Math.max(-1, Math.min(1, (front-rear)/(2*span))) * sm(0.1,0.6,distance/dt) : 0;
-  fox?.advance(dt,stride,running && distance/dt>2,foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride);
+  fox?.advance(dt,stride,running && (!!fox?.jump || distance/dt>2),foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride);
 }
 
 const CHASE_FOV = 1.04;
@@ -4360,7 +4382,7 @@ function setCamera(third, remember = true) {
 }
 function toggleCamera() { if (fox) setCamera(!thirdPerson); }
 
-async function chooseAnimal(species, seed=Number(readPreference('individual.'+species.id))>>>0, remember=true) {
+async function chooseAnimal(species, seed=individualSeed(species,readPreference), remember=true) {
   const version = ++selection, picker = document.getElementById('animalChoice');
   const status = document.getElementById('animalStatus');
   picker.value = species.id;
@@ -4374,8 +4396,14 @@ async function chooseAnimal(species, seed=Number(readPreference('individual.'+sp
     if (version !== selection) { next.dispose(); return; }
     const previous = fox;
     fox = next;
+    const portrait = document.getElementById('morphPortrait');
+    portrait.src = new URL('./portraits/' + species.id.toLowerCase() + '.webp', import.meta.url);
+    portrait.alt = species.label + ' in the Tarn class codex';
+    portrait.hidden = false;
+    document.getElementById('morphAffinity').textContent = species.affinity;
     slide.reset(); swimFromSlide=0;
     document.getElementById('bSlide').disabled=!species.authored;
+    document.getElementById('bJump').title=next.jump?'Tap to jump · hold and release to charge':'Jump';
     document.getElementById('animalGestures').hidden=!species.tarnid;
     previous?.dispose();
     bladeContact?.reset();
@@ -4455,7 +4483,7 @@ function crossSlope(dx, dz, draft) {
 }
 
 const pushDuration = 0.15;
-let jumpBuffer = 0, pushTime = 0;
+let jumpBuffer = 0, pushTime = 0, touchJump = false;
 function traceSkid(paws,dt){
   const {water,dig,speed}=slide.ride;
   if(speed<.04)return;
@@ -4482,12 +4510,17 @@ function traceSkid(paws,dt){
 function stepPlayer(dt) {
   if (jumpBuffer > 0) {
     if (player.swimming) jumpBuffer = 0;
-    else if (player.grounded) { pushTime = pushDuration; jumpBuffer = 0; }
+    else if (player.grounded) { jumpBuffer = 0; jump(); }
     else jumpBuffer -= dt;
   }
   if (pushTime > 0) {
     pushTime = player.grounded ? Math.max(0,pushTime-dt) : 0;
     if (pushTime === 0 && player.grounded) requestJump(player);
+  }
+  if (fox?.jump) {
+    if (player.swimming || slide.ride.active) fox.jump.reset();
+    const heightRatio = fox.jump.step(dt, !!(keys.Space || touchJump || controller.input.jump));
+    if (heightRatio) requestJump(player,heightRatio);
   }
   let mx = controller.input.x, mz = controller.input.forward;
   if (keys.KeyW || keys.ArrowUp) mz += 1; if (keys.KeyS || keys.ArrowDown) mz -= 1;
@@ -4505,7 +4538,7 @@ function stepPlayer(dt) {
     const {x,z}=player, span=.55;
     const slopeX=(climbingSupport(x+span,z)-climbingSupport(x-span,z))/(2*span);
     const slopeZ=(climbingSupport(x,z+span)-climbingSupport(x,z-span))/(2*span);
-    slideExit=slide.step(player,{dt,held:slideHeld,enabled:pushTime===0,forward:mz,steer:Math.max(-1,Math.min(1,mx)),
+    slideExit=slide.step(player,{dt,held:slideHeld,enabled:pushTime===0 && !fox?.jump?.pending,forward:mz,steer:Math.max(-1,Math.min(1,mx)),
       slopeX,slopeZ,depth:level-climbingSupport(x,z,ground)});
   }
   if(slideExit==='bound')requestJump(player,.48);
@@ -4516,12 +4549,19 @@ function stepPlayer(dt) {
     foxPose.turn=delta*-Math.expm1(-8*dt);foxPose.yaw+=foxPose.turn;
     foxPose.bend=ride.lean*.24;foxPose.backing=false;foxPose.reverseYaw=null;
   }
-  const speedLimit = usingSlide ? 0 : steerFox(foxPose,mx,mz,moveYaw,run,dt,!player.grounded&&!player.swimming);
+  let speedLimit = usingSlide ? 0 : steerFox(foxPose,mx,mz,moveYaw,run,dt,!player.grounded&&!player.swimming);
+  if (!run && fox?.walkSpeed && !player.swimming) speedLimit *= fox.walkSpeed/1.9;
+  if (fox?.walk) {
+    const eligible=thirdPerson && !run && player.grounded && !usingSlide && !player.scrambling && !fox.jump.pending;
+    speedLimit=fox.walk.speed(dt,speedLimit,eligible,Math.hypot(player.vx,player.vz));
+    if (fox.jump.crouching) speedLimit=0;
+  }
   const waterDrag = player.swimming ? 0.69 : 1 - 0.40 * sm(0.02, draft + 0.08, depth);
   const pace = speedLimit * waterDrag;
   let vx = Math.sin(foxPose.yaw)*pace, vz = -Math.cos(foxPose.yaw)*pace;
   if (!thirdPerson || !fox) {
-    const scale = (run ? 4.2 : 1.9)*waterDrag / Math.max(1, len);
+    const moveSpeed = run ? 4.2 : player.swimming ? 1.9 : fox?.walkSpeed ?? 1.9;
+    const scale = (fox?.jump?.crouching ? 0 : moveSpeed)*waterDrag / Math.max(1, len);
     const sy = Math.sin(moveYaw), cy = Math.cos(moveYaw);
     vx = (sy*mz+cy*mx)*scale; vz = (-cy*mz+sy*mx)*scale;
   }
@@ -4624,7 +4664,10 @@ function stepPlayer(dt) {
 
 function jump() {
   if (!started || menu.open || capture?.viewing || player.swimming || slide.ride.active) return;
-  if (player.grounded) { if (pushTime === 0) pushTime = pushDuration; }
+  if (player.grounded) {
+    if (fox?.beginJump) fox.beginJump();
+    else if (pushTime === 0) pushTime = pushDuration;
+  }
   else if (player.vy < 0) jumpBuffer = 0.12;
 }
 
@@ -5002,7 +5045,7 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   if(pawTracks) pawTracks.draw(VP,mirror,mirror<0 ? reflectionLevel-.02 : -1e9,lightDirection);
   common(ROCK, eye, VP, mirror, t); drawRocks(VP, mirror, opts.px * 400 / opts.tanY, planes);
   gl.disable(gl.CULL_FACE);
-  if (!outsideView(planes,fallsBounds,7.8,4.2)) {
+  if (!outsideView(planes,fallsBounds,metres(7.8),metres(4.2))) {
     common(cascade.curtain,eye,VP,mirror,t); cascade.sheet();
   }
   const nearCaveCaps=activities && Math.hypot(eye[0]-caveCenter[0],eye[2]-caveCenter[1]-5)<45;
@@ -5133,7 +5176,7 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   exposure = 0.95 + 0.3 * night + 0.3 * storm + 0.36 * twilight * (1 - night);
   turnSky(t);
   uploadSurfaceWaves();
-  wildlife?.update(t, cam.eye);
+  wildlife?.update(t, cam.eye, fox?.species.id);
   frameNumber++;
   lightDirection = norm(starDirection.map((v, i) => v * (1 - night) + PLANET[i] * night));
   lightColor = starColor.map((v, i) => v * (1 - night) + MOONCOL[i] * night);
@@ -5155,11 +5198,11 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
     // One planar reflection shared by the lake and the uphill river. Near the stream it
     // follows the local water elevation. Reaches at other heights blend into a sky reflection.
     const channelX = riverX(cam.eye[2]), channelLevel = waterLevel(channelX, cam.eye[2]);
-    const basinDistance = Math.hypot((cam.eye[0] - spring.x) / 18, (cam.eye[2] - spring.z) / 12);
+    const basinDistance = Math.hypot((cam.eye[0] - spring.x) / metres(18), (cam.eye[2] - spring.z) / metres(12));
     reflectionLevel = Math.max(spring.level * (1 - sm(1.5, 2.4, basinDistance)),
-      channelLevel * (1 - sm(5, 14, Math.abs(cam.eye[0] - channelX))));
+      channelLevel * (1 - sm(metres(5), metres(14), Math.abs(cam.eye[0] - channelX))));
     const outlet=outletAt(cam.eye[0],cam.eye[2]);
-    if(outlet) reflectionLevel=outlet.level*(1-sm(outlet.width,outlet.width+8,outlet.d));
+    if(outlet) reflectionLevel=outlet.level*(1-sm(outlet.width,outlet.width+metres(8),outlet.d));
     reflectionVP.set(VP);
     for (let i = 0; i < 4; i++) reflectionVP[12 + i] += 2 * reflectionLevel * VP[4 + i];
     const rw = Math.max(1, w >> 1), rh = Math.max(1, h >> 1);
@@ -5202,7 +5245,7 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   }
   gl.depthMask(false);
   gl.colorMask(true, true, true, true);
-  if (waterInView && !outsideView(waterPlanes,fallsBounds,7.8,4.2)) {
+  if (waterInView && !outsideView(waterPlanes,fallsBounds,metres(7.8),metres(4.2))) {
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE_MINUS_SRC_ALPHA);
     common(cascade.spray,cam.eye,VP,1,t); cascade.drops(h*0.91);
   }
@@ -5342,12 +5385,12 @@ function frame(now) {
   if (audio) {
     // what the ears get: the gust where you stand, how far the river and the lake are and which side they are on
     const gust = wind.sample(player.x,player.z);
-    const rz = Math.max(spring.z, Math.min(-8, player.z)), rx = riverX(rz);
+    const rz = Math.max(spring.z, Math.min(metres(-8), player.z)), rx = riverX(rz);
     const outlet=outletAt(player.x,player.z);
-    const riverDistance = outlet?.d ?? Math.hypot(player.x - rx, Math.max(0, spring.z - player.z, player.z + 8));
+    const riverDistance = outlet?.d ?? Math.hypot(player.x - rx, Math.max(0, spring.z - player.z, player.z + metres(8)));
     audio.update({ wind: windStrength(), gust, height: player.y, night, storm,
       falls: [Math.hypot(player.x-riverX(falls.lip),player.z-falls.lip),bearing(riverX(falls.lip),falls.lip)],
-      river: [riverDistance, bearing(outlet?.x ?? rx, outlet?.z ?? rz)], lake: [Math.max(0, (lakeD(player.x, player.z) - 10.5) * 2.2), bearing(LAKE[0], LAKE[1])] });
+      river: [riverDistance, bearing(outlet?.x ?? rx, outlet?.z ?? rz)], lake: [Math.max(0, (lakeD(player.x, player.z) - 10.5) * metres(2.2)), bearing(LAKE[0], LAKE[1])] });
   }
   acc.t += dt;
   if (!wall) wall = now - elapsed * 1000;
@@ -5393,7 +5436,8 @@ function cycleMode() { setMode(mode === BOXEL ? DENSE : BOXEL); refreshModeUI();
 function resetMovement() {
   for (const k in keys) keys[k] = false;
   player.vx = player.vz = player.bob = 0;
-  slide.reset(); touchSlide=false;
+  slide.reset(); touchSlide=touchJump=false; fox?.walk?.reset();
+  jumpBuffer=pushTime=0; fox?.jump?.reset();
   document.getElementById('bSlide').setAttribute('aria-pressed','false');
   stick = { x: 0, y: 0, id: null };
   lookId = lookLast = null;
@@ -5525,7 +5569,18 @@ function bindInput() {
     }, { passive: false });
     button.onclick = action;
   }
-  bindFieldAction('bJump', jump);
+  const jumpButton=document.getElementById('bJump');
+  jumpButton.addEventListener('pointerdown',event=>{
+    if(event.button!==0 || !started || menu.open)return;
+    event.preventDefault();
+    jumpButton.setPointerCapture(event.pointerId);
+    touchJump=true;
+    jump();
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])
+    jumpButton.addEventListener(type,()=>{touchJump=false;});
+  // Keyboard/assistive activation can deliver a click without pointer input.
+  jumpButton.addEventListener('click',event=>{if(event.detail===0)jump();});
   const slideButton=document.getElementById('bSlide');
   slideButton.addEventListener('pointerdown',event=>{
     if(!started || menu.open)return;
@@ -5601,7 +5656,7 @@ function bindGrassLab() {
     event.currentTarget.textContent = [thirdPerson ? 'Chase view' : 'First person', 'Side view', 'Overhead view'][labView];
     post.previous = null;
   };
-  document.querySelector('#intro p').textContent = 'Walk the fox through a 10 × 10 m patch. Mark contact to see the fox touch a blade in mint and that blade push a neighbour in amber.';
+  document.querySelector('#intro p').textContent = 'Walk through a 10 × 10 m grass patch. Mark contact to see a touched blade in mint and its neighbour in amber.';
   document.getElementById('go').textContent = 'Enter grass lab';
 }
 
@@ -5624,32 +5679,36 @@ function outletBankView(run, across, along) {
   const [poolX,poolZ] = outletPoint(run, run.length - 1);
   return {eye:[x,H(x,z)+1.65,z], yaw:Math.atan2(poolX-x,z-poolZ), pitch:-.12};
 }
+function surveyEye(x,z,height) {
+  const [wx,wz] = locationOf([x,z]);
+  return [wx,H(wx,wz)+height,wz];
+}
 const VIEWS = {
   amber: skyView(skyBodies.amber),
   rose: skyView(skyBodies.rose),
   ocean: skyView(skyBodies.ocean),
   ice: skyView(skyBodies.ice),
-  grove: { eye: [-62, H(-62,46)+1.65, 46], yaw: -.75, pitch: .09 },
-  cave: { eye:[caveCenter[0],H(caveCenter[0],-7)+1.65,-7],yaw:0,pitch:.06 },
-  mushrooms: { eye:[15.9,H(15.9,52)+1.65,52],yaw:0,pitch:.05 },
-  meadow: { eye: [21, H(21,57)+1.65, 57], yaw: Math.atan2(-17,26), pitch: -.03 },
-  shallows: { eye: [8, H(8,22.7)+1.65, 22.7], yaw: .85, pitch: -.35 },
+  grove: { eye: surveyEye(-62,46,1.65), yaw: -.75, pitch: .09 },
+  cave: { eye: surveyEye(survey.caveCenter[0],-7,1.65),yaw:0,pitch:.06 },
+  mushrooms: { eye: surveyEye(15.9,52,1.65),yaw:0,pitch:.05 },
+  meadow: { eye: surveyEye(21,57,1.65), yaw: Math.atan2(-17,26), pitch: -.03 },
+  shallows: { eye: surveyEye(8,22.7,1.65), yaw: .85, pitch: -.35 },
   // Eye height on the lake-facing edge of the summit clearing.
-  summit: { eye: [-39.8, H(-39.8,-34.2)+1.65, -34.2], yaw: Math.atan2(LAKE[0]+39.8,-34.2-LAKE[1]), pitch: -0.2 },
+  summit: { eye: surveyEye(-39.8,-34.2,1.65), yaw: Math.atan2(LAKE[0]+metres(39.8),metres(-34.2)-LAKE[1]), pitch: -0.2 },
   trail: { eye: [trail[0][0], H(...trail[0]) + 1.65, trail[0][1]], yaw: Math.atan2(trail[1][0] - trail[0][0], trail[0][1] - trail[1][1]), pitch: 0.02 },
-  falls: { eye: [-3.20,H(-3.20,-40.0)+1.65,-40.0],
-    yaw: Math.atan2(riverX(falls.lip+0.75)+3.20,-40.0-falls.lip-0.75), pitch: 0.15 },
+  falls: { eye: surveyEye(-3.20,-40.0,1.65),
+    yaw: Math.atan2(riverX(falls.lip+metres(0.75))+metres(3.20),metres(-40.75)-falls.lip), pitch: 0.15 },
   willow: outletBankView(lakeOutlets[0], 0, 4.3),
   reedwater: outletBankView(lakeOutlets[1], 6.1, -1),
-  river: { eye: [riverX(-40) + 2.6, H(riverX(-40) + 2.6, -40) + 2.4, -40], yaw: -0.66, pitch: -0.54 },
+  river: { eye: surveyEye(survey.riverX(-40)+2.6,-40,2.4), yaw: -0.66, pitch: -0.54 },
   stones: { eye: [OUTCROP[0] - 7, H(OUTCROP[0] - 7, OUTCROP[1] + 6) + 1.7, OUTCROP[1] + 6], yaw: Math.atan2(7, 6), pitch: -0.3 },
   boulder: { eye: [OUTCROP[0] - 7, H(OUTCROP[0] - 7, OUTCROP[1] + 6) + 1.7, OUTCROP[1] + 6], yaw: Math.atan2(7, 6) - 0.62, pitch: -0.52 },
   verge: { eye: [trail[3][0] + 0.6, H(trail[3][0] + 0.6, trail[3][1]) + 1.65, trail[3][1]], yaw: Math.atan2(trail[4][0] - trail[3][0], trail[3][1] - trail[4][1]) + 0.35, pitch: -0.5 },
   shore: { eye: [SHORE_CAM[0], H(...SHORE_CAM) + 2.6, SHORE_CAM[1]], yaw: -0.95, pitch: -0.24, motes: true },
   planet: { eye: [START[0], H(...START) + 1.7, START[1]], yaw: 0.05, pitch: 0.12, motes: true },
-  sunset: { eye: [12, H(12, 4) + 1.7, 4], yaw: -1.5, pitch: 0.08, motes: true },
-  outcrop: { eye: [12, H(12, -14) + 1.7, -14], yaw: 0.9, pitch: 0.05, motes: true },
-  beach: { eye: [12.5, H(12.5, 28) + 1.5, 28], yaw: -1.9, pitch: -0.32, motes: false },
+  sunset: { eye: surveyEye(12,4,1.7), yaw: -1.5, pitch: 0.08, motes: true },
+  outcrop: { eye: surveyEye(12,-14,1.7), yaw: 0.9, pitch: 0.05, motes: true },
+  beach: { eye: surveyEye(12.5,28,1.5), yaw: -1.9, pitch: -0.32, motes: false },
   stack: { eye: [ISLET[0] + 11, 1.5, ISLET[1] + 7.4], yaw: -0.98, pitch: -0.08, motes: false },
   galaxy: { eye: [START[0], H(...START) + 1.7, START[1]], yaw: 2.75, pitch: 0.48, motes: false },
   coil: coilView,
@@ -5674,24 +5733,24 @@ function scripted(m, frames = 900, view = 'shore') {
   const r = rng(4242); simT = 0;
   if (view === 'render') { render(12.0, VIEWS[frames]); return {}; }
   const t0 = performance.now();
-  let stride = 0, foot = 1, px = 9, pz = 9;
+  let stride = 0, foot = 1, px = metres(9), pz = metres(9);
   for (let f = 0; f < frames; f++) {
     const dt = 1 / 60; simT += dt; riverEvents(simT, dt);
     // a hiker along the south-east shore and into the shallows, then back out with wet feet
-    const a = 0.9 + f / frames * 1.6, R = 20.4 + 4.8 * Math.sin(f / frames * Math.PI);
+    const a = 0.9 + f / frames * 1.6, R = metres(20.4 + 4.8 * Math.sin(f / frames * Math.PI));
     const nx = LAKE[0] + Math.cos(a) * R * 1.2, nz = LAKE[1] + Math.sin(a) * R * 0.95;
     if (f < 760) stride += Math.hypot(nx - px, nz - pz); px = nx; pz = nz;
     const wetNow = H(px, pz) < WATER;
     if (f < 760 && stride > 0.55) { stride -= 0.55; foot = -foot; footstep(px + 0.14 * foot, pz, wetNow, wetNow ? 1 : 0.6, false); }
     if (f === 380 || f === 800) splash(LAKE[0] + (f === 380 ? 4 : -2), LAKE[1] + (f === 380 ? 2 : 10), true);
-    if (f >= 760) { const q = (f - 760) / 140, wx = 17.2 - 7.6 * q, wz = 26.8 - 3.2 * q; stride += 0.03; if (stride > 0.55) { stride = 0; foot = -foot; footstep(wx + 0.14 * foot, wz, false, 1, false); } }
-    if (f === 850) splash(10.4, 21.2, false);
+    if (f >= 760) { const q = (f - 760) / 140, wx = metres(17.2 - 7.6 * q), wz = metres(26.8 - 3.2 * q); stride += 0.03; if (stride > 0.55) { stride = 0; foot = -foot; footstep(wx + 0.14 * foot, wz, false, 1, false); } }
+    if (f === 850) splash(metres(10.4), metres(21.2), false);
     if (f === 210) splash(spring.x - 4, spring.z + 1, true);
-    if (f === 865) splash(112, -5, false);
+    if (f === 865) splash(metres(112), metres(-5), false);
     // Cross the clear inner gravel bar below the falls. The waterline
     // determines which contacts excite the water and which leave wet prints.
     if (f>=850 && f<=898 && (f-850)%12===0) {
-      const step=(f-850)/12, z=-42.25+.15*step, x=riverX(z)+1.0+.41*step;
+      const step=(f-850)/12, z=metres(-42.25+.15*step), x=riverX(z)+metres(1.0+.41*step);
       const depth=waterLevel(x,z)-H(x,z);
       footstep(x,z,depth>.035,1,false,depth);
     }
@@ -5715,7 +5774,8 @@ function scripted(m, frames = 900, view = 'shore') {
   const saved = playableById(qs.get('animal')) ?? playableById(readPreference('animal')) ?? primaryAnimal;
   const avatarReady = TEST ? null : chooseAnimal(saved,undefined,false).then(async () => {
     if (!fox && saved !== primaryAnimal) await chooseAnimal(primaryAnimal,undefined,false);
-    if (!fox && saved !== unicorn) await chooseAnimal(unicorn,undefined,false);
+    const fallback = playableById('Lirren');
+    if (!fox && saved !== fallback) await chooseAnimal(fallback,undefined,false);
   });
   bootStatus('Loading the animal, field engine and forest textures…');
   const [fieldEngine, [rock, bark, barkNormal, floor], sprays] = await Promise.all([loadEngine(), surfacesReady, leafSpraysReady, avatarReady, prepareSky()]);
@@ -5749,7 +5809,7 @@ function scripted(m, frames = 900, view = 'shore') {
   refreshModeUI();
   document.getElementById('status').textContent = '';
   if (touch) { document.getElementById('go').textContent = GRASS_LAB ? 'Enter grass lab' : 'Tap to step onto the shore'; document.getElementById('keys').innerHTML = '<b>left thumb</b><span>walk, pull back, or push forward to run</span><b>right thumb</b><span>look</span><b>buttons</b><span>jump, throw, or open the field menu</span>'; }
-  window.__game = { setNight: (v) => { night = nightTarget = v; }, setDay: (a) => { day = a === null ? 'still' : 'paused'; dayAngle = a ?? 0; shadowKeys.stale = true; },
+  window.__game = { layoutScale: LAYOUT_SCALE, setNight: (v) => { night = nightTarget = v; }, setDay: (a) => { day = a === null ? 'still' : 'paused'; dayAngle = a ?? 0; shadowKeys.stale = true; },
     runDay: (seconds) => { day = 'running'; for (let s = 0; s < seconds; s += 1 / 30) { advanceDay(1 / 30); placeStar(); } day = 'paused'; }, setStorm: (v) => { storm = stormTarget = v; }, look: (view, pitch, yaw) => { const c = typeof view === 'string' ? VIEWS[view] : view; Object.assign(player, { x: c.eye[0], y: c.eye[1] - 1.65, z: c.eye[2], yaw: c.yaw + (yaw ?? 0), pitch: pitch ?? c.pitch, bob: 0, vx: 0, vz: 0 });
       player.grounded = true; player.onStone = false; player.swimming = player.scrambling = false;
       player.vy = player.flight = player.stride = player.stroke = 0;
@@ -5758,11 +5818,11 @@ function scripted(m, frames = 900, view = 'shore') {
         player.y=level-fox.draft; player.swimming=true; player.grounded=false;
       }
       foxPose.yaw = player.yaw; foxPose.reverseYaw = null; foxPose.pitch = foxPose.roll = 0;
-      jumpBuffer = pushTime = 0; slide.reset(); swimFromSlide=0;
+      jumpBuffer = pushTime = 0; fox?.jump?.reset(); fox?.walk?.reset(); touchJump=false; slide.reset(); swimFromSlide=0;
       foxPose.impact = 0; foxPose.landingTime = 1;
       foxPose.height = chase.height = player.swimming ? player.y : terrain;
       chase.arm = 3.55; chase.bankTilt = 0; swimmerWake.reset(); pawContacts.reset(); post.previous = null;
-    }, soak: (amount) => { terrainState.moisture.rain(amount); sheet = terrainState.moisture.sheet; }, strike: (x, z) => { strike(rng(7), [x, z]); flash = 1; boltLight = 1; }, hdr: HDR, get samples() { return sceneSamples; }, scripted, setMode, H, ready: true, engine: engine.kind, state: () => ({ player: { ...player }, pose: { ...foxPose }, camera: playerCamera(0), thirdPerson: Boolean(fox && thirdPerson), animal: fox?.species.id, gait: fox?.gait, started, pawTracks: pawTracks && {...pawTracks.state(),ripples:pawRipples,lastRipple:lastPawRipple}, wildlife: wildlife?.state() ?? [],
+    }, soak: (amount) => { terrainState.moisture.rain(amount); sheet = terrainState.moisture.sheet; }, strike: (x, z) => { strike(rng(7), [x, z]); flash = 1; boltLight = 1; }, hdr: HDR, get samples() { return sceneSamples; }, scripted, setMode, H, ready: true, engine: engine.kind, state: () => ({ player: { ...player }, pose: { ...foxPose }, camera: playerCamera(0), thirdPerson: Boolean(fox && thirdPerson), animal: fox?.species.id, gait: fox?.gait, clip: fox?.clip, started, pawTracks: pawTracks && {...pawTracks.state(),ripples:pawRipples,lastRipple:lastPawRipple}, wildlife: wildlife?.state() ?? [],
     slide: {...slide.ride},
     ...(GRASS_LAB && { grassLab: { occupied: contactOn ? contactGrid.occupied : 0, contactMs: bladeContact.stats.cpuMs, activeRoots: bladeContact.stats.roots, uploadBytes: bladeContact.stats.uploadBytes, coupled, markContacts, stillGrass, contactOn, view: labView } }),
     blocks: layers().map((l) => l.stats().blocks), instances: { grass: grass.count, oaks: 0, ridgeTrees:far.trees.count, trees: forest.count, leaves: leaves.count + forest.shoots, plants: plants?.count ?? 0, grassDrawn } }) };
@@ -5772,7 +5832,7 @@ function scripted(m, frames = 900, view = 'shore') {
     if (entryView === 'grove') setCamera(false, false);
   } else if (qs.has('falls')) window.__game.look('falls');
   else if(qs.has('oak')) {
-    const [x,z]=[23.12,36.43];
+    const [x,z]=locationOf([23.12,36.43]);
     window.__game.look({eye:[x-2,H(x-2,z-1)+1.65,z-1],yaw:Math.atan2(2,-1),pitch:.20});
   }
   if (TEST) {

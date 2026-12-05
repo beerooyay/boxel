@@ -76,18 +76,18 @@ them. Peak allocations, event records and the certificate table also contribute 
 ## Tarn
 
 [Play Tarn in your browser](https://beerooyay.github.io/boxel/). [Performance audit and render measurements](docs/performance-audit.md).
-[Rivergale motion package for Unity and Unreal](integrations/tarn/rivergale/)
+[Aven’s source motion package for Unity and Unreal (Rivergale in the asset files)](integrations/tarn/rivergale/)
 
-Tarn spans 256 × 256 metres, about 16 acres. Four connected upland walks add about 730 metres of trail
+Tarn spans 512 × 512 metres, about 65 acres. Four connected upland walks add about 1,455 metres of trail
 around the lake and its western inlet. A low meadow trail opens south of the starting shore.
 Follow the river north to a spring, take the west walk through the coilferns,
 climb the eastern rock shelf or look back across the lake from the arrowleaf groves on the southern ridge.
 Switchbacks cross the lake-facing hill with resting shelves on the way to the summit.
-Start as Rivergale, the four-tailed Tarnid. Open **Field menu → Traveler** to choose among eight Tarnids and the unicorn.
+Start as Aven, the four-tailed pressure morph. Open **Field menu → Traveler** to choose among the eight Tarnids.
+Aven, Bracken, Basko and Selka have authored rigs. With Aven, hold Jump to crouch and release to launch, or jump directly from a bound.
 Choose first or third person there, or press **P** to switch while moving. Tarn remembers both preferences on this device. Under **Display → Frame rate**, choose display refresh (auto), 30, 40 or 60 fps.
 An animal paddles when its paws lose the bottom and plants its feet again in the shallows. Hold a direction to
-scramble up steep terrain and over boulders. A deer grazes in the pink meadow above the shore, a stag walks beyond the hillside grove,
-and nine more animals range from the headwaters to the southern pastures.
+scramble up steep terrain and over boulders. Lirren, Sivik, Orrum and Rime roam the meadow, woodland and uplands. Choosing one of them lets you take its place in the valley.
 From the south landing, a rose canopy frames the wind-bent broadleaf on the islet.
 Six native tree shapes grow throughout the basin and the surrounding uplands. [Tree and flora census](docs/flora-audit.md)
 A separate Boxel field spreads and dissipates gusts in a moving air mass. The hills shelter the lee.
@@ -113,7 +113,7 @@ Water and foliage show through the thinner parts of their wings.
 Mist gathers over wet ground and water. At night, a fresh disturbance lights the mist above it
 from the same Boxel field that lights the surface.
 Four worlds share the same stellar light direction above the mountains. Press **N** for night
-and **M** to restart the three surface fields under the other engine. Press **C** to let the day run: the star
+and **M** to restart the three surface fields under the other engine. Press **O** to let the day run. The star
 crosses the sky about the same pole the stars turn on, its light reddens through the air toward a
 sunset, and its shadows are baked again as it moves. Press **T** for a storm: rain rings the
 water, lightning flashes the glow field and thunder arrives as late as the distance says. **V**
@@ -123,7 +123,7 @@ Above the valley, a separate Boxel field tracks cloud water in 32-metre cells. H
 temperature set the condensation level. Heating drives the updrafts, and evaporation from the lake and spring feeds them downwind.
 Broad updrafts grow taller crowns. The renderer integrates density toward the eye and toward the light.
 While two sky snapshots blend, a third builds in the background. Their optical distances keep nearby and
-distant banks moving at different rates as the fox walks. The planets’ foreground, water reflections and
+distant banks moving at different rates as the tarnid walks. The planets’ foreground, water reflections and
 moving shadows share the weather. Boxel reports its error bound for
 horizontal condensate against the dense solver, with a target of 1/255. A separate browser test compares all four
 rendered cloud channels with empty-space skipping enabled and disabled in three weather states.
@@ -238,8 +238,6 @@ and run `node tools/bake-leaf-sprays.mjs`.
 The archived hillside trial contains three summer oak forms from LOLIPOP’s oak pack. Tarn extracted two
 detail levels per form and resized the shared material maps. [Original pack](https://sketchfab.com/3d-models/oak-trees-pack-17var-lods-seasons-gameready-a5e4e64f9f1d4089bdcc6170a9333393) · [CC Attribution 4.0](https://creativecommons.org/licenses/by/4.0/)
 
-Quaternius made the fox and its eleven neighbours and released the pack under CC0. The ambient animals use
-the authored walk, idle and eating clips. Playable animals also use their gallop and jump clips.
-Paddling and scrambling pose all four limbs and paw targets on each animal’s rig. To rebuild the runtime GLBs, run
+The four procedural Tarnids use a shared base rig from Quaternius’s CC0 fox. To rebuild the base GLB, run
 `python3 tools/import-animals.py /path/to/animals_pack` with the pinned conversion as input.
 [Quaternius’s Ultimate Animated Animal Pack](https://quaternius.com/packs/ultimateanimatedanimals.html) · [Source GLBs](https://github.com/trebeljahr/quaternius-showcase/tree/5b491b755c6d2aaa263aaaf8671b30b559a380a4/public/glb/animals_pack)

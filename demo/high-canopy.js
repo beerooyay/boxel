@@ -1,5 +1,7 @@
 // The valley and the outer forest grow from the same fluted trunk and alternating
 // broadleaf shoots. Templates change the branching habit, instances set size and pigment.
+import { metres, surveyed, locationOf } from './valley-layout.js';
+
 const habits = [
   { fork: 0.26, spread: 0.49, lift: 0.3, lean: 0.32, taper: 0.44, shoulder: 0.02 }, // spreading
   { fork: 0.19, spread: 0.37, lift: 0.17, lean: 0.06, taper: 0.78, shoulder: 0.05 }, // upright
@@ -498,13 +500,13 @@ export function highCanopyMesh(random, variant = 0) {
 export function highCanopySites(heightAt, noise, random, half, pathCover, waterLevel) {
   const instances = [];
   for (let i = 0; i < 2400; i++) {
-    const x = (random() * 2 - 1) * 200,
-      z = (random() * 2 - 1) * 200;
+    const x = (random() * 2 - 1) * metres(200),
+      z = (random() * 2 - 1) * metres(200);
     const edge = Math.max(Math.abs(x), Math.abs(z)),
-      stand = noise(x * 0.045 + 3, z * 0.045 - 11);
-    if (edge < half - 12 || stand < 0.5 || (edge < half && stand < 0.73) || pathCover(x, z) > 0.01) continue;
+      stand = noise(surveyed(x) * 0.045 + 3, surveyed(z) * 0.045 - 11);
+    if (edge < half - metres(12) || stand < 0.5 || (edge < half && stand < 0.73) || pathCover(x, z) > 0.01) continue;
     const y = heightAt(x, z);
-    if (y < waterLevel(x, z) + 0.8 || y > 38 || Math.abs(y - heightAt(x + 2, z + 1)) > 2.6) continue;
+    if (y < waterLevel(x, z) + 0.8 || y > 38 || Math.abs(y - heightAt(x + metres(2), z + metres(1))) > 2.6) continue;
     instances.push(x, y - 0.55, z, 4.8 + 9.8 * random() + stand * 3.3);
   }
   return { instances: new Float32Array(instances) };
@@ -521,16 +523,16 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
     [10, -19, 0.929],
     [31, 3, 0.875],
     [1, 31, 0.843, 3.4], // the rose crown overhanging the south landing
-  ];
+  ].map(locationOf);
   function plant(x, y, z, h, seed, islet = false, roseMaple = false) {
     const r = random(Math.floor(seed * 1e8) ^ 0x6a73);
-    const colour = 0.74 * noise(x * 0.068 + 7, z * 0.068 - 12) + 0.26 * r();
+    const colour = 0.74 * noise(surveyed(x) * 0.068 + 7, surveyed(z) * 0.068 - 12) + 0.26 * r();
     let hue = 0.12 + 0.6 * r();
     if (colour < 0.29) hue = 0.855 + 0.047 * r();
     else if (colour > 0.77) hue = 0.921 + 0.024 * r();
     else if (colour > 0.69) hue = 0.951 + 0.031 * r();
     for (const [cx, cz, pigment, radius = 9.49] of accents) {
-      if ((x - cx) ** 2 + (z - cz) ** 2 < radius*radius) hue = pigment + 0.009 * (seed - 0.5);
+      if ((x - cx) ** 2 + (z - cz) ** 2 < metres(radius)**2) hue = pigment + 0.009 * (seed - 0.5);
     }
     if (islet) hue = 0.08;
     let form = Math.floor(r() * 3);
@@ -542,8 +544,8 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
       form = 0;
       h *= 1.18;
     }
-    const grove = Math.hypot((x-16)/15,(z-36)/12);
-    const maple = !islet && (h >= (Math.max(Math.abs(x),Math.abs(z))<65 ? 7.5 : 15) ||
+    const grove = Math.hypot((surveyed(x)-16)/15,(surveyed(z)-36)/12);
+    const maple = !islet && (h >= (Math.max(Math.abs(x),Math.abs(z))<metres(65) ? 7.5 : 15) ||
       (h>=3.4 && grove<1 && seed<0.80-0.35*grove));
     if (maple) hue=1.1+0.12*seed;
     // The exposed maple uses the same forked tiers as the valley maples
@@ -606,7 +608,7 @@ export function forestStands(localTrees, uplandTrees, isletTree, noise, random, 
   for (let i = 0; i < uplandTrees.length; i += 4) {
     const x = uplandTrees[i],
       z = uplandTrees[i + 2],
-      f = x * 0.75488 + z * 0.56984;
+      f = surveyed(x) * 0.75488 + surveyed(z) * 0.56984;
     plant(x, uplandTrees[i + 1], z, uplandTrees[i + 3], f - Math.floor(f));
   }
   plant(...isletTree, true);

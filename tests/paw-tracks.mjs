@@ -54,6 +54,6 @@ test('an inch-deep toe over a dry grid centre excites the adjoining wet cell onl
   const water=s.sample(.60,z);assert.ok(Math.abs(water.height)>.0001 && Math.abs(water.height)<.0254);assert.ok(water.light>0);
   assert.equal(s.sample(.14,z).height,0);
 });
-test('print digits follow the modelled digits, including the five-toed family and hoof',()=>{
-  assert.deepEqual(['Rivergale','Bracken','Pandan','Ajax','Pikelark','Horse_White'].map(id=>pawToeCount(animalById(id))),[5,4,5,4,3,0]);
+test('print digits follow the modelled digits, including the five-toed families',()=>{
+  assert.deepEqual(['Aven','Bracken','Basko','Selka','Lirren'].map(id=>pawToeCount(animalById(id))),[5,4,5,4,3]);
 });

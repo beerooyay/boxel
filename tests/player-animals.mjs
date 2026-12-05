@@ -2,22 +2,96 @@ import { sculpt } from '../demo/tarnid-anatomy.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { animalById, animals, playableAnimals, playableById, primaryAnimal, unicorn } from '../demo/animal-catalog.js';
+import { animalById, playableAnimals, playableById, primaryAnimal, individualSeed } from '../demo/animal-catalog.js';
+import { createWildlife } from '../demo/wildlife.js';
 import { individual, tarnids } from '../demo/tarnids.js';
 import { CORNEA, PLUME_HAIR, PLUME_SKIN } from '../demo/tarnid-coat.js';
 import { loadPlayerAnimal } from '../demo/fox.js';
 
 const procedural = species => ({...species,authored:false,url:new URL('../demo/fox.glb',import.meta.url)});
 
-test('the picker and saved choices use the eight Tarnids and the unicorn', () => {
-  assert.deepEqual(playableAnimals.map(a=>a.id), [...tarnids.map(a=>a.id), 'Horse_White']);
-  assert.equal(playableAnimals.length, 9);
-  assert.equal(unicorn.label,'Unicorn');
-  assert.equal(primaryAnimal.id,'Rivergale');
-  assert.equal(playableById('Reedwake')?.id,'Ajax');
-  for (const resident of animals.filter(a=>a!==unicorn)) {
-    assert.equal(playableById(resident.id),undefined);
-    assert.equal(animalById(resident.id),resident);
+const baseSkeleton = { id:'Fox', scale:.32, url:new URL('../demo/fox.glb',import.meta.url) };
+
+test('only the eight births appear, and legacy saves and links resolve to their original anatomy', () => {
+  const ids = ['Aven','Bracken','Basko','Lirren','Sivik','Rime','Orrum','Selka'];
+  assert.deepEqual(playableAnimals.map(a=>a.id),ids);
+  assert.equal(primaryAnimal.id,'Aven');
+  for(const [i,old] of ['Rivergale','Bracken','Pandan','Pikelark','Flicker','Snowcap','Tumbra','Ajax'].entries()){
+    assert.equal(playableById(old).id,ids[i]);
+    assert.equal(playableById(ids[i].toLowerCase()).id,ids[i]);
+    assert.equal(individualSeed(playableById(old),key=>key==='individual.'+old?'42':null),42);
+  }
+  const selka=playableById('Reedwake');
+  assert.equal(selka.rigId,'Ajax');
+  assert.equal(individualSeed(selka,key=>key==='individual.Reedwake'?'23':null),23);
+  assert.equal(individualSeed(selka,key=>key==='individual.Selka'?'0':'23'),0);
+  for(const retired of ['Fox','Horse_White','Deer','Wolf']) assert.equal(playableById(retired),undefined);
+  assert.deepEqual(playableAnimals.filter(a=>a.authored).map(a=>[a.id,a.rigId]),
+    [['Aven','Rivergale'],['Bracken','Bracken'],['Basko','Pandan'],['Selka','Ajax']]);
+});
+
+test('the selected individual never also appears among free-roaming Tarnids', () => {
+  const wildlife=createWildlife(null,null,()=>3,()=>false,false);
+  const distant=[5000,4,5000];
+  for(const species of playableAnimals){
+    wildlife.update(0,distant,species.id);
+    const names=wildlife.state().map(a=>a.name);
+    const residents=['Lirren','Sivik','Orrum','Rime'].filter(name=>name!==species.id);
+    assert.deepEqual(names,residents);
+  }
+});
+
+test("Aven's moving plume fan reaches the water behind both flanks", async t => {
+  t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
+  const actor=await loadPlayerAnimal(new Proxy({}, {get:()=>()=>{}}),{},primaryAnimal);
+  const bounds=new Float32Array(24), basis=[1,0,0,0,1,0,0,0,1];
+  const widths=[];
+  for(let i=0;i<120;i++){
+    actor.advance(1/60,.8/60,false,0,-1,true,false,i/120);
+    actor.waterContacts([0,-actor.draft,0],basis,0,0,0,bounds);
+    if(i<45) continue;
+    assert.ok(bounds[22]>.8,'the submerged plume hull extends aft of the dock');
+    widths.push(bounds[20]+bounds[21]);
+  }
+  assert.ok(Math.max(...widths)>1.0,'water intersects both lower plumes across the fan');
+  assert.ok(Math.max(...widths)-Math.min(...widths)>.025,'the waterline follows their animated pose');
+  actor.dispose();
+});
+
+test('authored pigment corrections and tail emission masks reach the draw call', async t => {
+  t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
+  for(const species of playableAnimals.filter(a=>a.authored)){
+    const uploads=[];
+    let balance;
+    const gl=new Proxy({
+      bufferData:(_target,data)=>uploads.push(data),
+      uniform3fv:(name,value)=>{ if(name==='uCoatBalance') balance=value; }
+    },{get:(o,k)=>o[k]??(()=>{})});
+    const actor=await loadPlayerAnimal(gl,{u:name=>name},species);
+    const mask=uploads[4];
+    assert.ok(mask instanceof Uint16Array);
+    const counts=[0,0];
+    for(let i=0;i<mask.length;i+=4){
+      if(mask[i]) counts[0]++;
+      if(mask[i+1]) counts[1]++;
+    }
+    assert.deepEqual(counts.map(Boolean),[species.id==='Aven',species.id==='Bracken']);
+    const bytes=await readFile(species.url);
+    const model=JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
+    const head=model.skins[0].joints.findIndex(index=>model.nodes[index].name.toLowerCase()==='head');
+    const weights=uploads[2],joints=uploads[3];
+    let faceVertices=0;
+    for(let i=0;i<mask.length;i+=4) for(let j=i;j<i+4;j++) {
+      if(joints[j]===head && weights[j]>.99){
+        assert.equal(mask[i]+mask[i+1],0,'the face has no tail lumen mask');
+        faceVertices++;
+      }
+    }
+    assert.ok(faceVertices>0);
+    actor.draw([0,0,0],[1,0,0,0,1,0,0,0,1],0);
+    assert.equal(balance.length,3);
+    assert.ok(balance.every(value=>Number.isFinite(value) && value>0));
+    actor.dispose();
   }
 });
 
@@ -27,7 +101,6 @@ test('every selectable animal has a usable eye, flotation depth and moving limbs
   t.mock.method(globalThis, 'fetch', async url => new Response(await readFile(url)));
   const noop = () => {};
   const gl = new Proxy({}, {get: () => noop});
-  assert.equal(new Set(animals.map(a=>a.id)).size, 12);
   for (const species of playableAnimals) {
     assert.equal(animalById(species.id), species);
     const animal = await loadPlayerAnimal(gl, {}, species);
@@ -65,7 +138,7 @@ test('every selectable animal has a usable eye, flotation depth and moving limbs
 
 test('the fox releases its forepaws while the hind paws still support the launch', async t => {
   t.mock.method(globalThis, 'fetch', async url => new Response(await readFile(url)));
-  const fox = await loadPlayerAnimal(new Proxy({}, {get: () => () => {}}), {}, animalById('Fox'));
+  const fox = await loadPlayerAnimal(new Proxy({}, {get: () => () => {}}), {}, baseSkeleton);
   function soles() {
     let fore = Infinity, hind = Infinity;
     for (const {positions} of fox.contactSurfaces()) {
@@ -89,7 +162,7 @@ test('the fox releases its forepaws while the hind paws still support the launch
 
 test('the walking fox bends its waist to both sides over a straight stride', async t => {
   t.mock.method(globalThis, 'fetch', async url => new Response(await readFile(url)));
-  const fox = await loadPlayerAnimal(new Proxy({}, {get: () => () => {}}), {}, animalById('Fox'));
+  const fox = await loadPlayerAnimal(new Proxy({}, {get: () => () => {}}), {}, baseSkeleton);
   const positions = fox.contactSurfaces()[0].positions;
   // Track the same flank vertices through the stride. A rigid sideways shift
   // of the whole animal cancels when comparing the waist with the two ends.
@@ -124,7 +197,7 @@ test('a seed reproduces the individual while preserving the codex family traits'
     assert.equal(first.tails,second.tails);
     assert.equal(first.form,second.form);
   }
-  assert.equal(animalById('Rivergale').tails,4);
+  assert.equal(animalById('Aven').tails,4);
   assert.equal(animalById('Bracken').tails,2);
 });
 
@@ -170,16 +243,16 @@ function checkRivergalePlumes(normals, joints, colours) {
 
 test('the four groomed families fit the draw and carry distinct claws on every toe joint', async t => {
   t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
-  for(const [id,toes] of [['Rivergale',4],['Bracken',4],['Pandan',5],['Ajax',4]]) {
+  for(const [id,toes] of [['Aven',4],['Bracken',4],['Basko',5],['Selka',4]]) {
     for(const seed of [0,73421]) {
       const buffers=[];
       const gl=new Proxy({bufferData:(_target,data)=>buffers.push(data)},{get:(o,k)=>o[k]??(()=>{})});
       const actor=await loadPlayerAnimal(gl,{},procedural(animalById(id)),seed);
       const [pos,normals,weights,joints,colours,,indices]=buffers;
-      if (id === 'Rivergale') checkRivergalePlumes(normals, joints, colours);
+      if (id === 'Aven') checkRivergalePlumes(normals, joints, colours);
       assert.ok(pos.length/3<=65535 && indices.every(i=>i<pos.length/3),id+' vertex range');
       const surface=actor.contactSurfaces()[0];
-      if(id==='Pandan') {
+      if(id==='Basko') {
         // A failed cheek projection once pulled a lid corner onto the nasal
         // bridge. Check the actual generated rims on both sides of the skull.
         const eyes=[[],[]];
@@ -248,7 +321,7 @@ test('the resting Tarnid foreankles support the shoulders through the idle cycle
   t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
   let palette;
   const gl=new Proxy({bufferSubData:(_loc,_offset,m)=>palette=m},{get:(o,k)=>o[k]??(()=>{})});
-  for(const id of ['Tumbra','Rivergale']) {
+  for(const id of ['Orrum','Aven']) {
     const species=procedural(animalById(id)), animal=await loadPlayerAnimal(gl,{u:name=>name},species);
     for(let frame=0;frame<120;frame++) {
       animal.advance(1/60,0,false,0,-1,false,false,0);

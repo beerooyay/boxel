@@ -23,7 +23,7 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
   const frontFeet = [nodeIndex('IKFrontLeg.L'), nodeIndex('IKFrontLeg.R')];
   const foxRig=species.id==='Fox' || !!dna;
   const ribcage=nodeIndex('Torso2');
-  const rivergale=species.id==='Rivergale', skull=nodeIndex('Head');
+  const rivergale=species.form==='plume', skull=nodeIndex('Head');
   const swimPitch = rivergale ? 0.195 : foxRig ? 0.015 : 0.065;
   const pelvis=nodeIndex('Back'), upperNeck=nodeIndex('Neck2');
   const limbs = new Map(), pawEnds=new Map(), elbows=new Map();

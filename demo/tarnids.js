@@ -7,20 +7,25 @@ import { anatomyFor, sculpt } from './tarnid-anatomy.js';
 // Dimensions are ratios to the shared quadruped bind pose. Tail numbers and
 // adaptations belong to the family. Seeds vary individuals inside that envelope.
 const families = [
-  // name, scale, build (girth, muzzle, ears, paw), coat, bib, lumen, tail form, count
-  ['Rivergale', .34, [1,.96,1.03,1], '38393b','b7a77e','94dff4','plume',4,['runner','wedge','point','track']],
-  ['Bracken', .41, [1.09,1.07,1.42,1.18], 'bd906e','f2ddbe','ffc15b','mineral',2,['runner','wedge','lance/swept','rake']],
-  ['Pandan', .37, [1.43,.81,.60,1.38], 'a77e53','ead4ae','c09465','heavy',1,['furnace','blunt','cup/shell','pad']],
-  ['Pikelark', .24, [.95,.66,.77,1.05], 'c6bda7','eee5d1','caa8fe','sail',2,['glider','tapered','cup/shell','track']],
-  ['Flicker', .25, [.79,.79,1.47,.86], '333e55','7f889b','ffd474','filament',9,['runner','wedge','lance/swept','track']],
-  ['Snowcap', .26, [1.16,.77,.79,1.23], 'd2dbe0','faf4e8','a4e6fa','brush',1,['digger','wedge','point','pad']],
-  ['Tumbra', .24, [1.38,.54,.55,1.45], '877467','bfa88c','cab18e','brace',6,['burrower','spade','button/shell','rake']],
-  ['Ajax', .43, [.94,.66,1.32,1.20], '736e71','c2b7ad','75d6ff','streamer',8,['stalker','tapered','swept','track']],
+  // Birth order, original rig key, affinity, scale, build, coat, bib, lumen, tail form, count, anatomy.
+  ['Aven', 'Rivergale', 'Air / Pressure', .34, [1,.96,1.03,1], '383633','bda27d','a3d8d4','plume',4,['runner','wedge','point','track']],
+  ['Bracken', 'Bracken', 'Earth / Stone', .41, [1.09,1.07,1.42,1.18], '998576','d9c9ba','ffaf51','mineral',2,['runner','wedge','lance/swept','rake']],
+  ['Basko', 'Pandan', 'Fire / Combustion', .37, [1.43,.81,.60,1.38], 'a47446','dac2a1','cd9463','heavy',1,['furnace','blunt','cup/shell','pad']],
+  ['Lirren', null, 'Air / Sound', .24, [.95,.66,.77,1.05], 'dfd8ca','f2ede3','dac6aa','sail',2,['glider','tapered','cup/shell','track']],
+  ['Sivik', null, 'Fire / Electricity', .25, [.79,.79,1.47,.86], '383b49','797b88','f28a44','filament',9,['runner','wedge','lance/swept','track']],
+  ['Rime', null, 'Water / Ice', .26, [1.16,.77,.79,1.23], 'e1dfd9','f5f2e9','b9dde6','brush',1,['digger','wedge','point','pad']],
+  ['Orrum', null, 'Earth / Gravity', .24, [1.38,.54,.55,1.45], '796d60','afa08c','c0a98a','brace',6,['burrower','spade','button/shell','rake']],
+  ['Selka', 'Ajax', 'Water / Flow', .43, [.94,.66,1.32,1.20], '66635f','b9afa4','91b8c3','streamer',8,['stalker','tapered','swept','track']],
 ];
-const authoredTarnids = new Set(['Rivergale','Bracken','Pandan','Ajax']);
-export const tarnids = families.map(([id,scale,build,coat,bib,lumen,form,tails,parts]) => ({
-  id,label:id,scale,build,coat,bib,lumen,form,tails,parts,tarnid:true,authored:authoredTarnids.has(id),
-  url:new URL(authoredTarnids.has(id)?'./tarnid-rigs/'+id+'.glb':'./fox.glb',import.meta.url)
+const revision = new URL(import.meta.url).searchParams.get('v');
+export function rigURL(file) {
+  const url = new URL('./tarnid-rigs/' + file, import.meta.url);
+  if (revision) url.searchParams.set('v', revision);
+  return url;
+}
+export const tarnids = families.map(([id,rigId,affinity,scale,build,coat,bib,lumen,form,tails,parts]) => ({
+  id,label:id,rigId,affinity,scale,build,coat,bib,lumen,form,tails,parts,tarnid:true,authored:Boolean(rigId),
+  url:rigId ? rigURL(rigId + '.glb') : new URL('./fox.glb', import.meta.url)
 }));
 function linear(hex) {
   return hex.match(/../g).map(pair=>((parseInt(pair,16)/255+.055)/1.055)**2.4);

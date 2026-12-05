@@ -34,11 +34,14 @@ function installMeter(lighting) {
     const swim = run.view === 'swim' || run.view === 'night-swim';
     if (n === 0) {
       release();
+      const scale = __game.layoutScale ?? 1;
       __game.setNight(run.view === 'night' || run.view === 'night-swim' ? 1 : 0);
       if (swim) {
-        __game.look({ eye: [14,__game.H(14,12)+1.65,12], yaw: -Math.PI/2, pitch: -0.82 });
+        const x = 14*scale, z = 12*scale;
+        run.start = [x,z];
+        __game.look({ eye: [x,__game.H(x,z)+1.65,z], yaw: -Math.PI/2, pitch: -0.82 });
       } else if (run.view === 'canopy-sun' || run.view === 'canopy-away') {
-        const x=21.12, z=35.43, yaw=run.view==='canopy-sun' ? -1.36 : 1.78;
+        const x=23.12*scale-2, z=36.43*scale-1, yaw=run.view==='canopy-sun' ? -1.36 : 1.78;
         __game.look({eye:[x,__game.H(x,z)+1.65,z],yaw,pitch:.12});
         __game.setDay(.30);
       } else __game.look(run.view === 'night' ? 'river' : run.view);
@@ -87,7 +90,7 @@ function installMeter(lighting) {
     };
     return { view, wallMs: quantiles(run.intervals), cpuMs: quantiles(run.cpu), gpuMs: quantiles(run.gpu),
       ...(lighting ? {postGpuMs:quantiles(run.post)} : {}),
-      over25ms: run.intervals.filter(v => v>25).length, disjoint: run.disjoint, dry: run.dry, end: run.state.player,
+      over25ms: run.intervals.filter(v => v>25).length, disjoint: run.disjoint, dry: run.dry, start: run.start, end: run.state.player,
       samples: __game.samples, hdr: __game.hdr, grass: run.state.instances.grassDrawn, glError: gl.getError() };
   };
 }
@@ -121,7 +124,7 @@ function installMeter(lighting) {
       assert.equal(result.glError, 0);
       if (view === 'swim' || view === 'night-swim') {
         assert.equal(result.dry, 0);
-        assert.ok(Math.hypot(result.end.x-14,result.end.z-12)>5);
+        assert.ok(Math.hypot(result.end.x-result.start[0],result.end.z-result.start[1])>5);
       }
       routes.push(result);
     }

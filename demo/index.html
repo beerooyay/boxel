@@ -1,19 +1,19 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="theme-color" content="#101318">
+<meta name="theme-color" content="#101519">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tarn</title>
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAATklEQVR42mPkF1ZmIAWwYAp1zNgBZ1dkeKDJMjGQCGivgZEcT4vlxcD5ryYtSXmzC86dI+ImmugP576ev3G4eBoNKMfEw9l3lywchjENAB8bEDdwzcfsAAAAAElFTkSuQmCC">
 <style>
 :root {
-  --void: #101318;
-  --slate: #1b222b;
-  --ink: #f4f6f8;
-  --dim: #b8c3ce;
-  --glow: #a8dce9;
+  --void: #101519;
+  --slate: #1b2429;
+  --ink: #f3f5f4;
+  --dim: #b1bcc0;
+  --glow: #9ddbe3;
   --warn: #ffbd87;
-  --glass: #141a22e0;
+  --glass: #151d21e0;
   --edge: #6f84976e;
   --display: "Syne", "Avenir Next", "Segoe UI", sans-serif;
   --body: "Figtree", "Segoe UI", system-ui, sans-serif;
@@ -41,11 +41,11 @@ body { margin: 0; background: var(--void); color: var(--ink); font-family: var(-
 #hud .mode.dense + .bar i { background: var(--warn); }
 #hud .note { color: var(--dim); font-family: var(--body); font-size: 11.5px; margin-top: 4px; line-height: 1.4; }
 
-#stick { pointer-events: none; position: fixed; z-index: 9; left: max(18px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); width: 120px; height: 120px; border-radius: 50%; border: 1px solid var(--edge); background: #10131880; display: none; }
-#stick i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: #a8dce933; border: 1px solid #a8dce982; }
+#stick { pointer-events: none; position: fixed; z-index: 9; left: max(18px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); width: 120px; height: 120px; border-radius: 50%; border: 1px solid var(--edge); background: #10151980; display: none; }
+#stick i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: #9ddbe333; border: 1px solid #9ddbe382; }
 body.touch #stick { display: block; }
 html.intro #hud, html.intro #pad, html.intro #stick, html.intro #cross { display: none !important; }
-#cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #f4f6f89c; z-index: 5; pointer-events: none; }
+#cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #f3f5f49c; z-index: 5; pointer-events: none; }
 #err { position: fixed; z-index: 30; inset: auto 16px 16px 16px; font-family: var(--mono); font-size: 12px; color: var(--warn); }
 @media (max-width: 560px) { #hud { font-size: 10.5px; } #hud .note { display: none; } }
 @media (prefers-reduced-motion: reduce) { #hud .bar i { transition: none; } }
@@ -95,7 +95,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     <button type="button" id="labWind" aria-pressed="false">Wind</button>
     <button type="button" id="labView" title="Cycle inspection cameras (B)">Chase view</button>
   </div>
-  <p id="labLegend" hidden><span>Mint · fox</span> &nbsp; <span>Amber · neighbouring blade</span></p>
+  <p id="labLegend" hidden><span>Mint · tarnid</span> &nbsp; <span>Amber · neighbouring blade</span></p>
   <output id="labStats"></output>
 </section>
 <div id="stick" aria-hidden="true"><i id="knob"></i></div>
@@ -150,7 +150,11 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
   <header><div><div class="wordmark" aria-hidden="true">T<span>A</span>RN</div><h2 id="fieldTitle">Field menu</h2></div><button id="menuClose" autofocus>Resume</button></header>
   <fieldset id="playerSettings"><legend>Traveler</legend>
     <div class="settings-row animal-row">
-      <label for="animalChoice">Play as</label><select id="animalChoice"></select><button id="newIndividual" type="button" title="Generate a new individual of this species" hidden>Reroll</button>
+      <img id="morphPortrait" width="320" height="180" alt="" hidden>
+      <div class="morph-selection">
+        <label for="animalChoice">Play as</label><span id="morphAffinity"></span>
+        <div><select id="animalChoice" aria-describedby="morphAffinity"></select><button id="newIndividual" type="button" title="Generate a new individual of this species" hidden>Reroll</button></div>
+      </div>
     </div>
     <div class="settings-row"><span id="cameraLabel">Camera</span>
       <div class="camera-options" role="group" aria-labelledby="cameraLabel">
@@ -179,9 +183,9 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     <button id="capture-gallery" type="button" title="Open clip gallery (G)">Gallery</button>
   </fieldset>
   <details class="controls"><summary>Controls</summary>
-    <p class="desktop-guide">WASD to walk · Shift to run · Space to jump<br>Hold C while running to slide · A/D to steer<br>Drag or two-finger scroll to look · Click to throw<br>Right-click for free look · Esc to release · Q for menu</p>
+    <p class="desktop-guide">WASD to walk · Shift to run · Space to jump · hold to charge with Aven<br>Hold C while running to slide · A/D to steer<br>Drag or two-finger scroll to look · Click to throw<br>Right-click for free look · Esc to release · Q for menu</p>
     <p class="touch-guide">Push the left stick farther to run. Hold Slide while running to carve. Drag the right side to look.</p>
-    <p class="controller-guide">Left stick to move · Right stick to look · RT to run<br>A to jump · Hold B to slide · X to throw · Y for camera<br>Menu to open · D-pad to browse · B to return</p>
+    <p class="controller-guide">Left stick to move · Right stick to look · RT to run<br>A to jump · hold A to charge with Aven · Hold B to slide · X to throw · Y for camera<br>Menu to open · D-pad to browse · B to return</p>
     <p>Move into deep water to swim. Keep moving up a steep slope to scramble.</p>
   </details>
 </dialog>
@@ -220,12 +224,12 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
         <div class="keys" id="keys">
           <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump · Hold C to slide</span>
           <b>Mouse / pad</b><span>Drag or two-finger scroll to look · Click to throw</span>
-          <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump · Hold B to slide</span>
+          <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump · hold A to charge with Aven · Hold B to slide</span>
         </div>
       </details>
       <div class="status" role="status" id="status">Downloading the game…</div>
     </div>
-    <figure class="cover-plate"><div class="cover-art" role="img" aria-label="Rivergale on a rocky shore beneath snowcapped peaks"></div><figcaption>Rivergale</figcaption></figure>
+    <figure class="cover-plate"><div class="cover-art" role="img" aria-label="Aven stands on the lakeshore, four dark plumes fanned against the mountains"></div><figcaption>Aven · Air / Pressure</figcaption></figure>
   </div>
 </div>
 <div id="err" hidden></div>

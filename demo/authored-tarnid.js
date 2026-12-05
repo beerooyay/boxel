@@ -1,9 +1,10 @@
 import { interpolate, loadAnimal } from './animal-rig.js';
+import { rigURL } from './tarnids.js';
+import { avenClips, avenJump, avenWalk } from './aven-motion.js';
 import { gestures } from './tarnid-gestures.js';
 import { sampleWaterline, waterlineEdges } from './swim-wake.js';
 
 const clips = ['Idle','Walk','Trot','Canter','Bound','Swim','Upright','UprightIdle','TurnLeft','TurnRight','Leap'];
-const rigURL = name => new URL('./tarnid-rigs/'+name,import.meta.url);
 const clamp = (v,min=0,max=1) => Math.max(min,Math.min(max,v));
 const smooth = v => v*v*(3-2*v);
 const mix = (a,b,t) => a+(b-a)*t;
@@ -53,13 +54,14 @@ const octahedron=[0,2,3, 0,3,4, 0,4,5, 0,5,2, 1,3,2, 1,4,3, 1,5,4, 1,2,5];
 
 export async function loadAuthoredTarnid(gl, shader, species, seed){
   const [profile, padBytes] = await Promise.all([
-    loadProfile(species.id),
-    fetch(rigURL(species.id+'.pads')).then(r=>{
+    loadProfile(species.rigId),
+    fetch(rigURL(species.rigId+'.pads')).then(r=>{
       if(!r.ok) throw Error('Could not load Tarnid paw probes');
       return r.arrayBuffer();
     })
   ]);
-  const rig=await loadAnimal(gl,shader,species.url,clips,false,null,true);
+  const keep=species.rigId==='Rivergale'?[...clips,...avenClips]:clips;
+  const rig=await loadAnimal(gl,shader,species.url,keep,false,null,species.form);
   try { return poseController(rig,shader,species,seed,profile,padBytes); }
   catch(error){rig.dispose();throw error;}
 }
@@ -76,10 +78,34 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const pelvis=node('Pelvis'), chest=node('Chest'), head=node('Head'), neck=node('Neck');
   const spine=['Spine','spine_01','spine_02','spine_03'].map(node).filter(i=>i>=0);
   const scapula=[node('Scapula_L'),node('Scapula_R')];
-  const tail=['TailBase','Tail1','UpperTail1','LowerTail1','plume_upper_l_01','plume_upper_r_01'].map(node).filter(i=>i>=0);
+  // The scanned plume fan lies almost entirely across the rump. Sweep its
+  // branches aft at their sockets. The six animated joints still shape each plume.
+  const plumes=new Map();
+  if(species.rigId==='Rivergale'){
+    for(const level of ['upper','lower']) for(const side of ['l','r']){
+      const prefix='plume_'+level+'_'+side+'_', sign=side==='l'?1:-1;
+      plumes.set(node(prefix+'01'),{
+        middle:node(prefix+'03'), tip:node(prefix+'06'),
+        spread:level==='upper'?-.22*sign:0, pitch:level==='upper'?-.36:-.05,
+        sweep:level==='upper'?0:-.61*sign
+      });
+    }
+  }
+  function carryPlume(index,world){
+    const plume=plumes.get(index);
+    if(!plume) return;
+    const m=world[index];
+    tilt(m,0,1,plume.spread);
+    tilt(m,1,2,plume.pitch);
+    tilt(m,0,2,plume.sweep);
+  }
+  const tail=plumes.size ? [node('TailBase'),...plumes.keys()] :
+    ['TailBase','Tail1','UpperTail1','LowerTail1'].map(node).filter(i=>i>=0);
   // Gait changes and procedural step sway can be tuned per creature.
   const gaitSpeed={trot:1.38,canter:2.42,bound:3.55,...profile.gaits};
   const sway=profile.sway??1;
+  const jump=rig.clips.Jump_Start && avenJump(rig.clips);
+  const walk=jump && avenWalk(profile.clips.Walk.stride);
   const voice=gestures(species.form);
   const pads=decodePads(padBytes,rig.boneNames);
   const padCentres=Array.from({length:4},()=>new Float32Array(3));
@@ -88,7 +114,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const pose=rig.rest.map(v=>v.slice()), live=rig.rest.map(v=>v.slice()), from=rig.rest.map(v=>v.slice());
   rig.sample(pose,rig.clips.Idle,0);
   live.forEach((value,i)=>value.set(pose[i]));
-  rig.apply(live);
+  rig.apply(live,carryPlume);
   const shoulderHeight=Math.max(.38,bones[chest][13]-floor);
   const eyeHeight=Math.max(shoulderHeight+.10,bones[head][13]-floor+.04);
   const draft=Math.max(.26,Math.min(eyeHeight-.088,-floor+profile.waterline));
@@ -104,9 +130,15 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     halfWidth:.32*shoulderHeight,draft};
   for(let i=0;i<4;i++) radius[i]=clamp(.108*shoulderHeight,.044,.113)*(i%2?.99:1.06);
   const supports=[
-    [pelvis,chest,.27,0],[chest,neck,.24,0],[neck,head,.19,0],
-    ...tail.slice(0,3).map(index=>[pelvis,index,.11,5])
+    [pelvis,chest,.27,0],[chest,neck,.24,0],[neck,head,.19,0]
   ];
+  if(plumes.size){
+    for(const [base,{middle,tip}] of plumes){
+      supports.push([base,middle,.13,5],[middle,tip,.16,5]);
+    }
+  } else {
+    supports.push(...tail.slice(0,3).map(index=>[pelvis,index,.11,5]));
+  }
   for(let i=0;i<4;i++){
     const side=i<2?'L':'R', fore=i%2===1, group=fore?(i<2?1:2):(i<2?3:4);
     const upper=node((fore?'UpperFore':'Thigh')+'_'+side), lower=node((fore?'LowerFore':'Shin')+'_'+side);
@@ -125,6 +157,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const wetEdges=waterlineEdges(surfaces,groups);
   const worldPads={paws:new Float32Array(16),x:0,z:0,length:0,width:0};
   let gait='Idle', active='Idle', phase=0, fade=1, pace=0, flexCycle=0, turn=0, lean=0, skim=0, load=0;
+  let transition='';
   let stepAmount=0, bodyLift=0, isSliding=false, submerged=false, grounded=true;
   let poseDirty=true, meshDirty=true;
   function probeFeet(){
@@ -148,7 +181,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   function palette(){
     if(!poseDirty) return;
     rig.sample(pose,rig.clips[active],clamp(phase)*rig.clips[active].duration);
-    if(active==='Leap'){
+    if(gait==='Leap'){
       // Kinematic travel comes from the input controller. Use the pose for the
       // compression, push and landing while collision supplies the higher arc.
       pose[root][0]=rig.rest[root][0];
@@ -165,7 +198,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     }
     const wave=Math.sin(phase*2*Math.PI), lag=Math.sin(phase*2*Math.PI-.9);
     const swell=Math.sin(flexCycle*2*Math.PI);
-    const axial=species.id==='Bracken'?1.28:species.id==='Rivergale'?.73:1;
+    const axial=species.form==='mineral'?1.28:species.form==='plume'?.73:1;
     const step=sway*stepAmount;
     const rearRoll=axial*(-.048*step*lag+.06*lean-.054*skim*swell);
     const frontRoll=axial*(.073*step*wave+.12*lean+.072*skim*swell);
@@ -185,6 +218,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         const side=i===scapula[0]?1:-1;
         tilt(m,1,2,side*(.026*step*wave+.064*skim*swell));
       }
+      carryPlume(i,world);
       if(tail.includes(i))tilt(m,2,0,(-.065*turn+voice.voice.swing*voice.wagWeight*Math.sin(voice.wagPhase))/Math.sqrt(tail.length));
     });
     probeFeet();
@@ -206,36 +240,83 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     load=mix(load,isSliding?mix(.61,1.0,ride.dig):0,-Math.expm1(-9*dt));
     flexCycle=(flexCycle+dt*(.7+.65*skim))%1;
     stepAmount=mix(stepAmount,grounded&&!isSliding?clamp(speed/1.6):0,-Math.expm1(-8*dt));
-    const gaitOnLand=pace<.11?'Idle':!running?'Walk':pace>gaitSpeed.bound?'Bound':
+    const ramp=walk?.ramp;
+    const walkingOnly=jump ? distance<0 : !running;
+    const gaitOnLand=ramp?.clip==='Walk_Start'?'Walk':ramp?.clip==='Walk_Stop'?'Idle':
+      pace<.11?'Idle':walkingOnly?'Walk':pace>gaitSpeed.bound?'Bound':
       pace>gaitSpeed.canter?'Canter':pace>gaitSpeed.trot?'Trot':'Walk';
-    const next=isSliding?'Slide':swimming?'Swim':push>=0||jumpPhase>=0?'Leap':scrambling?'Scramble':gaitOnLand;
+    if(swimming || isSliding)jump?.reset();
+    const jumpPose=jump?.sample(grounded,(jumpPhase-.24)/.70);
+    const next=isSliding?'Slide':swimming?'Swim':jumpPose||push>=0||jumpPhase>=0?'Leap':scrambling?'Scramble':gaitOnLand;
+    const previousClip=active, previousPhase=phase, changedGait=next!==gait;
+    const base=next==='Slide'?'Idle':next==='Scramble'?'Walk':next;
+    const moveProfile=profile.clips[base];
+    let joined=false;
     if(next!==gait){
-      from.forEach((value,i)=>value.set(live[i]));
-      if(!['Walk','Trot','Canter','Bound','Scramble'].includes(next) ||
+      transition='';
+      if(jump && distance>=0){
+        if(gait==='Walk' && next==='Trot') transition='Walk_To_Trot';
+        if(gait==='Trot' && next==='Walk') transition='Trot_To_Walk';
+      }
+      if(transition){
+        // Join the first stride on the same supporting side. Near the end of
+        // the cycle, the new clip's left-hind touchdown is already the match.
+        phase=phase>.85?0:phase*profile.clips[gait].duration/rig.clips[transition].duration;
+      }
+      else if(!['Walk','Trot','Canter','Bound','Scramble'].includes(next) ||
          !['Walk','Trot','Canter','Bound','Scramble'].includes(gait)) phase=0;
-      fade=0;
       gait=next;
     }
-    active=gait==='Slide'?'Idle':gait==='Scramble'?'Walk':gait;
-    const moveProfile=profile.clips[active], period=moveProfile.duration;
-    if(gait==='Slide') phase=0;
+    if(distance<0 && transition)transition='';
+    const walkRamp=next===gaitOnLand && ramp?.clip;
+    active=jumpPose?.clip || walkRamp || transition || base;
+    if(jumpPose)phase=jumpPose.time/rig.clips[active].duration;
+    else if(walkRamp)phase=ramp.phase;
+    else if(transition){
+      const rate=clamp(pace*moveProfile.duration/moveProfile.stride,.8,2);
+      phase+=dt*rate/rig.clips[transition].duration;
+      if(phase>=1){
+        transition='';
+        active=base;
+        phase=0;
+        joined=true; // The clips have the same pose at this seam.
+      }
+    }
+    else if(previousPhase>.95 && ((previousClip==='Walk_Start' && base==='Walk') || (previousClip==='Walk_Stop' && base==='Idle'))){
+      phase=0;
+      joined=true;
+    }
+    else if(gait==='Slide') phase=0;
     else if(gait==='Swim')phase=stroke;
     else if(gait==='Leap')phase=push>=0?mix(profile.crouch,profile.takeoff,smooth(push)):
       mix(profile.takeoff,profile.touchdown,clamp((jumpPhase-.24)/.70));
-    else if(gait==='Idle')phase=(phase+dt/period)%1;
-    else phase=(phase+1+Math.sign(distance)*Math.min(2.1*dt,Math.abs(distance)/moveProfile.stride))%1;
-    fade=clamp(fade+dt/(gait==='Slide'?.29:gait==='Swim'?.47:gait==='Leap'?.13:.24));
+    else if(gait==='Idle')phase=(phase+dt/moveProfile.duration)%1;
+    else {
+      const cycles=Math.abs(distance)/moveProfile.stride;
+      phase=(phase+1+Math.sign(distance)*(jump?cycles:Math.min(2.1*dt,cycles)))%1;
+    }
+    if(active!==previousClip || changedGait){
+      from.forEach((value,i)=>value.set(live[i]));
+      fade=joined?1:0;
+    }
+    const blendSeconds=gait==='Slide'?.29:gait==='Swim'?.47:gait==='Leap'?(jump ? .08 : .13):(jump ? .18 : .24);
+    fade=clamp(fade+dt/blendSeconds);
     poseDirty=true;
     palette();
     // Keep the supporting paws near the ground without muffling the lift of
     // the other pair. On water they yield against the surface as their load shifts.
     const bearings=padCentres.filter((_,i)=>
-      (phase+moveProfile.phase[i])%1<moveProfile.duty[i] || gait==='Slide');
+      walkRamp || transition || jumpPose || (phase+moveProfile.phase[i])%1<moveProfile.duty[i] || gait==='Slide');
     const sole=bearings.length?Math.min(...bearings.map(p=>p[1])):0;
     const skimmingSink=.045+.020*Math.sin(flexCycle*4*Math.PI);
     const support=isSliding ? (submerged?-skimmingSink:0)-sole :
       grounded?clamp(-sole,-.12,.14)-.035*settle:0;
     bodyLift=mix(bodyLift,support,-Math.expm1(-(grounded||isSliding?19:10)*dt));
+    if(jump && grounded && !isSliding){
+      // A downward landing can outrun the suspension filter. Allow 4 mm of
+      // soft pad compression, then support the lowest sampled sole immediately.
+      bodyLift=Math.max(bodyLift,-Math.min(...padCentres.map(p=>p[1]))-.004);
+    }
   }
 
   // An animated contact hull lets the shore react to the current surface
@@ -291,5 +372,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   }
   return {shader,species,seed,eyeHeight,shoulderHeight,silhouette,sampleGroundShadow,draft,
     swimPitch:.032,waterline,contactScale,emote:action=>voice.trigger(action),advance,draw,contactSurfaces,waterContacts,
-    dispose:rig.dispose,get gait(){return gait;}};
+    jump, walk, walkSpeed:jump?gaitSpeed.trot*.94:undefined,
+    beginJump:jump?()=>jump.begin(gait==='Bound',phase):undefined,
+    dispose:rig.dispose,get gait(){return gait;},get clip(){return active;}};
 }

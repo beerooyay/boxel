@@ -166,6 +166,7 @@ in vec2 vUV;
 flat in float vCoat;
 uniform float uClip, uAnimalWet, uAnimalScale;
 uniform bool uAuthoredSkin, uSkinMapped;
+uniform vec3 uCoatBalance;
 uniform sampler2D uSkinColour, uSkinNormal;
 out vec4 o;
 void main() {
@@ -185,8 +186,17 @@ void main() {
         N=normalize(mat3(tangent*unit,bitangent*unit,N)*vec3(.74*map.xy,map.z));
       }
     }
+    // The four scans already carry their anatomical markings. Keep highlights
+    // neutral while balancing the darker coat against the daylight field plates.
+    float peak=max(albedo.r,max(albedo.g,albedo.b));
+    vec3 coat=albedo*mix(uCoatBalance,vec3(1.),smoothstep(.35,.85,peak));
     float sun=directLight(vWP);
-    vec3 rgb=pbr(albedo*mix(1.,.72,uAnimalWet),mix(.74,.54,uAnimalWet),0.,N,V,vWP,sun,0.);
+    vec3 rgb=pbr(coat*mix(1.,.72,uAnimalWet),mix(.74,.54,uAnimalWet),0.,N,V,vWP,sun,0.);
+    // The UV pigment picks out individual fibres or exposed cores within
+    // the region bound to the relevant tail bones. Eyes and bibs stay unlit.
+    float fibre=vFur.r*smoothstep(.016,.10,min(albedo.g,albedo.b)-albedo.r);
+    float core=vFur.g*smoothstep(.12,.38,albedo.r-albedo.g)*smoothstep(.045,.15,albedo.g-albedo.b);
+    rgb+=uNight*(fibre*vec3(.05,.19,.18)+core*vec3(.45,.19,.035));
     rgb+=vec3(.14,.66,.48)*vWaterLight.y*smoothstep(0.,.055,vWaterLight.x)*uNight*uNight*.25;
     o=vec4(tonemap(fogged(rgb,vWP)),0.);
     return;
@@ -432,12 +442,30 @@ function uploadGeometry(gl, arrays, indices, surfaces) {
   return { vao, count: indices.length, indexType:indexData instanceof Uint32Array?gl.UNSIGNED_INT:gl.UNSIGNED_SHORT, surfaces, dispose };
 }
 
-async function uploadAuthored(gl, { model, read, parts, image }) {
+// Channel gains in linear light. Aven is charcoal and fawn, Bracken is
+// silver-taupe, Basko is ochre and Selka is warm slate above the water.
+const coatBalance = {
+  plume: [1.45,1.35,1.26], mineral: [.90,.91,1.08],
+  heavy: [.76,.66,.70], streamer: [1.075,1,.96]
+};
+
+async function uploadAuthored(gl, { model, read, parts, image, bones }, form) {
   if(parts.length!==1 || parts[0].rigid>=0) throw Error('The authored Tarnid requires one skinned mesh');
   const {primitive}=parts[0], attributes=primitive.attributes, material=model.materials[primitive.material];
   const position=read(attributes.POSITION), positions=position.length/3;
-  const arrays=[position,read(attributes.NORMAL),read(attributes.WEIGHTS_0),Uint8Array.from(read(attributes.JOINTS_0)),
-    new Uint16Array(positions*4),null,read(attributes.TEXCOORD_0)];
+  const weights=read(attributes.WEIGHTS_0), joints=Uint8Array.from(read(attributes.JOINTS_0));
+  const masks=new Uint16Array(positions*4);
+  const plume=form==='plume', mineral=form==='mineral';
+  if(plume || mineral){
+    const region=plume ? /^plume_/i : /^(Upper|Lower)Tail[456]$/;
+    const marked=bones.map(({index})=>region.test(model.nodes[index].name));
+    for(let i=0;i<masks.length;i+=4){
+      let weight=0;
+      for(let j=i;j<i+4;j++) if(marked[joints[j]]) weight+=weights[j];
+      masks[i+Number(mineral)]=Math.round(Math.min(1,weight)*65535);
+    }
+  }
+  const arrays=[position,read(attributes.NORMAL),weights,joints,masks,null,read(attributes.TEXCOORD_0)];
   async function texture(slot, srgb) {
     if(!slot) return null;
     const info=model.textures[slot.index], source=info.extensions?.EXT_texture_webp?.source??info.source;
@@ -463,7 +491,7 @@ async function uploadAuthored(gl, { model, read, parts, image }) {
   } catch(error){gl.deleteTexture(colour);throw error;}
 }
 
-export async function loadAnimal(gl, shader, url, keep, contact = false, dna = null, authored = false) {
+export async function loadAnimal(gl, shader, url, keep, contact = false, dna = null, authoredForm = null) {
   const response = await fetch(url);
   if (!response.ok) throw Error('Could not load ' + url);
   const decoded=readRig(await response.arrayBuffer(),keep);
@@ -478,7 +506,7 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
     jawHinge=mesh.jawHinge;
     const [positions,,weights,joints]=arrays;
     geometry=uploadGeometry(gl,arrays,indices,[contactMesh(positions,joints,weights,contactIndices)]);
-  } else geometry=authored?await uploadAuthored(gl,decoded):uploadAnimal(gl,model,parts,read,contact);
+  } else geometry=authoredForm?await uploadAuthored(gl,decoded,authoredForm):uploadAnimal(gl,model,parts,read,contact);
   const {vao,count,indexType,surfaces,dispose}=geometry;
   const fibres=fibreTexture(gl);
   const world = rest.map(() => new Float32Array(16)), local = new Float32Array(16);
@@ -531,11 +559,12 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
     gl.bindBuffer(gl.UNIFORM_BUFFER,palette);
     gl.bufferSubData(gl.UNIFORM_BUFFER,0,matrices.subarray(0,bones.length*16));
     gl.bindBufferBase(gl.UNIFORM_BUFFER,0,palette);
-    gl.uniform1i(target.u('uAuthoredSkin'),Number(authored));
+    gl.uniform1i(target.u('uAuthoredSkin'),Number(Boolean(authoredForm)));
     gl.uniform1i(target.u('uSkinMapped'),Number(!!geometry.normal));
     // Give each sampler type its own unit even for untextured wildlife.
     gl.uniform1i(target.u('uSkinColour'),21); gl.uniform1i(target.u('uSkinNormal'),22);
-    if(authored){
+    if(authoredForm){
+      gl.uniform3fv(target.u('uCoatBalance'),coatBalance[authoredForm]);
       gl.activeTexture(gl.TEXTURE0+21);gl.bindTexture(gl.TEXTURE_2D,geometry.colour);
       gl.activeTexture(gl.TEXTURE0+22);gl.bindTexture(gl.TEXTURE_2D,geometry.normal);
     }

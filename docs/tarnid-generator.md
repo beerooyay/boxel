@@ -1,6 +1,6 @@
 # Playable Tarnids
 
-Open Field menu → Player settings → Play as. New individual rolls another member of the selected family and saves it on this browser. Rivergale is the starting animal for new players. Existing animal choices are respected.
+Open Field menu → Traveler → Play as. Aven is the starting animal. The picker lists the eight in birth order and recognizes saved choices under their old names. Reroll is available for the four procedural families and saves the new seed on this browser.
 
 ## What makes a family
 
@@ -8,18 +8,20 @@ Use the class codex as the anatomy reference and the Tarn art guidance as an aut
 
 | Family | Fixed silhouette in the prototype |
 | --- | --- |
-| Rivergale | Four layered plumes with independent sway and mint light |
-| Bracken | Wolf-sized frame, tall ears, sandy guard hairs, pale chest and two arched tails with overlapping amber-lit scales |
-| Pandan | Broad shoulders, cream cheeks with dark eye patches, overlapping dorsal plates and one dark-tipped brush tail |
-| Pikelark | Pale coat, paired sweep and folded wrist-to-flank membranes |
-| Flicker | Long ears and nine narrow, amber-lit filaments |
-| Snowcap | Dense pale ruff, single brush and frosted paws |
-| Tumbra | Low, broad body with a six-tail stabilizing crown |
-| Ajax | Tucked feline waist, wolf-like legs, swept ears and eight trailing sections of blue-flecked horsehair sharing a common root |
+| Aven | Four layered plumes with independent sway and mint light |
+| Bracken | Wolf-sized frame, tall ears, taupe guard hairs, pale chest and two arched tails with overlapping amber-lit scales |
+| Basko | Broad shoulders, cream cheeks with dark eye patches, overlapping dorsal plates and one dark-tipped brush tail |
+| Lirren | Pale coat, paired sweep and folded wrist-to-flank membranes |
+| Sivik | Long ears and nine narrow, ember-lit filaments |
+| Rime | Dense pale ruff, single brush and frosted paws |
+| Orrum | Low, broad body with a six-tail stabilizing crown |
+| Selka | Tucked feline waist, wolf-like legs, swept ears and eight trailing sections of blue-flecked horsehair sharing a common root |
 
-Four and two are explicit codex counts for Rivergale and Bracken. Counts for unspecified fans and strands are prototype art choices.
+Four and two are explicit codex counts for Aven and Bracken. Counts for unspecified fans and strands are prototype art choices.
 
-## Building an individual
+Aven, Bracken, Basko and Selka use authored textured rigs, with paw probes and movement profiles from their source skeletons. Their original GLB keys are Rivergale, Bracken, Pandan and Ajax. Lirren, Sivik, Rime and Orrum use the procedural generator below in both player and roaming roles.
+
+## Building a procedural individual
 
 The inputs are a family ID and an unsigned 32-bit seed. The family specifies the body proportions, tail topology, coat treatment and organ placement. The seed varies girth, muzzle, ear and paw proportions, coat warmth, marking intensity and phase, fan spread, and the tint of luminous markings. Seed zero is the initial design for every family. Keep the seed sequence stable to reproduce saved individuals when extending the generator.
 
@@ -33,12 +35,12 @@ For another member of an existing body type, add its family record to `demo/tarn
 
 Use Talk (Y) or Wag (U) while playing, or tap either action in the field menu. Both are short visual gestures that layer over the current gait. The generated lower jaw has its own skin slot and the upper muzzle stays attached to the head. Each family has a syllable cadence, head lift, tail beat and wave delay. These are authored interpretations of the codex organs. Talk has no audio or dialogue.
 
-The eight share the fox asset’s Idle, Walk, Gallop and Gallop_Jump clips. The stock animal models also contain Eating. The tails, jaw and social motion are generated locally. Bracken’s weighted tips arch and drop, Flicker and Tumbra fold forward, and Ajax carries its body higher on its legs.
+The procedural variants share the fox base rig’s Idle, Walk, Gallop and Gallop_Jump clips. The tails, jaw and social motion are generated locally. Bracken’s weighted tips arch and drop, Sivik and Orrum fold forward, and Selka carries its body higher on its legs.
 
-## Shape and coat
+## Procedural shape and coat
 
-Pandan and Tumbra use rounded cranial cross-sections joined to the animated neck boundary. Eyelids follow the generated skull surface. The crown tails curl around the haunches, while Rivergale’s plume shafts carry longitudinal coat coordinates and draw closer together as the animal swims. Only the grounded idle pose brings the lower forelegs back under the shoulders. The paw controls share that correction and sole height is preserved.
+Basko and Orrum use rounded cranial cross-sections joined to the animated neck boundary. Eyelids follow the generated skull surface. The crown tails curl around the haunches, while Aven’s plume shafts carry longitudinal coat coordinates and draw closer together as the animal swims. Only the grounded idle pose brings the lower forelegs back under the shoulders. The paw controls share that correction and sole height is preserved.
 
 ## Measured geometry
 
-Rivergale’s seed-zero groom uses 23,090 render triangles. Grass and water use a separate, simpler contact surface. Each animal uses one indexed draw per render pass.
+The procedural Aven prototype’s seed-zero groom uses 23,090 render triangles. Grass and water use a separate, simpler contact surface. Each animal uses one indexed draw per render pass.

@@ -195,8 +195,8 @@ function gradeWalks(x, z, base) {
   const shoulder=7+8*smooth(.15,4,relief);
   return base+relief*(1-smooth(1.25,shoulder,nearest));
 }
-export function trailCover(x, z) {
-  const distance = trailDistance(x,z);
+export function trailCover(x, z, horizontalScale = 1) {
+  const distance = horizontalScale * trailDistance(x,z);
   const seat = restSurface(x,z,0,true);
   if (distance >= 2) return seat;
   const verge = 0.18*Math.sin(x*1.3+z*0.87) + 0.14*Math.sin(z*2.17-x*0.61);

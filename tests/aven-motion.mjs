@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {readFile} from 'node:fs/promises';
+import {primaryAnimal} from '../demo/animal-catalog.js';
+import {loadPlayerAnimal} from '../demo/fox.js';
+import {advanceFlight, followFlightHeight, requestJump, JUMP_HEIGHT} from '../demo/fox-motion.js';
+
+const basis=[1,0,0,0,1,0,0,0,1];
+async function actor(t) {
+  t.mock.method(globalThis,'fetch', async url=>new Response(await readFile(url)));
+  const animal=await loadPlayerAnimal(new Proxy({},{get:()=>()=>{}}),{},primaryAnimal);
+  t.after(()=>animal.dispose());
+  return animal;
+}
+
+test('Aven drives the start and stop steps from the same speed ramp as ground travel',async t=>{
+  const a=await actor(t), dt=1/60;
+  let speed=0;
+  function stride(target) {
+    speed=a.walk.speed(dt,target,true,speed);
+    a.advance(dt,speed*dt,false,0,-1,false,false,0);
+    return speed*dt;
+  }
+  for(const [target,clip,finish] of [[a.walkSpeed,'Walk_Start','Walk'],[0,'Walk_Stop','Idle']]){
+    let travel=stride(target), frames=1;
+    assert.equal(a.clip,clip);
+    while(a.clip===clip && frames<150){travel+=stride(target);frames++;}
+    assert(frames>40 && frames<75);
+    assert.ok(Math.abs(travel-.395)<.025,clip+' carries half the .79 m stride');
+    for(let i=0;i<40;i++)stride(target);
+    assert.equal(a.clip,finish);
+  }
+});
+
+test('Aven changes footfall sequence, bounds at full speed and keeps ground penetration within a pad',async t=>{
+  const a=await actor(t);
+  for(const [speed,final,morph] of [[.7,'Walk'],[1.3,'Trot','Walk_To_Trot'],[.8,'Walk','Trot_To_Walk'],[1.95,'Canter'],[4.2,'Bound']]){
+    const seen=new Set(), high=[0,0,0,0], low=[1,1,1,1];
+    for(let i=0;i<280;i++){
+      a.advance(1/60,speed/60,true,0,-1,false,false,0);
+      seen.add(a.clip);
+      if(i>170){
+        const {paws}=a.sampleGroundShadow(0,0,0,basis);
+        for(let j=0;j<4;j++){
+          high[j]=Math.max(high[j],paws[j*4+2]);
+          low[j]=Math.min(low[j],paws[j*4+2]);
+        }
+      }
+    }
+    if(morph)assert.ok(seen.has(morph));
+    assert.equal(a.clip,final);
+    for(let i=0;i<4;i++){
+      assert.ok(low[i]>=-.0041 && low[i]<.015,final+' sole contacts');
+      assert.ok(high[i]>.075,final+' clears each swinging paw');
+    }
+  }
+  a.advance(1/60,.02,true,0,-1,false,false,0,0,0,0,-1,{active:true,lean:0,dig:0,water:true,speed:3});
+  assert.equal(a.gait,'Slide');
+  a.advance(1/60,.02,true,0,-1,true,false,.25);
+  assert.equal(a.clip,'Swim');
+});
+
+test('release launches the collision body once, and landing owns the end of the airborne pose',async t=>{
+  const a=await actor(t);
+  for(const [mode,fps] of [['tap',30],['hold',120],['bound',60]]){
+    const dt=1/fps,p={grounded:true,y:0,vy:0,flight:0},seen=new Set();
+    const speed=mode==='bound'?3.1:0;
+    for(let i=0;i<2*fps;i++)a.advance(dt,dt*speed,true,0,-1,false,false,0);
+    a.beginJump();
+    let launches=0,peak=0;
+    for(let i=0;i<5*fps;i++){
+      const held=mode==='hold' && i/fps<1.05;
+      const ratio=a.jump.step(dt,held);
+      if(ratio){assert.ok(!held);assert.ok(requestJump(p,ratio));launches++;}
+      if(!p.grounded)advanceFlight(p,0,dt);
+      peak=Math.max(peak,p.y);
+      a.advance(dt,dt*speed,true,0,p.grounded?-1:.24+.7*p.flight/p.flightDuration,false,false,0);
+      seen.add(a.clip);
+      if(held)assert.ok(p.grounded);
+    }
+    assert.equal(launches,1);
+    assert.ok(Math.abs(peak-JUMP_HEIGHT*(mode==='hold'?.50/.38:1))<.01);
+    assert.ok(seen.has(mode==='bound'?'Gallop_Leap':mode==='hold'?'Jump_Launch_Far':'Jump_Launch'));
+    if(mode!=='bound')assert.ok(seen.has('Jump_Start'));
+    if(mode==='hold')assert.ok(seen.has('Jump_Hold'));
+    assert.equal(a.clip,mode==='bound'?'Bound':'Idle');
+  }
+  a.beginJump();
+  a.jump.step(.05,true);
+  a.advance(.05,0,false,0,-1,true,false,.5);
+  assert.equal(a.clip,'Swim');
+  assert.equal(a.jump.pending,false);
+});
+
+
+test('the chase camera follows charged flight from takeoff through a level or elevated landing',()=>{
+  for (const fps of [30,60,120]) for(const landing of [0,1.7]){
+    const dt=1/fps, p={grounded:true,y:0,vy:0,flight:0};
+    let height=0;
+    requestJump(p,.50/.38);
+    while(!p.grounded){
+      advanceFlight(p,landing && p.vy<0?landing:0,dt);
+      if(p.grounded)break;
+      const previous=height;
+      height=followFlightHeight(previous,p.y,p.vy,dt);
+      assert.ok(Math.abs(height-p.y)<.23,'keeps the silhouette in the chase frame');
+      assert.ok(Math.abs(height-previous)<12*dt,'camera moves continuously');
+    }
+    assert.ok(Math.abs(height-landing)<.55,'the camera reaches the landing with the body');
+  }
+});

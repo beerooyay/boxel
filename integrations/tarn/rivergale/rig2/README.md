@@ -175,8 +175,9 @@ This is a parallel asset. The existing ShoreWalk adapter still expects the old j
 `demo/tarnid-rigs/Rivergale.{glb,pads}` and rewrites the Rivergale entry of `profiles.json`
 (`npx gltfpack` works; the script encodes the 2k WebP coat itself).
 
-- Gallop ships as `Bound` and Jump as `Leap` (the names the web controller plays); the
-  transition clips ride along for future wiring.
+- The player chooses **Aven** in the valley. The source files retain the Rivergale rig key.
+  Gallop ships as `Bound` and Jump as `Leap`. The controller plays the walk starts,
+  stops and walk/trot transitions, as well as the held crouch, its two launches and the bounding leap.
 - Codex's web clips (Canter, Swim, Upright, UprightIdle, TurnLeft/Right) are carried over
   from the previously staged GLB: bones renamed, rest deltas folded in, hinge helpers
   synthesised as `slerp(rest, distal, .5)` (matches the baked clips to 0.04 deg).
