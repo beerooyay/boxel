@@ -41,8 +41,11 @@ export function createLife(node, tilt, seed=0){
   const splay=new Map();
   for(const [side,s,sign] of [['L','l',1],['R','r',-1]]){
     const set=(names,deg)=>{const i=names.map(node).find(j=>j>=0)??-1;if(i>=0)splay.set(i,sign*deg*Math.PI/180);};
-    set(['UpperFore_'+side],4); set(['LowerFore_'+side],-1.5); set(['wrist_'+s],-1.25); set(['ForePaw_'+side],-2.5);
-    set(['Thigh_'+side],3); set(['Shin_'+side],-1.5); set(['toejoint_'+s],-.75); set(['HindPaw_'+side],-1.5);
+    set(['UpperFore_'+side],6.5); set(['LowerFore_'+side],-2.5); set(['wrist_'+s],-2); set(['ForePaw_'+side],-4);
+    // Hinds stood bowed (hocks out, paws in): angle the metatarsus back out
+    // under the hock and bring the shin in.
+    set(['Thigh_'+side],2); set(['Shin_'+side],-2.5); set(['foot_'+s],5); set(['hock_'+s],2.5);
+    set(['toejoint_'+s],-2.25); set(['HindPaw_'+side],-4.5);
   }
   const plumeOf=new Map();
   const plumes=['upper_l','upper_r','lower_l','lower_r'].map(name=>{
