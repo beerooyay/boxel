@@ -99,26 +99,29 @@ test('Aven gathers the plume hull by input and at a full sprint',async t=>{
   t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
   const actor=await loadPlayerAnimal(new Proxy({}, {get:()=>()=>{}}),{},primaryAnimal);
   t.after(()=>actor.dispose());
-  const width=()=>{
+  const profile=()=>{
     const {positions}=actor.contactSurfaces()[0];
     // After the three torso hull segments are two per plume. Average the
     // opposite hull corners on each distal segment to get its centerline.
-    const x=Array.from({length:4},(_,i)=>{
+    const points=Array.from({length:4},(_,i)=>{
       const base=(4+2*i)*18;
-      return (positions[base+6]+positions[base+12])*.5;
+      return [0,1].map(axis=>(positions[base+6+axis]+positions[base+12+axis])*.5);
     });
-    return Math.max(...x)-Math.min(...x);
+    const x=points.map(p=>p[0]);
+    return {width:Math.max(...x)-Math.min(...x),top:Math.max(...points.map(p=>p[1]))};
   };
   const play=speed=>{
     for(let i=0;i<125;i++)actor.advance(1/60,speed/60,speed>2,0,-1,false,false,0);
-    return width();
+    return profile();
   };
   const fan=play(0);
   assert.equal(actor.toggleTail(),true);
-  assert.ok(play(0)<.38*fan,'the plumes can gather while standing');
+  const gathered=play(0);
+  assert.ok(gathered.width<.67*fan.width,'the plumes can gather while standing');
+  assert.ok(gathered.top<fan.top-.12,'the fan lowers as the plumes settle together');
   assert.equal(actor.toggleTail(),false);
-  assert.ok(play(0)>.80*fan,'the fan opens again');
-  assert.ok(play(4.2)<.50*fan,'a sprint gathers the plumes automatically');
+  assert.ok(play(0).width>.80*fan.width,'the fan opens again');
+  assert.ok(play(4.2).width<.70*fan.width,'a sprint gathers the plumes automatically');
   assert.equal(actor.clip,'Bound');
 });
 

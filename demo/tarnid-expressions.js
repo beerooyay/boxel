@@ -43,19 +43,21 @@ export function tarnidExpressions(aven, node, tilt) {
   const ears=new Map([['L',1],['R',-1]].map(([side,sign])=>[aven?node('ear_'+side.toLowerCase()):node('Ear_'+side),sign]));
   const branches=aven ? ['upper','lower'].flatMap(level=>['l','r'].map((side,index)=>{
     const chain=Array.from({length:6},(_,j)=>node(`plume_${level}_${side}_0${j+1}`));
-    return {upper:level==='upper',sign:index===0?1:-1,chain,middle:chain.slice(1),end:chain.slice(2)};
+    return {upper:level==='upper',sign:index===0?1:-1,chain};
   })) : ['Upper','Lower'].map((level,i)=>({
     upper:i===0,sign:i===0?1:-1,chain:Array.from({length:6},(_,j)=>node(level+'Tail'+(j+1)))
   }));
   const tail=new Map();
   for(const branch of branches)branch.chain.forEach((index,j)=>tail.set(index,[branch.upper,branch.sign,j]));
+  const root=node('TailBase');
+  const fan=aven ? [root,...branches.flatMap(branch=>branch.chain)] : [];
   let time=aven ? .72 : 2.6, stride=0, alert=0, running=0, fold=0, steer=0, tucked=false;
 
   function advance(dt, speed, turn, swim, slide, grounded) {
     time+=dt;
     const fast=swim ? 0 : ease(clamp((speed-1.70)/1.42));
     running=approach(running,fast,3.1,dt);
-    fold=approach(fold,tucked?1:.90*running,3.8,dt);
+    fold=approach(fold,tucked?1:.90*running,3.0,dt);
     steer=approach(steer,turn,5,dt);
     alert=approach(alert,grounded&&!swim?1:0,5,dt);
     stride=approach(stride,swim?0:clamp(speed/2.9),3.8,dt);
@@ -104,19 +106,15 @@ export function tarnidExpressions(aven, node, tilt) {
       return;
     }
     if(fold<.001)return;
-    // Bring the whole branches around their sockets. No branch loses length.
-    // The paired offsets keep four layers of fur around a single silhouette.
-    for(const {upper,sign,chain,middle,end} of branches){
-      const side=sign*(upper?.061:.092)+.22*steer+.054*Math.sin(time*2.1);
-      const lift=(upper?.23:.14)+.05*Math.sin(time*2.1-.4);
-      steerBranch(world,chain,unit([side,lift,-.94]),fold);
-      steerBranch(world,end,unit([.52*side,upper?.035:.16,-1]),.43*fold);
-      const origin=xyz(world[chain[0]]);
-      const axis=unit(xyz(world[chain.at(-1)]).map((x,i)=>x-origin[i]));
-      rotateBranch(world,chain,origin,axis,-sign*(upper?.50:.17)*fold);
-      // The upper vanes have forward-facing tufts. Roll these down at the
-      // middle hinge so the loose tips do not stand above the gathered tail.
-      if(upper) rotateBranch(world,middle,xyz(world[middle[0]]),[1,0,0],.30*fold);
+    // Sweep the fan back around the base first. Each plume then closes at
+    // its own socket without retargeting its middle or twisting its fur.
+    rotateBranch(world,fan,xyz(world[root]),[1,0,0],-.64*ease(fold));
+    const gather=ease(clamp((fold-.11)/.89));
+    for(const {upper,sign,chain} of branches){
+      const origin=xyz(world[chain[0]]), tip=world[chain.at(-1)];
+      const heading=Math.atan2(sign*(tip[12]-origin[0]),origin[2]-tip[14]);
+      const yaw=Math.min(upper ? .34 : .46,Math.max(0,heading-.17));
+      rotateBranch(world,chain,origin,[0,1,0],sign*gather*yaw);
     }
   }
   return {advance,pose,resolve,toggle:()=>tucked=!tucked};
