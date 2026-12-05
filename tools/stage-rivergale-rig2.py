@@ -15,6 +15,8 @@ Usage: python3 tools/stage-rivergale-rig2.py /path/to/gltfpack [CARRY_GLB]
   bone.
 * Paw probes (.pads) are sampled from the rig 2 mesh soles and the
   Rivergale entry of profiles.json is rebuilt from the gait tables.
+* NumPy and SciPy bake the web stride lengths, trunk response and foreleg
+  posture into the packed clips. gltfpack 0.24 matches the staged mesh.
 """
 import json
 import math
@@ -24,6 +26,10 @@ import io
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+
+from aven_foreleg import apply_foreleg, stabilize_shoulders
+from aven_spine import apply_spine
+from aven_stride import STRIDES, retarget
 
 repo = Path(__file__).resolve().parents[1]
 build = repo / 'integrations/tarn/rivergale/rig2/Build/RivergaleRig2.glb'
@@ -127,6 +133,7 @@ def rest(glb, name):
 def tracks(glb, animation):
     """{(bone, path): (times, values)} with bones under rig 2 names."""
     found = {}
+    animation = animation.get('extras', {}).get('sourceMotion', animation)
     for ch in animation['channels']:
         target = ch['target']
         if target['path'] not in ('translation', 'rotation'):
@@ -296,11 +303,13 @@ def profile(rig, old):
                      'phase': [round(hind[1], 4), round(fore[1], 4)]*2}
     for name in CARRY:
         clips[name] = dict(clips[name], duration=duration(rig, name))
+    for name, (_, longer) in STRIDES.items():
+        clips[name]['stride'] = longer
     # Rig 2 sits on the ground (floor 0); the waterline is measured from the
     # mesh origin, so fold the old origin offset in to keep the same draft.
     return {**old, 'floor': 0.0, 'waterline': round(old['waterline'] - old['floor'], 5), 'crouch': .26, 'takeoff': round(.52/T, 4), 'touchdown': round(.94/T, 4),
-            # Gait changes half way between the natural speeds of neighbouring
-            # clips (walk .54, trot 1.39, canter 1.96, gallop 3.04 m/s).
+            # Retain the input speeds at which Aven changes gait. Distance per
+            # cycle above controls the playback cadence for the longer steps.
             'gaits': {'trot': .95, 'canter': 1.68, 'bound': 2.5},
             # The baked clips already carry their own spine, neck and chest
             # cadence, so the controller's per-step sway would double it.
@@ -318,13 +327,19 @@ webp_textures(rig)
 profiles_path = out / 'profiles.json'
 profiles = json.loads(profiles_path.read_text())
 profiles['Rivergale'] = profile(rig, profiles['Rivergale'])
-with TemporaryDirectory() as tmp:
+with TemporaryDirectory(dir=out) as tmp:
     staged = Path(tmp) / 'Rivergale.glb'
     rig.write(staged)
     # Milder than the other Tarnids: the rig 2 coat keeps 90% of its
     # triangles and 2k textures so the hinge skinning has geometry to bend.
-    subprocess.run([tool, '-i', staged, '-o', out / 'Rivergale.glb', '-kn', '-km', '-ke', '-noq', '-af', '0',
+    subprocess.run([tool, '-i', staged, '-o', Path(tmp) / 'packed.glb', '-kn', '-km', '-ke', '-noq', '-af', '0',
                     '-si', '0.9', '-se', '0.004'], check=True)
+    packed = Glb(Path(tmp) / 'packed.glb')
+    stabilize_shoulders(packed)
+    retarget(packed, apply_spine, apply_foreleg)
+    final = Path(tmp) / 'aven.glb'
+    packed.write(final)
+    final.replace(out / 'Rivergale.glb')
 (out / 'Rivergale.pads').write_bytes(probes)
 profiles_path.write_text(json.dumps(profiles, separators=(',', ':')) + '\n')
 print('Rivergale profile:', json.dumps({k: v for k, v in profiles['Rivergale'].items() if k != 'clips'}))

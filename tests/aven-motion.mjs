@@ -26,9 +26,42 @@ test('Aven drives the start and stop steps from the same speed ramp as ground tr
     assert.equal(a.clip,clip);
     while(a.clip===clip && frames<150){travel+=stride(target);frames++;}
     assert(frames>40 && frames<75);
-    assert.ok(Math.abs(travel-.395)<.025,clip+' carries half the .79 m stride');
+    assert.ok(Math.abs(travel-.52)<.025,clip+' carries half the 1.04 m stride');
     for(let i=0;i<40;i++)stride(target);
     assert.equal(a.clip,finish);
+  }
+});
+
+test('Aven reaches farther and rolls through a stable support interval at walk and trot', async t=>{
+  const a=await actor(t), frames=120;
+  for(const [clip,speed,cycle,minForeSweep] of [['Walk', a.walkSpeed,1.04,.74],['Trot',1.4,1.44,.80]]){
+    const dt=cycle/(speed*frames), distance=speed*dt;
+    // Advance through the start or gait morph before measuring two full cycles.
+    for(let i=0;i<5*frames;i++) a.advance(dt,distance,true,0,-1,false,false,0);
+    const track=[[],[]];
+    for(let i=0;i<=2*frames;i++){
+      a.advance(dt,distance,true,0,-1,false,false,0);
+      assert.equal(a.clip,clip);
+      const {paws}=a.sampleGroundShadow(0,0,0,basis);
+      for(const [index,paw] of [1,3].entries()) track[index].push({z:paws[paw*4+1], y:paws[paw*4+2]});
+    }
+    for(const paw of track){
+      const z=paw.map(sample=>sample.z);
+      assert(Math.max(...z)-Math.min(...z)>minForeSweep,clip+' forepaw sweep');
+      let stable=0, longest=0, planted=0, longestPlant=0;
+      for(let i=0;i<frames;i++){
+        assert(Math.abs(z[i]-z[i+frames])<.0001,clip+' repeats at the requested distance');
+      }
+      for(let i=1;i<z.length;i++){
+        const worldSpeed=Math.abs(distance+z[i]-z[i-1])/dt;
+        stable=worldSpeed<.04 ? stable+1 : 0;
+        planted=stable && Math.abs(paw[i].y)<.006 ? planted+1 : 0;
+        longestPlant=Math.max(longestPlant,planted);
+        longest=Math.max(longest,stable);
+      }
+      assert(longest>=frames*.23,clip+' matches the ground speed through stance');
+      assert(longestPlant>=frames*.10,clip+' holds the sampled sole within 6 mm of ground');
+    }
   }
 });
 

@@ -171,9 +171,9 @@ This is a parallel asset. The existing ShoreWalk adapter still expects the old j
 
 ## Web demo staging
 
-`tools/stage-rivergale-rig2.py /path/to/gltfpack` publishes `Build/RivergaleRig2.glb` to
-`demo/tarnid-rigs/Rivergale.{glb,pads}` and rewrites the Rivergale entry of `profiles.json`
-(`npx gltfpack` works; the script encodes the 2k WebP coat itself).
+`python3 tools/stage-rivergale-rig2.py /path/to/gltfpack` builds the playable assets in
+`demo/tarnid-rigs/` from `Build/RivergaleRig2.glb` and updates Aven's entry in
+`profiles.json`. The Python staging step uses NumPy, SciPy and Pillow.
 
 - The player chooses **Aven** in the valley. The source files retain the Rivergale rig key.
   Gallop ships as `Bound` and Jump as `Leap`. The controller plays the walk starts,
@@ -182,6 +182,11 @@ This is a parallel asset. The existing ShoreWalk adapter still expects the old j
   from the previously staged GLB: bones renamed, rest deltas folded in, hinge helpers
   synthesised as `slerp(rest, distal, .5)` (matches the baked clips to 0.04 deg).
 - Paw probes are sampled from the left soles and mirrored.
+- In the web build Aven travels 1.04 m per full walk cycle, 1.44 m at a trot,
+  1.65 m at a canter and 1.96 m in a bound. These distances drive the movement
+  clock and the reach of all four paws. The shoulder blade moves with the foreleg,
+  the elbows clear the ribcage and the planted front toes point slightly outward.
+  Flexion travels along the back and neck while the head steadies the gaze.
 - Profile: floor 0 (rig 2 stands on the ground), gait timing from the gait tables,
   gait switch speeds trot .95 / canter 1.68 / bound 2.5 m/s, `sway: 0` (the clips carry
   their own spine/neck cadence, so the controller's step sway is off; turn, lean and
