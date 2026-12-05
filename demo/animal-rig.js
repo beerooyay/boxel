@@ -526,13 +526,14 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
       interpolate(pose[index], values, low*count, values, high*count, count, t, offset);
     }
   }
-  function apply(pose, adjustBone, lift = 0) {
+  function apply(pose, adjustBone, lift = 0, resolvePose) {
     for (const { index, parent, scale } of order) {
       localMatrix(local, pose[index], scale);
       if (parent < 0) world[index].set(local);
       else multiply(world[index], world[parent], local);
       if (adjustBone) adjustBone(index, world);
     }
+    if(resolvePose)resolvePose(world);
     for (let i = 0; i < bones.length; i++) {
       const bone = bones[i], m = skinMatrices[i];
       if (bone.inverse) multiply(m, world[bone.index], bone.inverse);

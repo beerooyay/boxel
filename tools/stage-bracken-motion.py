@@ -11,8 +11,9 @@ import sys
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
-from aven_stride import hierarchy, lengths, sample_animation, swing, transform, transpose, unit, world_pose
+from aven_stride import hierarchy, lengths, sample_animation, smooth, swing, transform, transpose, unit, world_pose
 from tarnid_glb import Glb
+from bracken_contacts import BOUND_DOWN, BOUND_DUTY, bound, pad_probes, pose_neck, fit_tracks, sole
 
 # Metres per cycle from the source profile and the revised contact tracks.
 STRIDES = {'Walk': (.68497,.82), 'Trot': (1.01307,1.19),
@@ -54,7 +55,7 @@ def write_clip(rig, name, times, p, r, reference_p, reference_r):
     return animation
 
 
-def step_reach(clip, gain, names, local_p, local_r, rest_world, order, parents):
+def step_reach(gain, names, local_p, local_r, rest_world, order, parents, phase):
     """Extend the contact sweep and keep the planted paw where the clock puts it."""
     original_p, original_r = world_pose(local_p, local_r, order, parents)
     p, r = original_p.copy(), original_r.copy()
@@ -100,6 +101,8 @@ def step_reach(clip, gain, names, local_p, local_r, rest_world, order, parents):
     for index in order:
         if parents.get(index) in body:
             body.add(index)
+    settle = (.60*settle + .20*np.interp((phase-.033)%1,phase,settle)
+              + .20*np.interp((phase+.033)%1,phase,settle))
     p[:,sorted(body),1] -= settle[:,None]
     for upper,lower,ankle,paw,goal,a,b,length_a,length_b in limbs:
         base = p[:,upper]
@@ -122,12 +125,6 @@ def step_reach(clip, gain, names, local_p, local_r, rest_world, order, parents):
             inv=transpose(r[:,parent])
             local_p[:,i]=transform(inv,p[:,i]-p[:,parent])
             local_r[:,i]=inv@r[:,i]
-    # Bracken's lower, heavier carriage is a few degrees of forward neck
-    # reach. Keep the larger movement through the chest in the bound.
-    pitch = np.deg2rad(5.5 if clip in ('Walk','Trot') else 4.)
-    neck, head = names.index('Neck'),names.index('Head')
-    local_r[:,neck] = Rotation.from_rotvec([pitch,0,0]).as_matrix()@local_r[:,neck]
-    local_r[:,head] = Rotation.from_rotvec([-.75*pitch,0,0]).as_matrix()@local_r[:,head]
 
 
 def segment(p, r, original, start, end, duration):
@@ -140,17 +137,26 @@ def segment(p, r, original, start, end, duration):
     return out,position,angles
 
 
-def stage(rig, profile):
+def stage(rig, profile, pads_path):
     source_animation(rig)
     nodes,names=rig.json['nodes'],rig.names
     order,parents=hierarchy(nodes)
     rest_p=np.array([n.get('translation',[0,0,0]) for n in nodes],dtype=float)
     rest_r=Rotation.from_quat([n.get('rotation',[0,0,0,1]) for n in nodes]).as_matrix()
-    rest_world,_=world_pose(rest_p[None],rest_r[None],order,parents)
+    rest_world,rest_axes=world_pose(rest_p[None],rest_r[None],order,parents)
+    pads=pad_probes(rig,pads_path)
     actions={a['name']:a for a in rig.json['animations']}
     for name, (baseline,stride) in STRIDES.items():
         p,r,t,_=sample_animation(rig,actions[name],rest_p,rest_r)
-        step_reach(name,stride/baseline-1,names,p,r,rest_world[0],order,parents)
+        phase=t/t[-1]
+        if name=='Bound':
+            bound(p,r,(rest_p,rest_r),names,order,parents,pads,phase,stride,profile['floor'])
+            profile['clips'][name].update(phase=[round(float(x),4) for x in (1-BOUND_DOWN)%1],
+                                          duty=BOUND_DUTY.tolist())
+        else:
+            step_reach(stride/baseline-1,names,p,r,rest_world[0],order,parents,phase)
+            gait=profile['clips'][name]
+            pose_neck(r,names,phase,(1-np.array(gait['phase']))%1)
         actions[name]=write_clip(rig,name,t,p,r,rest_p,rest_r)
         profile['clips'][name]['stride']=stride
 
@@ -169,6 +175,28 @@ def stage(rig, profile):
         rot[:,ear]=Rotation.from_rotvec(np.column_stack((.022*nod,nod*0,sign*.015*nod))).as_matrix()@rot[:,ear]
     actions['Jump_Hold']=write_clip(rig,'Jump_Hold',time,pos,rot,rest_p,rest_r)
     trim('Jump_Launch',crouch,length,length-crouch)
+    # Retain the standing launch and give the moving catch its own ground
+    # track. The forepaws travel back under the chest while the body carries on.
+    clock,pos,rot=segment(p,r,t,crouch,length,length-crouch)
+    world,axes=world_pose(pos,rot,order,parents)
+    goals=np.stack([sole(world,axes,pad) for pad in pads],axis=1)
+    for i, touchdown in enumerate((.846,.72,.814,.698)):
+        since=clock-(touchdown*length-crouch)
+        # Decay into the placed paw before impact and give way on the first
+        # stride after landing. The standing crouch and airborne pose agree.
+        lead=smooth((since+.095)/.095)
+        goals[:,i,2] += lead*(.045-3.55*np.clip(since,0,.11))
+    power=smooth((clock-(LAND*length-crouch)+.10)/.10)
+    # During the catch, use the same wide elbow plane and full sole targets
+    # as the bound. Blend local poses into the original flight before contact.
+    fixed_p,fixed_r=pos.copy(),rot.copy()
+    fit_tracks(fixed_p,fixed_r,names,order,parents,rest_world[0],rest_axes[0],pads,goals,
+               np.zeros(goals.shape[:2]))
+    for i in range(len(names)):
+        delta=Rotation.from_matrix(transpose(rot[:,i])@fixed_r[:,i]).as_rotvec()
+        rot[:,i]=rot[:,i]@Rotation.from_rotvec(delta*power[:,None]).as_matrix()
+    pos+=(fixed_p-pos)*power[:,None,None]
+    actions['Running_Leap']=write_clip(rig,'Running_Leap',clock,pos,rot,rest_p,rest_r)
     # Both jump distances use the same push and contact poses. The flight
     # clock is supplied by collision, so this clip can serve both releases.
     profile.update(walkSpeed=1.24,runSpeed=3.55,sway=0,
@@ -185,7 +213,7 @@ def main():
     rig=Glb(source)
     path=out/'profiles.json'
     profiles=json.loads(path.read_text())
-    stage(rig,profiles['Bracken'])
+    stage(rig,profiles['Bracken'],out/'Bracken.pads')
     packed=target.with_suffix('.staged')
     rig.write(packed)
     packed.replace(target)

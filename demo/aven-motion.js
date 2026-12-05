@@ -7,7 +7,7 @@ const launches = {
 
 export const avenClips = ['Walk_Start','Walk_Stop',
   'Jump_Start','Jump_Hold',...Object.keys(launches)];
-export const brackenClips = ['Jump_Start','Jump_Hold','Jump_Launch'];
+export const brackenClips = ['Jump_Start','Jump_Hold','Jump_Launch','Running_Leap'];
 
 export function avenJump(clips) {
   // Join the current gallop stride close to the two-hind push.
@@ -16,8 +16,10 @@ export function avenJump(clips) {
 }
 
 export function brackenJump(clips, {takeoff,land,chargedHeight}) {
-  return authoredJump(clips,{Jump_Launch:{takeoff,land,heightRatio:1}},'Jump_Launch',()=>.035,
-    'Jump_Launch',chargedHeight,.076);
+  const timing={takeoff,land,heightRatio:1};
+  const run=clips.Running_Leap ? 'Running_Leap' : 'Jump_Launch';
+  return authoredJump(clips,{Jump_Launch:timing,[run]:timing},run,()=>.065,
+    'Jump_Launch',chargedHeight,.105);
 }
 
 // Input owns anticipation. Collision owns travel and the instant the first

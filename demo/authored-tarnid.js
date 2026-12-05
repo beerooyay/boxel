@@ -2,6 +2,7 @@ import { interpolate, loadAnimal } from './animal-rig.js';
 import { rigURL } from './tarnids.js';
 import { avenClips, avenJump, brackenClips, brackenJump } from './aven-motion.js';
 import { groundTravel, matchFootfalls } from './tarnid-locomotion.js';
+import { brackenFlex } from './bracken-flex.js';
 import { gestures } from './tarnid-gestures.js';
 import { sampleWaterline, waterlineEdges } from './swim-wake.js';
 
@@ -109,6 +110,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const gaitSpeed={trot:1.38,canter:2.42,bound:3.55,...profile.gaits};
   const sway=profile.sway??1;
   const bracken=rig.clips.Jump_Start && profile.jump;
+  const absorb=bracken && brackenFlex(node);
   const jump=rig.clips.Jump_Start && (bracken ? brackenJump(rig.clips,bracken) : avenJump(rig.clips));
   const walkSpeed=profile.walkSpeed;
   const walk=walkSpeed && groundTravel(walkSpeed,profile.clips.Walk.stride,!!rig.clips.Walk_Start);
@@ -169,6 +171,8 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   let gait='Idle', active='Idle', phase=0, fade=1, pace=0, flexCycle=0, turn=0, curve=0, lean=0, skim=0, load=0;
   let outgoing=null;
   let stepAmount=0, bodyLift=0, isSliding=false, submerged=false, grounded=true;
+  let foreLoad=0, rearLoad=0, sideLoad=0, slipLoad=0;
+  const resolveFlex=absorb && (world=>absorb(world,foreLoad,rearLoad,sideLoad));
   let poseDirty=true, meshDirty=true;
   function probeFeet(){
     for(let i=0;i<4;i++){
@@ -235,7 +239,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       }
       carryPlume(i,world);
       if(tail.includes(i))tilt(m,2,0,(-.065*turn+voice.voice.swing*voice.wagWeight*Math.sin(voice.wagPhase))/Math.sqrt(tail.length));
-    });
+    },0,resolveFlex);
     probeFeet();
     poseDirty=false;
     meshDirty=true;
@@ -257,11 +261,23 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     palette();
     voice.advance(dt);
     const speed=Math.abs(distance)/dt;
+    const previousPace=pace;
     pace=mix(pace,walk?travelSpeed:speed,-Math.expm1(-12*dt));
     turn=mix(turn,turning,-Math.expm1(-10*dt));
     isSliding=!!ride?.active;
     submerged=!!ride?.water;
     grounded=jumpPhase<0 && !swimming;
+    if(absorb) {
+      const acceleration=(pace-previousPace)/dt;
+      const braking=grounded && !isSliding ? clamp(-acceleration/5.5) : 0;
+      const driving=grounded && !isSliding ? clamp(acceleration/7.6) : 0;
+      const corner=grounded ? turn*clamp(pace/1.6) : 0;
+      const response=-Math.expm1(-17*dt);
+      slipLoad=mix(slipLoad,isSliding?mix(.57,1,ride.dig):0,-Math.expm1(-11*dt));
+      foreLoad=mix(foreLoad,.057*settle+.028*braking+.020*Math.abs(corner)+.035*slipLoad,response);
+      rearLoad=mix(rearLoad,.036*settle+.030*driving+.012*braking+.047*slipLoad,response);
+      sideLoad=mix(sideLoad,-.055*corner,response);
+    }
     lean=mix(lean,isSliding?ride.lean:0,-Math.expm1(-7*dt));
     skim=mix(skim,submerged?clamp(ride.speed/2.4):0,-Math.expm1(-7*dt));
     load=mix(load,isSliding?mix(.61,1.0,ride.dig):0,-Math.expm1(-9*dt));
@@ -279,7 +295,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     let next=isSliding?'Slide':swimming?'Swim':jumpPose||push>=0||jumpPhase>=0?'Leap':scrambling?'Scramble':gaitOnLand;
     if(outgoing && fade<1 && travelGait(gait) && travelGait(next) && !ramp?.clip)next=gait;
     const previousClip=active, previousPhase=phase, changedGait=next!==gait;
-    const runningCatch=bracken && previousClip==='Jump_Launch' && travelGait(next);
+    const runningCatch=bracken && previousClip==='Running_Leap' && travelGait(next);
     const base=next==='Slide'?'Idle':next==='Scramble'?'Walk':next;
     const moveProfile=profile.clips[base];
     let joined=false;
@@ -313,7 +329,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     }
     if(active!==previousClip || changedGait){
       from.forEach((value,i)=>value.set(live[i]));
-      const runningLeap=bracken && active==='Jump_Launch';
+      const runningLeap=bracken && active==='Running_Leap';
       outgoing=walk && !joined && fade>=1 && travelGait(previousClip) &&
         (travelGait(active) || active==='Idle' || active==='Walk_Stop' || runningLeap) ? {clip:previousClip,phase:previousPhase} : null;
       fade=joined?1:0;
@@ -333,9 +349,9 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     const sole=bearings.length?Math.min(...bearings.map(p=>p[1])):0;
     const skimmingSink=.045+.020*Math.sin(flexCycle*4*Math.PI);
     const support=isSliding ? (submerged?-skimmingSink:0)-sole :
-      grounded?clamp(-sole,-.12,.14)-.035*settle:0;
+      grounded?clamp(-sole,-.12,.14)-(bracken?0:.035*settle):0;
     bodyLift=mix(bodyLift,support,-Math.expm1(-(grounded||isSliding?19:10)*dt));
-    if(jump && grounded && !isSliding){
+    if(jump && grounded && !isSliding && (!bracken || gait==='Leap')){
       // A downward landing can outrun the suspension filter. Allow 4 mm of
       // soft pad compression, then support the lowest sampled sole immediately.
       bodyLift=Math.max(bodyLift,-Math.min(...padCentres.map(p=>p[1]))-.004);
