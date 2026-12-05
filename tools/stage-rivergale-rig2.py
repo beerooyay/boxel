@@ -309,6 +309,9 @@ def profile(rig, old):
             'sway': 0,
             # tarnid-life.js: reactive head, spine, landing and plume springs.
             'life': 1,
+            # Gallop cadence may rise to 2.8 strides/s before the stride has to stretch
+            # (the 4.2 m/s run would otherwise skate the paws).
+            'maxCadence': 2.8,
             'clips': clips}
 
 

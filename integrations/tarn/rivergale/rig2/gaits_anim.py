@@ -13,13 +13,15 @@ class Gait:
     def __init__(s,name,period,stride,duty_f,duty_h,phases,lift_f,lift_h,fold_f,fold_h,**body):
         s.__dict__.update(locals()); s.body=body
 WALK=Gait('Walk',1.45,.79,.62,.64,{'hind_l':0.,'fore_l':.25,'hind_r':.5,'fore_r':.75},.115,.085,68,28,
-          bob=.010,roll=2.2,yaw=3.,spine_yaw=2.6,spine_pitch=0.,head_bob=.012,tail=6.,neck=1.)
+          bob=.010,roll=2.2,yaw=3.,spine_yaw=2.6,spine_pitch=0.,head_bob=.012,tail=6.,neck=1.,sink_f=.04)
 TROT=Gait('Trot',.84,1.16,.50,.48,{'hind_l':0.,'fore_r':.015,'hind_r':.5,'fore_l':.515},.13,.11,75,34,
-          bob=.022,roll=2.0,yaw=2.5,spine_yaw=2.0,spine_pitch=3.,head_bob=.010,tail=8.,neck=1.5)
+          bob=.022,roll=2.0,yaw=2.5,spine_yaw=2.0,spine_pitch=3.,head_bob=.010,tail=8.,neck=1.5,sink_f=.09)
 GALLOP=Gait('Gallop',.55,1.67,.30,.30,{'hind_l':0.,'hind_r':.12,'fore_l':.42,'fore_r':.54},.15,.15,88,45,
-          bob=.05,roll=1.6,yaw=1.6,spine_yaw=1.6,spine_pitch=16.,head_bob=.02,tail=14.,neck=2.1)
+          bob=.05,roll=1.6,yaw=1.6,spine_yaw=1.6,spine_pitch=16.,head_bob=.02,tail=14.,neck=2.1,sink_f=.11)
 
 LEAP_OFF={}
+SCAP=35.    # scapula swing (deg per metre of paw travel): carries the shoulder joint toward the reaching paw.
+            # (-70 swung it away and left the forepaw short of the ground at every touchdown.)
 def paw(rig,limb,s,p,g,scale=1.):
     duty=g.duty_f if limb=='fore' else g.duty_h; L=g.stride*duty*scale
     lift=(g.lift_f if limb=='fore' else g.lift_h)*scale; fold=(g.fold_f if limb=='fore' else g.fold_h)*scale
@@ -38,8 +40,14 @@ def paw(rig,limb,s,p,g,scale=1.):
         Wlo,hlo,tlo=planted_pts(L/2,20 if limb=='fore' else 16,28)   # = stance end, no pop
         Wtd,htd,ttd=planted_pts(-L/2,-5,0)
         k=minjerk(u)
-        rise=bump(u**.7) if limb=='fore' else bump(u**.85)
-        W=Wlo.lerp(Wtd,k)+Vec(((1 if s=='l' else -1)*(.018 if limb=='fore' else .012)*rise*scale,0,lift*rise))   # swing arcs slightly out, clears the stance leg
+        # lift fast, carry the paw high through the reach, then set it down
+        # late and nearly vertically (an early-peaking arc dragged the paw
+        # through the ground half way through the forward sweep)
+        rise=ss(0,.32,u)*(1-ss(.74,1,u)) if limb=='fore' else ss(0,.36,u)*(1-ss(.70,1,u))
+        # the folded forepaw swings down as it straightens for the reach; carry
+        # the wrist up while it unfolds so the toes trace one arc, not two
+        unfold=(.07*ss(.38,.62,u)*(1-ss(.70,.92,u)) if limb=='fore' else 0.)*scale
+        W=Wlo.lerp(Wtd,k)+Vec(((1 if s=='l' else -1)*(.018 if limb=='fore' else .012)*rise*scale,0,lift*rise+unfold))   # swing arcs slightly out, clears the stance leg
         # paw trails, folds under, then reaches and unfolds before contact
         f=(ss(.02,.30,u)*(1-ss(.45,.85,u))) if limb=='fore' else ss(0,.35,u)*(1-ss(.50,.92,u))
         ha=hlo*(1-k)+htd*k+fold*f
@@ -50,7 +58,9 @@ def paw(rig,limb,s,p,g,scale=1.):
         if lo: W=W+lo[0]; ha+=lo[1]; ta+=lo[2]
         # keep every part of the paw above the ground: lift the wrist/hock by any deficit
         Mt=W+Rx(ha)@(M0-W0); Tt=Mt+Rx(ta)@(T0-M0)
-        lowest=min(Mt.z-.045,Tt.z-.02)
+        # (the rest heights of the knuckle and toe controls are exactly how far
+        # they sit above the pad bottom; a fixed guess let the swing scrape)
+        lowest=min(Mt.z-M0.z,Tt.z-T0.z)-.01*rise
         if lowest<0: W=W+Vec((0,0,-lowest))
     set_paw(rig,limb,s,W,ha,ta)
     return dy,load
@@ -122,8 +132,8 @@ def pose(rig,g,t,scale=1.):
     # scapulae ride with the humerus: forward reach rotates the blade forward, support slides it up
     for s in 'lr':
         dy=shoulder['fore_'+s]
-        set_rot(rig,'scapula_'+s,-70*dy*(1.25 if g.name=='Gallop' else 1.))
-        move(rig,'scapula_'+s,(0,0,.010*loads['fore_'+s]-.004))
+        set_rot(rig,'scapula_'+s,SCAP*dy*(1.25 if g.name=='Gallop' else 1.))
+        move(rig,'scapula_'+s,(0,0,.010*loads['fore_'+s]-.004-b.get('sink_f',0.)*scale))   # the chest sinks in the shoulder sling at speed
     # neck and head: the neck base absorbs each fore landing and the head rides it out a beat later,
     # stabilised against the trunk pitch; a slow look drift (whole-cycle harmonics, so it still loops)
     hb=b['head_bob']; nod=hit('fore_l',.06,.06)+hit('fore_r',.06,.06)

@@ -50,6 +50,26 @@ for(const [side,s] of [['L','l'],['R','r']]) Object.assign(boneAliases,{
   ['Scapula_'+side]:'scapula_'+s,['UpperFore_'+side]:'upperarm_'+s,['LowerFore_'+side]:'lowerarm_'+s,
   ['ForePaw_'+side]:'hand_'+s,['Thigh_'+side]:'thigh_'+s,['Shin_'+side]:'calf_'+s,['HindPaw_'+side]:'toes_'+s});
 
+// Where each paw is within its own step: 0..0.5 through stance, 0.5..1
+// through swing, so gaits with different duty factors line up paw for paw.
+function stepOf(phase, offset, duty){
+  const p=(phase+offset)%1;
+  return p<duty ? .5*p/duty : .5+.5*(p-duty)/(1-duty);
+}
+// The phase of a new gait that keeps every paw closest to where it already
+// is in its step (circular mean of the per-paw solutions).
+function alignPhase(phase, from, to){
+  let x=0, y=0;
+  for(let i=0;i<4;i++){
+    const q=stepOf(phase,from.phase[i],from.duty[i]), d=to.duty[i];
+    const p=q<.5 ? 2*q*d : d+(2*q-1)*(1-d);
+    const a=2*Math.PI*(p-to.phase[i]);
+    x+=Math.cos(a); y+=Math.sin(a);
+  }
+  return ((Math.atan2(y,x)/(2*Math.PI))%1+1)%1;
+}
+const LADDER=['Walk','Trot','Canter','Bound'];
+
 const octahedron=[0,2,3, 0,3,4, 0,4,5, 0,5,2, 1,3,2, 1,4,3, 1,5,4, 1,2,5];
 
 export async function loadAuthoredTarnid(gl, shader, species, seed){
@@ -87,6 +107,9 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   // A braced crouch for surfing: the slide leans into the held jump crouch.
   const brace=rig.clips.Jump_Hold?rig.rest.map(v=>v.slice()):null;
   let braceClock=0, frameDt=1/60, landing=false;
+  // The outgoing gait keeps stepping while it fades out, instead of freezing.
+  let outgoing=null, outgoingPhase=0;
+  const maxCadence=profile.maxCadence??2.1;
   const voice=gestures(species.form);
   const pads=decodePads(padBytes,rig.boneNames);
   const padCentres=Array.from({length:4},()=>new Float32Array(3));
@@ -171,6 +194,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       }
     }
     const weight=smooth(fade);
+    if(outgoing&&fade<1) rig.sample(from,rig.clips[outgoing],outgoingPhase*rig.clips[outgoing].duration);
     for(let i=0;i<pose.length;i++){
       if(fade>=1) live[i].set(pose[i]);
       else {
@@ -224,8 +248,12 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     stepAmount=mix(stepAmount,grounded&&!isSliding?clamp(speed/1.6):0,-Math.expm1(-8*dt));
     // The game only reports running above 2 m/s; with a tuned speed ladder the
     // gait follows the actual pace so the walk never has to skate.
-    const gaitOnLand=pace<.11?'Idle':!running&&!profile.gaits?'Walk':pace>gaitSpeed.bound?'Bound':
-      pace>gaitSpeed.canter?'Canter':pace>gaitSpeed.trot?'Trot':'Walk';
+    // Change gait a little past each threshold so a pace near one cannot
+    // flip the gait back and forth.
+    const rank=Math.max(0,LADDER.indexOf(gait)), band=profile.gaits?.06:0;
+    const above=(t,r)=>pace>t*(r<rank?1-band:1+band);
+    const gaitOnLand=pace<.11?'Idle':!running&&!profile.gaits?'Walk':above(gaitSpeed.bound,3)?'Bound':
+      above(gaitSpeed.canter,2)?'Canter':above(gaitSpeed.trot,1)?'Trot':'Walk';
     let next=isSliding?'Slide':swimming?'Swim':push>=0||jumpPhase>=0?'Leap':scrambling?'Scramble':gaitOnLand;
     // Let the authored landing absorb play out after touchdown unless the
     // creature is already running away from it.
@@ -235,8 +263,15 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     else landing=false;
     if(next!==gait){
       from.forEach((value,i)=>value.set(live[i]));
-      if(!['Walk','Trot','Canter','Bound','Scramble'].includes(next) ||
-         !['Walk','Trot','Canter','Bound','Scramble'].includes(gait)) phase=0;
+      const stepping=['Walk','Trot','Canter','Bound','Scramble'];
+      const was=active, clipOf=g=>g==='Scramble'?'Walk':g;
+      if(!stepping.includes(next)||!stepping.includes(gait)){ phase=0; outgoing=null; }
+      else if(fade>=1&&clipOf(next)!==was){
+        // Hand over paw for paw and keep the old gait moving under the fade.
+        outgoing=was; outgoingPhase=phase;
+        phase=alignPhase(phase,profile.clips[was],profile.clips[clipOf(next)]);
+      }
+      else outgoing=null;  // changed again mid-fade: blend from the live pose
       fade=0;
       gait=next;
     }
@@ -248,8 +283,13 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     else if(gait==='Leap')phase=push>=0?mix(profile.crouch,profile.takeoff,smooth(push)):
       mix(profile.takeoff,profile.touchdown,clamp((jumpPhase-.24)/.70));
     else if(gait==='Idle')phase=(phase+dt/period)%1;
-    else phase=(phase+1+Math.sign(distance)*Math.min(2.1*dt,Math.abs(distance)/moveProfile.stride))%1;
-    fade=clamp(fade+dt/(gait==='Slide'?.29:gait==='Swim'?.47:gait==='Leap'?.13:.24));
+    else phase=(phase+1+Math.sign(distance)*Math.min(maxCadence*dt,Math.abs(distance)/moveProfile.stride))%1;
+    if(outgoing){
+      const old=profile.clips[outgoing];
+      outgoingPhase=(outgoingPhase+1+Math.sign(distance)*Math.min(maxCadence*dt,Math.abs(distance)/old.stride))%1;
+    }
+    fade=clamp(fade+dt/(gait==='Slide'?.29:gait==='Swim'?.47:gait==='Leap'?.13:outgoing?.30:.24));
+    if(fade>=1) outgoing=null;
     frameDt=dt;
     if(brace) braceClock=(braceClock+dt/rig.clips.Jump_Hold.duration)%1;
     if(life){
