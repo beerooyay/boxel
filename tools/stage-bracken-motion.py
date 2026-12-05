@@ -2,7 +2,7 @@
 
 Usage: python3 tools/stage-bracken-motion.py [PACKED_BRACKEN_GLB]
 With no input, reuse the original channels preserved by the previous bake.
-The coat, skin and sole probes are the same packed assets used by the browser.
+The shortened hind legs, skinned surface and sole probes share one bind-space edit.
 """
 import json
 from pathlib import Path
@@ -14,6 +14,7 @@ from scipy.spatial.transform import Rotation, Slerp
 from aven_stride import hierarchy, lengths, sample_animation, smooth, swing, transform, transpose, unit, world_pose
 from tarnid_glb import Glb
 from bracken_contacts import BOUND_DOWN, BOUND_DUTY, bound, pad_probes, pose_neck, fit_tracks, sole
+from bracken_proportions import remodel, restore_proportions
 
 # Metres per cycle from the source profile and the revised contact tracks.
 STRIDES = {'Walk': (.68497,.82), 'Trot': (1.01307,1.19),
@@ -138,13 +139,14 @@ def segment(p, r, original, start, end, duration):
 
 
 def stage(rig, profile, pads_path):
+    original_pads=restore_proportions(rig,pads_path.read_bytes())
     source_animation(rig)
     nodes,names=rig.json['nodes'],rig.names
     order,parents=hierarchy(nodes)
     rest_p=np.array([n.get('translation',[0,0,0]) for n in nodes],dtype=float)
     rest_r=Rotation.from_quat([n.get('rotation',[0,0,0,1]) for n in nodes]).as_matrix()
     rest_world,rest_axes=world_pose(rest_p[None],rest_r[None],order,parents)
-    pads=pad_probes(rig,pads_path)
+    pads=pad_probes(rig,original_pads)
     actions={a['name']:a for a in rig.json['animations']}
     for name, (baseline,stride) in STRIDES.items():
         p,r,t,_=sample_animation(rig,actions[name],rest_p,rest_r)
@@ -204,6 +206,7 @@ def stage(rig, profile, pads_path):
                    jump={'takeoff':round(TAKEOFF*length-crouch,5),
                          'land':round(LAND*length-crouch,5),'chargedHeight':1.24})
     rig.json['animations']=list(actions.values())
+    return remodel(rig,profile,original_pads,rest_p,rest_r,order,parents,write_clip)
 
 
 def main():
@@ -213,10 +216,12 @@ def main():
     rig=Glb(source)
     path=out/'profiles.json'
     profiles=json.loads(path.read_text())
-    stage(rig,profiles['Bracken'],out/'Bracken.pads')
+    pads=out/'Bracken.pads'
+    probes=stage(rig,profiles['Bracken'],pads)
     packed=target.with_suffix('.staged')
     rig.write(packed)
     packed.replace(target)
+    pads.write_bytes(probes)
     path.write_text(json.dumps(profiles,separators=(',', ':'))+'\n')
 
 

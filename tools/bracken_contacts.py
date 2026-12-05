@@ -1,5 +1,6 @@
 """Bracken's contact tracks on the packed web skeleton, in model-space metres."""
 import struct
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +16,7 @@ CHAINS = (('Thigh', 'Shin', 'Hock', 'HindPaw'), ('UpperFore', 'LowerFore', 'Carp
 
 def pad_probes(rig, path):
     """Read the same weighted material samples the game uses under the paws."""
-    with Path(path).open('rb') as stream:
+    with (BytesIO(path) if isinstance(path, bytes) else Path(path).open('rb')) as stream:
         if stream.read(4) != b'PAD1':
             raise ValueError('Invalid Bracken paw probes')
 

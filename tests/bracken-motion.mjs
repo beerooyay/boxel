@@ -92,10 +92,21 @@ test('Bracken holds his crouch, launches on release and catches on his forepaws'
 test('Bracken carries a quieter bound and bends his front leg around a fixed paw',async t=>{
   t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
   const gl=new Proxy({},{get:()=>()=>{}}),species=playableById('Bracken');
-  const rig=await loadAnimal(gl,{},species.url,['Bound'],false,null,species.form);
+  const rig=await loadAnimal(gl,{},species.url,['Bound','Walk','Jump_Launch'],false,null,species.form);
   t.after(()=>rig.dispose());
   const pose=rig.rest.map(joint=>joint.slice());
   const node=name=>rig.nodeIndex(name), bone=name=>rig.world[node(name)];
+  for(const clip of Object.values(rig.clips)) {
+    for(let step=0;step<=20;step++) {
+      rig.sample(pose,clip,step/20*clip.duration);
+      rig.apply(pose);
+      for(const side of ['L','R']) {
+        const hock=bone('Hock_'+side),paw=bone('HindPaw_'+side);
+        const span=Math.hypot(hock[12]-paw[12],hock[13]-paw[13],hock[14]-paw[14]);
+        assert.ok(span>.094 && span<.096,'the shortened hock-to-paw link keeps its length through motion');
+      }
+    }
+  }
   const heights=[], pitches=[];
   for(let step=0;step<=90;step++){
     rig.sample(pose,rig.clips.Bound,step/90*rig.clips.Bound.duration);
