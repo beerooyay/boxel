@@ -7,20 +7,32 @@ const launches = {
 
 export const avenClips = ['Walk_Start','Walk_Stop',
   'Jump_Start','Jump_Hold',...Object.keys(launches)];
+export const brackenClips = ['Jump_Start','Jump_Hold','Jump_Launch'];
+
+export function avenJump(clips) {
+  // Join the current gallop stride close to the two-hind push.
+  return authoredJump(clips, launches, 'Gallop_Leap', phase=>.55+Math.min(.19,phase*clips.Bound.duration),
+    'Jump_Launch_Far', launches.Jump_Launch_Far.heightRatio);
+}
+
+export function brackenJump(clips, {takeoff,land,chargedHeight}) {
+  return authoredJump(clips,{Jump_Launch:{takeoff,land,heightRatio:1}},'Jump_Launch',()=>.035,
+    'Jump_Launch',chargedHeight,.076);
+}
 
 // Input owns anticipation. Collision owns travel and the instant the first
 // forepaw lands. After contact, the rest of the recorded landing plays out.
-export function avenJump(clips) {
-  let stage = '', heldTime = 0;
+function authoredJump(clips, timings, boundClip, approachTime, chargedClip, chargedHeight, runningCatch = 0) {
+  let stage = '', heldTime = 0, inStride = false, charged = false;
   const pose = { clip: '', time: 0 };
   function begin(bounding, stridePhase) {
     if (stage && stage !== 'land') return;
     heldTime = 0;
+    inStride = bounding;
+    charged = false;
     stage = bounding ? 'push' : 'crouch';
-    pose.clip = bounding ? 'Gallop_Leap' : 'Jump_Start';
-    // Join the current gallop stride close to the two-hind push. Waiting
-    // through the full recorded approach would delay the jump by up to .78 s.
-    pose.time = bounding ? .55 + Math.min(.19, stridePhase * clips.Bound.duration) : 0;
+    pose.clip = bounding ? boundClip : 'Jump_Start';
+    pose.time = bounding ? approachTime(stridePhase) : 0;
   }
   function step(dt, held) {
     if (!stage || stage === 'flight') return 0;
@@ -36,22 +48,26 @@ export function avenJump(clips) {
         return 0;
       }
       stage = 'push';
-      pose.clip = heldTime >= .6 - 1e-6 ? 'Jump_Launch_Far' : 'Jump_Launch';
+      charged = heldTime >= .6 - 1e-6;
+      pose.clip = charged ? chargedClip : 'Jump_Launch';
       pose.time = 0;
       return 0;
     }
-    pose.time += dt * (stage === 'push' && pose.clip === 'Jump_Launch' ? 1.6 : 1);
-    if (stage === 'push' && pose.time >= launches[pose.clip].takeoff) {
-      pose.time = launches[pose.clip].takeoff;
+    pose.time += dt * (stage === 'push' && pose.clip === 'Jump_Launch' && !charged ? 1.6 : 1);
+    if (stage === 'push' && pose.time >= timings[pose.clip].takeoff) {
+      pose.time = timings[pose.clip].takeoff;
       stage = 'flight';
-      return launches[pose.clip].heightRatio;
+      return charged ? chargedHeight : timings[pose.clip].heightRatio;
     }
-    if (stage === 'land' && pose.time >= clips[pose.clip].duration) stage = '';
+    // At running speed the first forepaw catch flows back into the bound.
+    // Standing jumps play the rest of the compression and recovery.
+    const recoveryEnd = inStride && runningCatch ? timings[pose.clip].land+runningCatch : clips[pose.clip].duration;
+    if (stage === 'land' && pose.time >= recoveryEnd) stage = '';
     return 0;
   }
   function sample(grounded, flight) {
     if (stage === 'flight') {
-      const {takeoff, land} = launches[pose.clip];
+      const {takeoff, land} = timings[pose.clip];
       if (grounded) {
         stage = 'land';
         pose.time = land;
@@ -60,5 +76,5 @@ export function avenJump(clips) {
     return stage ? pose : null;
   }
   return {begin,step,sample,reset(){stage='';},get pending(){return !!stage && stage !== 'land';},
-    get crouching(){return stage === 'crouch' || stage === 'hold' || (stage === 'push' && pose.clip !== 'Gallop_Leap');}};
+    get crouching(){return stage === 'crouch' || stage === 'hold' || (stage === 'push' && !inStride);}};
 }

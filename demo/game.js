@@ -4308,7 +4308,8 @@ function updateFox(dt, ground, distance, alongBody, running) {
   const stride = Math.max(distance, Math.abs(foxPose.turn)*0.33) * (reverse ? -1 : 1);
   const phase = player.grounded || player.swimming ? -1 : Math.min(0.94, 0.24 + 0.70*player.flight/(player.flightDuration ?? jumpDuration));
   const grade = player.grounded ? Math.max(-1, Math.min(1, (front-rear)/(2*span))) * sm(0.1,0.6,distance/dt) : 0;
-  fox?.advance(dt,stride,running && (!!fox?.jump || distance/dt>2),foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride,distance/dt);
+  const travelSpeed = flying ? Math.hypot(player.vx,player.vz) : distance/dt;
+  fox?.advance(dt,stride,running && (!!fox?.jump || distance/dt>2),foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride,travelSpeed);
 }
 
 const CHASE_FOV = 1.04;

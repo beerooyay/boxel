@@ -3,11 +3,11 @@ const cycle = t => (t % 1 + 1) % 1;
 
 // Find the incoming pose with the closest supporting paws and stance progress.
 // The same numerical phase can put opposite feet down in a walk and a bound.
-export function matchFootfalls(from, phase, to) {
+export function matchFootfalls(from, phase, to, poseCost = () => 0) {
   let best = phase, least = Infinity;
   for(let step=0; step<48; step++) {
     const next = cycle(phase + step/48);
-    let cost = .25 * Math.min(step, 48-step)/48;
+    let cost = .25 * Math.min(step, 48-step)/48 + poseCost(next);
     for(let paw=0; paw<4; paw++) {
       const a = cycle(phase + from.phase[paw]), b = cycle(next + to.phase[paw]);
       const da = from.duty[paw], db = to.duty[paw];

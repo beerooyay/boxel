@@ -1,6 +1,6 @@
 import { interpolate, loadAnimal } from './animal-rig.js';
 import { rigURL } from './tarnids.js';
-import { avenClips, avenJump } from './aven-motion.js';
+import { avenClips, avenJump, brackenClips, brackenJump } from './aven-motion.js';
 import { groundTravel, matchFootfalls } from './tarnid-locomotion.js';
 import { gestures } from './tarnid-gestures.js';
 import { sampleWaterline, waterlineEdges } from './swim-wake.js';
@@ -63,7 +63,8 @@ export async function loadAuthoredTarnid(gl, shader, species, seed){
       return r.arrayBuffer();
     })
   ]);
-  const keep=species.rigId==='Rivergale'?[...clips,...avenClips]:clips;
+  const additions=species.rigId==='Rivergale'?avenClips:profile.jump?brackenClips:[];
+  const keep=[...clips,...additions];
   const rig=await loadAnimal(gl,shader,species.url,keep,false,null,species.form);
   try { return poseController(rig,shader,species,seed,profile,padBytes); }
   catch(error){rig.dispose();throw error;}
@@ -107,9 +108,14 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   // Gait changes and procedural step sway can be tuned per creature.
   const gaitSpeed={trot:1.38,canter:2.42,bound:3.55,...profile.gaits};
   const sway=profile.sway??1;
-  const jump=rig.clips.Jump_Start && avenJump(rig.clips);
+  const bracken=rig.clips.Jump_Start && profile.jump;
+  const jump=rig.clips.Jump_Start && (bracken ? brackenJump(rig.clips,bracken) : avenJump(rig.clips));
   const walkSpeed=profile.walkSpeed;
   const walk=walkSpeed && groundTravel(walkSpeed,profile.clips.Walk.stride,!!rig.clips.Walk_Start);
+  // Bracken's diagonal and rotary gaits can have the same loaded foot but
+  // opposite knee folds. Score the limb pose as well as its contact clock.
+  const matchJoints=bracken ? ['L','R'].flatMap(side=>
+    ['UpperFore','LowerFore','Carpus','Thigh','Shin','Hock'].map(name=>node(name+'_'+side))) : [];
   const voice=gestures(species.form);
   const pads=decodePads(padBytes,rig.boneNames);
   const padCentres=Array.from({length:4},()=>new Float32Array(3));
@@ -235,6 +241,18 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     meshDirty=true;
   }
 
+  function limbMismatch(clip, time) {
+    rig.sample(pose,clip,time*clip.duration);
+    let cost=0;
+    for(const i of matchJoints) {
+      const a=live[i], b=pose[i];
+      const dot=a[3]*b[3]+a[4]*b[4]+a[5]*b[5]+a[6]*b[6];
+      const separation=clamp(1-dot*dot);
+      cost += 1.1*separation + 1.8*separation*separation;
+    }
+    return cost;
+  }
+
   function advance(dt,distance,running,turning,jumpPhase,swimming,scrambling,stroke,grade=0,diagonal=0,settle=0,push=-1,ride=null,travelSpeed=Math.abs(distance)/dt){
     palette();
     voice.advance(dt);
@@ -261,12 +279,16 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     let next=isSliding?'Slide':swimming?'Swim':jumpPose||push>=0||jumpPhase>=0?'Leap':scrambling?'Scramble':gaitOnLand;
     if(outgoing && fade<1 && travelGait(gait) && travelGait(next) && !ramp?.clip)next=gait;
     const previousClip=active, previousPhase=phase, changedGait=next!==gait;
+    const runningCatch=bracken && previousClip==='Jump_Launch' && travelGait(next);
     const base=next==='Slide'?'Idle':next==='Scramble'?'Walk':next;
     const moveProfile=profile.clips[base];
     let joined=false;
     if(changedGait){
-      if(walk && travelGait(previousClip) && travelGait(next) && !ramp?.clip){
-        phase=matchFootfalls(profile.clips[previousClip],phase,moveProfile);
+      if(runningCatch || (walk && travelGait(previousClip) && travelGait(next) && !ramp?.clip)){
+        const poseCost=matchJoints.length ? candidate=>limbMismatch(rig.clips[next],candidate) : undefined;
+        const source=profile.clips[runningCatch ? 'Leap' : previousClip];
+        const phaseInSource=runningCatch ? mix(profile.crouch,1,phase) : phase;
+        phase=matchFootfalls(source,phaseInSource,moveProfile,poseCost);
       } else if(!(travelGait(next) || next==='Scramble') || !(travelGait(gait) || gait==='Scramble'))phase=0;
       gait=next;
     }
@@ -291,13 +313,15 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     }
     if(active!==previousClip || changedGait){
       from.forEach((value,i)=>value.set(live[i]));
+      const runningLeap=bracken && active==='Jump_Launch';
       outgoing=walk && !joined && fade>=1 && travelGait(previousClip) &&
-        (travelGait(active) || active==='Idle' || active==='Walk_Stop') ? {clip:previousClip,phase:previousPhase} : null;
+        (travelGait(active) || active==='Idle' || active==='Walk_Stop' || runningLeap) ? {clip:previousClip,phase:previousPhase} : null;
       fade=joined?1:0;
     }
     if(outgoing)outgoing.phase=rollPhase(outgoing.phase,distance,profile.clips[outgoing.clip].stride);
     const groundBlend=walk ? (gait==='Idle' ? .24 : .18) : .24;
-    const blendSeconds=gait==='Slide'?.29:gait==='Swim'?.47:gait==='Leap'?(jump ? .08 : .13):groundBlend;
+    const leapBlend=outgoing && bracken ? .15 : jump ? .08 : .13;
+    const blendSeconds=gait==='Slide'?.29:gait==='Swim'?.47:gait==='Leap'?leapBlend:groundBlend;
     fade=clamp(fade+dt/blendSeconds);
     if(fade===1)outgoing=null;
     poseDirty=true;

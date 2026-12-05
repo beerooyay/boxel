@@ -176,8 +176,9 @@ This is a parallel asset. The existing ShoreWalk adapter still expects the old j
 `profiles.json`. The Python staging step uses NumPy, SciPy and Pillow.
 
 - The player chooses **Aven** in the valley. The source files retain the Rivergale rig key.
-  Gallop ships as `Bound` and Jump as `Leap`. The controller plays the walk starts,
-  stops and walk/trot transitions, as well as the held crouch, its two launches and the bounding leap.
+  Gallop ships as `Bound` and Jump as `Leap`. The controller plays the authored walk
+  starts and stops, matches paw contacts across moving gait changes, and plays the
+  held crouch, two launches and bounding leap.
 - Codex's web clips (Canter, Swim, Upright, UprightIdle, TurnLeft/Right) are carried over
   from the previously staged GLB: bones renamed, rest deltas folded in, hinge helpers
   synthesised as `slerp(rest, distal, .5)` (matches the baked clips to 0.04 deg).
@@ -188,8 +189,6 @@ This is a parallel asset. The existing ShoreWalk adapter still expects the old j
   so the elbow can retain a bend at full reach. Each hind paw turns about its
   hock. The outer digits follow the line of travel and the thumbs sit on the
   inside. The sole probes follow the same toe shape as the visible skin.
-  Flexion travels along the back and eases at the base of the neck as the head rises.
-- Profile: floor 0 (rig 2 stands on the ground), gait timing from the gait tables,
-  gait switch speeds trot .95 / canter 1.68 / bound 2.5 m/s, `sway: 0` (the clips carry
-  their own spine/neck cadence, so the controller's step sway is off; turn, lean and
-  slide tilts stay).
+  The neck reaches forward as Aven takes his first step, then returns upright at rest.
+- The browser walk tops out at 1.25 m/s. Gait changes begin at 1.39 m/s for trot,
+  1.95 m/s for canter and 2.85 m/s for bound. The clips carry the spine and neck cadence.
