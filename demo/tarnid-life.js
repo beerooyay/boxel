@@ -35,6 +35,15 @@ export function createLife(node, tilt, seed=0){
   const neck=['Neck','neck_02','neck_03'].map(node).filter(i=>i>=0), head=node('Head');
   const spine=['spine_01','spine_02','spine_03','Chest'].map(node).filter(i=>i>=0);
   const chest=node('Chest'), pelvis=node('Pelvis'), tailRoot=node('TailBase');
+  // Limb carriage: open the elbows and stifles a little and keep the pads
+  // flat. tilt(m,0,1,+a) swings a hanging bone toward +X (the left side).
+  // Degrees: upper bone out, lower bone back in, paw flattened.
+  const splay=new Map();
+  for(const [side,s,sign] of [['L','l',1],['R','r',-1]]){
+    const set=(names,deg)=>{const i=names.map(node).find(j=>j>=0)??-1;if(i>=0)splay.set(i,sign*deg*Math.PI/180);};
+    set(['UpperFore_'+side],4); set(['LowerFore_'+side],-1.5); set(['wrist_'+s],-1.25); set(['ForePaw_'+side],-2.5);
+    set(['Thigh_'+side],3); set(['Shin_'+side],-1.5); set(['toejoint_'+s],-.75); set(['HindPaw_'+side],-1.5);
+  }
   const plumeOf=new Map();
   const plumes=['upper_l','upper_r','lower_l','lower_r'].map(name=>{
     const bones=[1,2,3,4,5,6].map(k=>node(`plume_${name}_0${k}`));
@@ -95,6 +104,8 @@ export function createLife(node, tilt, seed=0){
   // Called for every bone as its world matrix is finished, before its children.
   function adjust(i, world, dt=1/60){
     const m=world[i];
+    const open=splay.get(i);
+    if(open) tilt(m,0,1,open);
     if(i===pelvis){
       const yaw=Math.atan2(m[4],m[6]);
       if(pelvisYaw!==null) yawRate+=(clamp(wrap(yaw-pelvisYaw)/dt,-6,6)-yawRate)*.25;
