@@ -60,7 +60,7 @@ def paw(rig,limb,s,p,g,scale=1.):
         Mt=W+Rx(ha)@(M0-W0); Tt=Mt+Rx(ta)@(T0-M0)
         # (the rest heights of the knuckle and toe controls are exactly how far
         # they sit above the pad bottom; a fixed guess let the swing scrape)
-        lowest=min(Mt.z-M0.z,Tt.z-T0.z)-.01*rise
+        lowest=min(Mt.z-M0.z,Tt.z-T0.z)-.01*rise*scale
         if lowest<0: W=W+Vec((0,0,-lowest))
     set_paw(rig,limb,s,W,ha,ta)
     return dy,load
