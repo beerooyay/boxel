@@ -4,13 +4,15 @@ import test from 'node:test';
 import {primaryAnimal} from '../demo/animal-catalog.js';
 import {loadAnimal} from '../demo/animal-rig.js';
 
-async function sampleAven(t, clips) {
+async function sampleAven(t, clips, inspectMesh) {
   t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
-  const gl=new Proxy({},{get:()=>()=>{}});
+  const uploads=[];
+  const gl=new Proxy({bufferData:(_,data)=>uploads.push(data)},{get:(o,k)=>o[k]??(()=>{})});
   const rig=await loadAnimal(gl,{},primaryAnimal.url,clips,false,null,primaryAnimal.form);
   t.after(()=>rig.dispose());
   const pose=rig.rest.map(joint=>joint.slice());
   const bone=name=>rig.world[rig.nodeIndex(name)];
+  inspectMesh?.(uploads,rig.skinMatrices);
   return (clip,phase)=>{
     rig.sample(pose,rig.clips[clip],phase*rig.clips[clip].duration);
     rig.apply(pose);
@@ -23,16 +25,20 @@ test("Aven flexes through the back and neck while the skull stays level through 
   const slope=(a,b)=>Math.atan2(b[13]-a[13],b[14]-a[14])*180/Math.PI;
   const span=a=>Math.max(...a)-Math.min(...a);
   for(const clip of ['Walk','Trot']){
-    const back=[],neck=[],skull=[];
+    const back=[],neck=[],skull=[],skullRoll=[];
     for(let frame=0;frame<120;frame++){
       const bone=sample(clip,frame/120);
       const lo=bone('spine_01'),mid=bone('spine_03'),base=bone('neck_01'),head=bone('head');
       back.push(slope(mid,base)-slope(lo,mid)); // Relative bend removes whole-torso pitch.
       neck.push(slope(base,head));
       skull.push(Math.atan2(head[5],head[6])*180/Math.PI);
+      // The local X basis crosses the eyes. Its slope is visible head-on.
+      skullRoll.push(Math.abs(Math.atan2(head[1],Math.hypot(head[0],head[2]))*180/Math.PI));
     }
     assert.ok(span(back)>6 && span(back)<13,clip+' back flexion');
     assert.ok(span(neck)>11 && span(neck)<17,clip+' neck excursion');
+    assert.ok(Math.max(...neck)<(clip==='Walk'?67.2:68.1),clip+' upper neck crest');
+    assert.ok(Math.max(...skullRoll)<4,clip+' head bank');
     assert.ok(span(skull)<9,clip+' gaze stability');
   }
 });
@@ -67,11 +73,110 @@ test('Aven carries the elbows clear of the torso and loads each forepaw facing f
         const bone=sample(clip,(1-phase[paw]+loaded*duty[paw])%1);
         const hand=bone('hand_'+side), elbow=bone('lowerarm_'+side), toe=bone('fingers_'+side);
         const outward=sign*Math.atan2(toe[4],toe[6])*180/Math.PI;
-        assert.ok(outward>3.3 && outward<6.5,clip+' loaded digit yaw '+outward);
+        assert.ok(outward>0 && outward<3.5,clip+' loaded forepaw yaw '+outward);
         elbowClearance+=sign*elbow[12]/4;
         wristClearance+=sign*hand[12]/4;
       }
       assert.ok(elbowClearance>.164 && wristClearance>.134,clip+' '+side+' foreleg clearance');
     }
   }
+});
+
+
+// Locate the outside outline where a plane cuts the pinky's shaft. Interpolate
+// the two skinned vertices so we check the visible toe, including its fur.
+function outsidePawEdge(buffers,palette,side,depth) {
+  const [positions,,weights,joints]=buffers, triangles=buffers.at(-1);
+  let max=-Infinity, edge;
+  for(let i=0;i<triangles.length;i+=3) for(let k=0;k<3;k++){
+    const a=triangles[i+k], b=triangles[i+(k+1)%3];
+    const za=positions[a*3+2], zb=positions[b*3+2];
+    if ((za>depth)===(zb>depth) || Math.max(positions[a*3+1],positions[b*3+1])>.115)continue;
+    const t=(depth-za)/(zb-za);
+    const x=side*((1-t)*positions[a*3]+t*positions[b*3]);
+    if(x>max){max=x;edge=[a,b,t];}
+  }
+  assert.ok(edge && max>.15,'outside of toe intersects the sample plane');
+  const [a,b,t]=edge;
+  return ()=>{
+    const point=[0,0];
+    for(const [id,portion] of [[a,1-t],[b,t]]){
+      const [x,y,z]=positions.subarray(id*3,id*3+3);
+      for(let j=0;j<4;j++){
+        const m=palette[joints[4*id+j]], weight=portion*weights[4*id+j];
+        point[0]+=weight*(m[0]*x+m[4]*y+m[8]*z+m[12]);
+        point[1]+=weight*(m[2]*x+m[6]*y+m[10]*z+m[14]);
+      }
+    }
+    return point;
+  };
+}
+
+test("Aven's outer digits track forward on all four loaded paws",async t=>{
+  const profiles=JSON.parse(await readFile(new URL('../demo/tarnid-rigs/profiles.json',import.meta.url))).Rivergale;
+  const paws=[
+    {id:0,side:'l',sign:1,depths:[-.504,-.455]}, {id:1,side:'l',sign:1,depths:[.429,.475]},
+    {id:2,side:'r',sign:-1,depths:[-.494,-.446]}, {id:3,side:'r',sign:-1,depths:[.427,.474]},
+  ];
+  const sample=await sampleAven(t,['Walk','Trot'],(mesh,palette)=>{
+    for(const paw of paws) paw.edge=paw.depths.map(z=>outsidePawEdge(mesh,palette,paw.sign,z));
+  });
+  for(const clip of ['Walk','Trot']) for(const paw of paws){
+    const gait=profiles.clips[clip], angles=[];
+    for(const contact of [.25,.40,.55,.70]){
+      const bone=sample(clip,(1-gait.phase[paw.id]+contact*gait.duty[paw.id])%1);
+      const [a,b]=paw.edge.map(point=>point());
+      angles.push(paw.sign*Math.atan2(b[0]-a[0],b[1]-a[1])*180/Math.PI);
+      // The metatarsus rolls onto the toes during the last part of stance.
+      if(paw.id%2===0 && contact<=.55){
+        const hock=bone('foot_'+paw.side),toe=bone('toes_'+paw.side);
+        const track=paw.sign*Math.atan2(toe[12]-hock[12],toe[14]-hock[14])*180/Math.PI;
+        assert.ok(track>24 && track<37,clip+' hock-to-toe heading '+track);
+      }
+    }
+    const average=angles.reduce((a,b)=>a+b,0)/angles.length;
+    assert.ok(Math.abs(average)<16,clip+' outside edge, paw '+paw.id+' angle '+average);
+  }
+});
+
+test('Aven keeps a soft elbow at maximum walking and running reach',async t=>{
+  const clips=['Walk','Trot','Canter','Bound'];
+  const sample=await sampleAven(t,clips);
+  for(const clip of clips){
+    const peak={l:0,r:0};
+    for(let frame=0;frame<120;frame++){
+      const bone=sample(clip,frame/120);
+      for(const side of ['l','r']){
+        const shoulder=bone('upperarm_'+side), elbow=bone('lowerarm_'+side), wrist=bone('hand_'+side);
+        const upper=[12,13,14].map(i=>shoulder[i]-elbow[i]);
+        const lower=[12,13,14].map(i=>wrist[i]-elbow[i]);
+        const cosine=upper.reduce((sum,v,i)=>sum+v*lower[i],0)/(Math.hypot(...upper)*Math.hypot(...lower));
+        const angle=Math.acos(Math.max(-1,Math.min(1,cosine)))*180/Math.PI;
+        peak[side]=Math.max(peak[side],angle);
+      }
+    }
+    for(const [side,angle] of Object.entries(peak)){
+      assert.ok(angle>154 && angle<164,clip+' '+side+' peak elbow extension '+angle);
+    }
+  }
+});
+
+test('the inner forearm follows the leg clear of the pale chest fur',async t=>{
+  t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
+  const buffers=[];
+  const gl=new Proxy({bufferData:(_target,data)=>buffers.push(data)},{get:(o,k)=>o[k]??(()=>{})});
+  const rig=await loadAnimal(gl,{},primaryAnimal.url,['Walk'],false,null,primaryAnimal.form);
+  t.after(()=>rig.dispose());
+  const [position,,weights,joints]=buffers;
+  const ribs=rig.boneNames.map(name=>name.startsWith('spine_'));
+  const samples=[0,0];
+  for(let i=0;i<position.length/3;i++){
+    const x=position[3*i], y=position[3*i+1], z=position[3*i+2];
+    if(y<.37 || y>.43 || z<.23 || z>.42 || Math.abs(x)<.026 || Math.abs(x)>.14)continue;
+    let chestShare=0;
+    for(let j=4*i;j<4*i+4;j++)if(ribs[joints[j]])chestShare+=weights[j];
+    assert.ok(chestShare<.05,'the free inner forearm is tethered to the ribcage');
+    samples[Number(x>0)]++;
+  }
+  assert.ok(samples.every(count=>count>100),'both elbows were sampled');
 });

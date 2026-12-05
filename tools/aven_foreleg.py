@@ -43,7 +43,9 @@ def apply_foreleg(clip, phase, positions, rotations, names):
         direction = rotations[:, fingers, :, 1]
         heading = np.arctan2(sign * direction[:, 0], direction[:, 2])
         groundward_reach = np.clip(direction[:, 2] / .4, 0, 1)
-        steer = np.clip(np.deg2rad(4.8) - heading, -np.deg2rad(6.5), np.deg2rad(6.5))
+        # The carried canter has the opposite wrist yaw from the Rig 2 walk.
+        outward_limit = 27 if clip == 'Canter' else 6.5
+        steer = np.clip(np.deg2rad(1.8) - heading, -np.deg2rad(9.7), np.deg2rad(outward_limit))
         paw_delta = Rotation.from_euler('y', sign * steer * groundward_reach)
         upper_delta = swing(elbow - shoulder, new_elbow - shoulder)
         lower_delta = swing(carpus - elbow, goal - new_elbow)
@@ -56,31 +58,108 @@ def apply_foreleg(clip, phase, positions, rotations, names):
         # The shared bake rebuilds the half-influence wrist and knuckle
         # from these final distal poses, preserving the original hinge rule.
 
+        # Steer the hind metatarsus and its toes together about the hock.
+        # The hip, stifle and hock centres keep the loaded track from the IK.
+        hock, toes = [names.index(f'{bone}_{side}') for bone in ('foot', 'toes')]
+        forward = rotations[:, toes, :, 1]
+        hind_heading = np.arctan2(sign * forward[:, 0], forward[:, 2])
+        steer = np.clip(np.deg2rad(27) - hind_heading, -np.deg2rad(14),
+                        np.deg2rad(21) if clip == 'Canter' else 0)
+        turn = Rotation.from_euler('y', sign * steer * np.clip(forward[:, 2] / .4, 0, 1))
+        positions[:, toes] = positions[:, hock] + turn.apply(positions[:, toes] - positions[:, hock])
+        for bone in (hock, toes):
+            rotations[:, bone] = turn.as_matrix() @ rotations[:, bone]
+
+
+def ease(lo, hi, value):
+    t = np.clip((value - lo) / (hi - lo), 0, 1)
+    return t*t*(3-2*t)
+
+
+def underarm_skin(points, faces, skin, bones):
+    """Spread the arm/sternum blend along their surface, across the connected armpit."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components, dijkstra
+
+    edges = np.unique(np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)
+    a, b = edges.T
+    lengths = np.linalg.norm(points[a] - points[b], axis=1)
+    graph = coo_matrix((lengths, (a, b)), shape=(len(points), len(points))).tocsr()
+    graph = graph + graph.T
+    _, height, depth = points.T
+
+    def surface_below(ceiling, landmarks):
+        below = height < ceiling
+        _, labels = connected_components(graph[below][:, below], directed=False)
+        for point in landmarks:
+            nearest = np.argmin(np.linalg.norm(points[below] - point, axis=1))
+            indices = np.flatnonzero(below)[labels == labels[nearest]]
+            yield indices[height[indices] > .33]
+
+    # At these heights the scanned forearms and belly are disconnected pieces
+    # of surface. A distance through air would attach pale belly fur to a leg.
+    seeds = list(surface_below(.493, [[.13,.10,.37], [-.13,.10,.37]]))
+    seeds.extend(surface_below(.515, [[0,.49,.19]]))
+    distance = np.column_stack([dijkstra(graph, indices=ids, min_only=True, limit=.37) for ids in seeds])
+    nearest = distance.min(axis=1)
+    blend = ease(.24,.35,height) * (1-ease(.535,.70,height)) * ease(.02,.10,depth) * (1-ease(.50,.58,depth))
+    zone = np.flatnonzero((nearest < .28) & (blend > 0))
+    share = np.exp(-2.2 * ((distance[zone] - nearest[zone,None]) / .105)**2)
+    share /= share.sum(axis=1, keepdims=True)
+    upper = ease(.36,.56,height[zone])
+    skin[zone] *= 1 - blend[zone,None]
+    share *= blend[zone,None]
+    skin[zone, bones.index('spine_04')] += share[:,2]
+    for i, side in enumerate('lr'):
+        skin[zone, bones.index('upperarm_'+side)] += upper * share[:,i]
+        skin[zone, bones.index('lowerarm_'+side)] += (1-upper) * share[:,i]
+    return zone
+
+
+def tuck_underarm(vertices, normals):
+    """Lift the inner fur into the armpit and carry its scanned normals through the edit."""
+    def lift(p):
+        x, y, z = p.T
+        height = ease(.38,.52,y) * (1-ease(.56,.76,y))
+        depth = ease(.065,.20,z) * (1-ease(.29,.42,z))
+        return .082 * height * depth * (1-ease(.10,.21,abs(x)))
+
+    offset = lift(vertices)
+    region = offset > 0
+    xyz = vertices[region].astype(float)
+    # Inverse transpose of the local vertical displacement gradient. This
+    # retains the fine fur normals of the scan along the newly tucked fold.
+    eps = .0001
+    gradient = np.column_stack([(lift(xyz+axis)-lift(xyz-axis)) / (2*eps) for axis in np.eye(3)*eps])
+    n = normals[region].copy()
+    n[:,1] /= 1 + gradient[:,1]
+    n[:,0] -= n[:,1]*gradient[:,0]
+    n[:,2] -= n[:,1]*gradient[:,2]
+    normals[region] = n / np.linalg.norm(n, axis=1, keepdims=True)
+    vertices[:,1] += offset
+
 
 def stabilize_shoulders(rig):
     """Soften the pectoral skin attachment while leaving the free arm and soles mobile."""
     from scipy.spatial import cKDTree
 
     mesh_node = next(n for n in rig.json['nodes'] if 'skin' in n)
-    attr = rig.json['meshes'][mesh_node['mesh']]['primitives'][0]['attributes']
+    primitive = rig.json['meshes'][mesh_node['mesh']]['primitives'][0]
+    attr = primitive['attributes']
     bones = [rig.names[i] for i in rig.json['skins'][mesh_node['skin']]['joints']]
 
-    def packed(key, dtype, width):
-        acc = rig.json['accessors'][attr[key]]
+    def packed(index, dtype, width):
+        acc = rig.json['accessors'][index]
         view = rig.json['bufferViews'][acc['bufferView']]
         stride = np.dtype(dtype).itemsize
-        assert acc['componentType'] == {'u1': 5121, '<f4': 5126}[dtype]
+        assert acc['componentType'] == {'u1': 5121, '<u2': 5123, '<u4': 5125, '<f4': 5126}[dtype]
         return np.ndarray((acc['count'], width), dtype, buffer=rig.bin,
                           offset=view.get('byteOffset', 0) + acc.get('byteOffset', 0),
                           strides=(view.get('byteStride', width * stride), stride))
 
-    def ease(lo, hi, value):
-        t = np.clip((value - lo) / (hi - lo), 0, 1)
-        return t*t*(3-2*t)
-
-    vertices = packed('POSITION', '<f4', 3)
-    joints = packed('JOINTS_0', 'u1', 4)
-    weights = packed('WEIGHTS_0', 'u1', 4)
+    vertices = packed(attr['POSITION'], '<f4', 3)
+    joints = packed(attr['JOINTS_0'], 'u1', 4)
+    weights = packed(attr['WEIGHTS_0'], 'u1', 4)
     # Average coincident UV seam vertices together in bind space.
     points, vertex_map = np.unique(vertices, axis=0, return_inverse=True)
     vertex_map = vertex_map.ravel()
@@ -114,6 +193,11 @@ def stabilize_shoulders(rig):
         skin[np.ix_(zone, branch)] -= moved
         skin[zone, chest] += moved.sum(axis=1)
 
+    index_accessor = primitive['indices']
+    index_type = rig.json['accessors'][index_accessor]['componentType']
+    indices = packed(index_accessor, {5123:'<u2', 5125:'<u4'}[index_type], 1).reshape(-1)
+    connected_zone = underarm_skin(points, vertex_map[indices].reshape(-1,3), skin, bones)
+    region[connected_zone] = 1
     rows = np.flatnonzero(region[vertex_map] > 0)
     scores = skin[vertex_map[rows]]
     dominant = np.argsort(-scores, axis=1, kind='stable')[:, :4]
@@ -121,3 +205,5 @@ def stabilize_shoulders(rig):
     quantized = np.rint(255 * shares / shares.sum(axis=1, keepdims=True)).astype(np.int16)
     quantized[:, 0] += 255 - quantized.sum(axis=1)
     joints[rows], weights[rows] = dominant, quantized
+    joints[weights == 0] = 0
+    tuck_underarm(vertices, packed(attr['NORMAL'], '<f4', 3))

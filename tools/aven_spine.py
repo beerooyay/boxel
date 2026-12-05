@@ -3,7 +3,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 
-def apply_spine(clip, phase, rotations, names, rest_rotations):
+def apply_spine(clip, phase, rotations, names, rest_rotations, authored_world):
     """Adjust local rotations before the legs are re-solved against their paw targets."""
     def relative_rotation(name):
         index = names.index(name)
@@ -35,6 +35,15 @@ def apply_spine(clip, phase, rotations, names, rest_rotations):
         'neck_01': (.9 * reach, 0.), 'neck_02': (.5 * follow, 0.),
         'neck_03': (-.45 * reach, 0.), 'head': (-.45 * reach - .5 * follow, 0.),
     }
+    walking = clip in ('Walk', 'Walk_Start', 'Walk_Stop', 'Trot', 'Walk_To_Trot', 'Trot_To_Walk')
+    if walking:
+        # Ease only the crest as the forepaw takes weight. Spread it along the
+        # upper back and neck; counter at the poll to retain the authored gaze.
+        rise = np.maximum(bend, 0.)
+        crest = rise * np.tanh(rise / np.radians(2))
+        for name, amount in (('spine_02', -.26), ('spine_03', -.18), ('neck_01', -.10), ('head', .54)):
+            sagittal, lateral = offsets[name]
+            offsets[name] = (sagittal + amount * crest, lateral)
     weight = 1.
     if clip == 'Gallop_Leap':
         # Normalised contact markers in this clip are .51 and .79. Let its
@@ -47,3 +56,11 @@ def apply_spine(clip, phase, rotations, names, rest_rotations):
         angles[:, 0] = weight * sagittal
         angles[:, 2] = weight * lateral
         rotations[:, index] = rotations[:, index] @ Rotation.from_rotvec(angles).as_matrix()
+    if walking:
+        # Chest bank appears as a sideways head tip from the front. Let the
+        # base of the neck absorb a fraction of it around model-forward (+Z).
+        chest, neck_base = names.index('spine_04'), names.index('neck_01')
+        bank = np.arcsin(np.clip(authored_world[:, chest, 1, 0], -1., 1.))
+        forward_local = authored_world[:, neck_base, 2, :]
+        counter = Rotation.from_rotvec(forward_local * (.18 * bank[:, None]))
+        rotations[:, neck_base] = rotations[:, neck_base] @ counter.as_matrix()

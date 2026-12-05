@@ -102,11 +102,12 @@ def change_limb(p, r, src_p, src_r, rest_p, names, side, fore, gain):
     lower = src_p[:, ankle] - src_p[:, hinge]
     a, b = lengths(upper), lengths(lower)
     if fore:
-        # At maximum reach the scapula also settles down the ribcage. This
-        # restores sole height when ribcage extension lifts the shoulder.
+        # The shoulder blade settles at long reach so the loaded elbow keeps
+        # a soft bend. Let the blade yield instead of lifting the planted sole.
         lateral = (base[:, 0:1]-target[:, 0:1])**2
         forward = (base[:, 2:3]-target[:, 2:3])**2
-        highest = target[:, 1:2] + np.sqrt(np.maximum(0, (a+b-.002)**2-lateral-forward))
+        reach_squared = a*a + b*b - 2*a*b*np.cos(np.deg2rad(160))
+        highest = target[:, 1:2] + np.sqrt(np.maximum(0, reach_squared-lateral-forward))
         settle = .003*np.logaddexp(0., (base[:, 1:2]-highest)/.003)
         p[:, blade, 1:2] -= settle
         base[:, 1:2] -= settle
@@ -178,7 +179,7 @@ def retarget(rig, apply_spine, apply_foreleg):
         gain = extra_reach(clip, phase, duration)
         adjusted = local_r.copy()
         if np.any(gain):
-            apply_spine(clip, phase, adjusted, names, rest_r)
+            apply_spine(clip, phase, adjusted, names, rest_r, before_r)
         p, r = world_pose(local_p, adjusted, order, parents)
         if np.any(gain):
             for side in 'lr':

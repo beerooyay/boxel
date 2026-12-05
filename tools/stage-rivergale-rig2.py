@@ -28,6 +28,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from aven_foreleg import apply_foreleg, stabilize_shoulders
+from aven_paws import align_outer_toes, shape_paws
 from aven_spine import apply_spine
 from aven_stride import STRIDES, retarget
 
@@ -240,10 +241,15 @@ def pads(rig):
     mirror = lambda name: name[:-2] + '_r' if name.endswith('_l') else name
     blob = bytearray(struct.pack('<I', 0x31444150))
     for i in range(4):
-        blob += struct.pack('<I', len(left[i % 2]))
-        for (x, y, z), infl in left[i % 2]:
+        samples = left[i % 2]
+        # Select corresponding points on the two soles first. Then apply each
+        # side's toe shape, including the asymmetry of the right outer forepad.
+        side = -1 if i >= 2 else 1
+        shaped = align_outer_toes([(side*x, y, z) for (x, y, z), _ in samples])
+        blob += struct.pack('<I', len(samples))
+        for (x, y, z), (_, infl) in zip(shaped, samples):
             if i >= 2:
-                x, infl = -x, [(mirror(name), ww) for name, ww in infl]
+                infl = [(mirror(name), ww) for name, ww in infl]
             total = sum(ww for _, ww in infl)
             blob += struct.pack('<I', len(infl))
             for name, ww in infl:
@@ -335,6 +341,7 @@ with TemporaryDirectory(dir=out) as tmp:
     subprocess.run([tool, '-i', staged, '-o', Path(tmp) / 'packed.glb', '-kn', '-km', '-ke', '-noq', '-af', '0',
                     '-si', '0.9', '-se', '0.004'], check=True)
     packed = Glb(Path(tmp) / 'packed.glb')
+    shape_paws(packed)
     stabilize_shoulders(packed)
     retarget(packed, apply_spine, apply_foreleg)
     final = Path(tmp) / 'aven.glb'

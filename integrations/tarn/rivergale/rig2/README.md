@@ -184,9 +184,11 @@ This is a parallel asset. The existing ShoreWalk adapter still expects the old j
 - Paw probes are sampled from the left soles and mirrored.
 - In the web build Aven travels 1.04 m per full walk cycle, 1.44 m at a trot,
   1.65 m at a canter and 1.96 m in a bound. These distances drive the movement
-  clock and the reach of all four paws. The shoulder blade moves with the foreleg,
-  the elbows clear the ribcage and the planted front toes point slightly outward.
-  Flexion travels along the back and neck while the head steadies the gaze.
+  clock and the reach of all four paws. The shoulder blade moves with the foreleg
+  so the elbow can retain a bend at full reach. Each hind paw turns about its
+  hock. The outer digits follow the line of travel and the thumbs sit on the
+  inside. The sole probes follow the same toe shape as the visible skin.
+  Flexion travels along the back and eases at the base of the neck as the head rises.
 - Profile: floor 0 (rig 2 stands on the ground), gait timing from the gait tables,
   gait switch speeds trot .95 / canter 1.68 / bound 2.5 m/s, `sway: 0` (the clips carry
   their own spine/neck cadence, so the controller's step sway is off; turn, lean and
