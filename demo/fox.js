@@ -5,8 +5,10 @@ import { individual, poseFan } from './tarnids.js';
 // GLB conversion: https://github.com/trebeljahr/quaternius-showcase/blob/5b491b755c6d2aaa263aaaf8671b30b559a380a4/public/glb/animals_pack/Fox.glb
 import { interpolate, loadAnimal } from './animal-rig.js';
 import { sampleWaterline, waterlineEdges, waterPart } from './swim-wake.js';
+import { loadAuthoredTarnid } from './authored-tarnid.js';
 
 export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
+  if (species.authored) return loadAuthoredTarnid(gl,shader,species,seed);
   const { scale } = species;
   const dna = species.tarnid ? individual(species,seed) : null;
   const stature = dna?.height ?? 1;

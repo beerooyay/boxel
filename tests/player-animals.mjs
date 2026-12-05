@@ -7,6 +7,8 @@ import { individual, tarnids } from '../demo/tarnids.js';
 import { CORNEA, PLUME_HAIR, PLUME_SKIN } from '../demo/tarnid-coat.js';
 import { loadPlayerAnimal } from '../demo/fox.js';
 
+const procedural = species => ({...species,authored:false,url:new URL('../demo/fox.glb',import.meta.url)});
+
 test('the picker and saved choices use the eight Tarnids and the unicorn', () => {
   assert.deepEqual(playableAnimals.map(a=>a.id), [...tarnids.map(a=>a.id), 'Horse_White']);
   assert.equal(playableAnimals.length, 9);
@@ -30,7 +32,7 @@ test('every selectable animal has a usable eye, flotation depth and moving limbs
     assert.equal(animalById(species.id), species);
     const animal = await loadPlayerAnimal(gl, {}, species);
     const eyeClearance = animal.eyeHeight - animal.draft;
-    if (species.id === 'Rivergale') assert.ok(eyeClearance > 0.06 && eyeClearance < 0.10, species.id);
+    if (species.authored) assert.ok(eyeClearance > 0.075 && eyeClearance < 0.45, species.id);
     else assert.ok(eyeClearance > 0.10, species.id);
     assert.ok(animal.draft > 0.20, species.id);
     function pose(phase,swim,climb) {
@@ -45,10 +47,17 @@ test('every selectable animal has a usable eye, flotation depth and moving limbs
     const uphill=pose(0,false,true);
     assert.equal(animal.gait,'Scramble');
     assert(uphill.some((v,i)=>Math.abs(v-right[i])>0.035),species.id+' scramble');
-    animal.advance(1/60,0.07,true,0,-1,false,false,0);
-    assert.equal(animal.gait,'Gallop');
+    for(let i=0;i<24;i++) animal.advance(1/60,0.07,true,0,-1,false,false,0);
+    assert.equal(animal.gait,species.authored?'Bound':'Gallop');
     animal.advance(1/60,0,false,0,0.53,false,false,0);
-    assert.equal(animal.gait,'Gallop_Jump');
+    assert.equal(animal.gait,species.authored?'Leap':'Gallop_Jump');
+    if(species.authored){
+      for(let i=0;i<40;i++) animal.advance(1/60,.055,true,.2,-1,false,false,0,0,0,0,-1,
+        {active:true,water:true,speed:3.3,dig:0,lean:.35});
+      const {paws}=animal.sampleGroundShadow(0,0,0,[1,0,0,0,1,0,0,0,1]);
+      assert.equal(animal.gait,'Slide');
+      assert.ok(Math.min(paws[2],paws[6],paws[10],paws[14])<-.028,species.id+' paws compress the waterline');
+    }
     assert(animal.contactSurfaces()[0].positions.every(Number.isFinite));
     animal.dispose();
   }
@@ -165,7 +174,7 @@ test('the four groomed families fit the draw and carry distinct claws on every t
     for(const seed of [0,73421]) {
       const buffers=[];
       const gl=new Proxy({bufferData:(_target,data)=>buffers.push(data)},{get:(o,k)=>o[k]??(()=>{})});
-      const actor=await loadPlayerAnimal(gl,{},animalById(id),seed);
+      const actor=await loadPlayerAnimal(gl,{},procedural(animalById(id)),seed);
       const [pos,normals,weights,joints,colours,,indices]=buffers;
       if (id === 'Rivergale') checkRivergalePlumes(normals, joints, colours);
       assert.ok(pos.length/3<=65535 && indices.every(i=>i<pos.length/3),id+' vertex range');
@@ -210,10 +219,10 @@ test('talk opens the jaw independently of the nose and wag leaves the head alone
   t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
   for(const family of tarnids) {
     const palettes=[];
-    const gl=new Proxy({uniformMatrix4fv:(_location,_transpose,p)=>palettes.push(p.slice())},
+    const gl=new Proxy({bufferSubData:(_target,_offset,p)=>palettes.push(p.slice())},
       {get:(obj,key)=>obj[key]??(()=>{})});
     const shader={u:name=>name};
-    const actors=await Promise.all([0,1,2].map(()=>loadPlayerAnimal(gl,shader,family)));
+    const actors=await Promise.all([0,1,2].map(()=>loadPlayerAnimal(gl,shader,procedural(family))));
     actors[1].emote('talk');
     actors[2].emote('wag');
     let jawMoved=false, tailMoved=false;
@@ -238,9 +247,9 @@ test('talk opens the jaw independently of the nose and wag leaves the head alone
 test('the resting Tarnid foreankles support the shoulders through the idle cycle', async t=>{
   t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
   let palette;
-  const gl=new Proxy({uniformMatrix4fv:(_loc,_tr,m)=>palette=m},{get:(o,k)=>o[k]??(()=>{})});
+  const gl=new Proxy({bufferSubData:(_loc,_offset,m)=>palette=m},{get:(o,k)=>o[k]??(()=>{})});
   for(const id of ['Tumbra','Rivergale']) {
-    const species=animalById(id), animal=await loadPlayerAnimal(gl,{u:name=>name},species);
+    const species=procedural(animalById(id)), animal=await loadPlayerAnimal(gl,{u:name=>name},species);
     for(let frame=0;frame<120;frame++) {
       animal.advance(1/60,0,false,0,-1,false,false,0);
       animal.draw([0,0,0],[1,0,0,0,1,0,0,0,1],0);

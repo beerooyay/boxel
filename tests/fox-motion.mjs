@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { advanceFlight, JUMP_HEIGHT, jumpDuration, requestJump, steerFox } from '../demo/fox-motion.js';
 
-test('a fox clears 1.10 m at each frame rate and can jump again only after touchdown', () => {
+test('a fox clears 3.85 m at each frame rate and can jump again only after touchdown', () => {
   for (const fps of [24, 30, 60, 120]) {
     const player = { y: 7, grounded: true };
     assert(requestJump(player));

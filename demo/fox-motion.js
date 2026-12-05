@@ -1,13 +1,14 @@
 // Movement uses metres and seconds. The rendered skeleton consumes the same
 // heading and flight phase as the collision body, independently of the camera.
-export const JUMP_HEIGHT = 1.10, GRAVITY = 12.4;
+export const JUMP_HEIGHT = 3.85, GRAVITY = 12.4;
 const launchSpeed = Math.sqrt(2 * GRAVITY * JUMP_HEIGHT);
 export const jumpDuration = 2 * launchSpeed / GRAVITY;
 
-export function requestJump(player) {
+export function requestJump(player,heightRatio=1) {
   if (!player.grounded) return false;
   player.grounded = false;
-  player.vy = launchSpeed;
+  player.vy = launchSpeed*Math.sqrt(heightRatio);
+  player.flightDuration=2*player.vy/GRAVITY;
   player.flight = 0;
   return true;
 }

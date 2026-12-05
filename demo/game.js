@@ -5,6 +5,7 @@ import { createPawContacts, createPawTracks, pawImpulse } from './paw-tracks.js'
 import { pawToeCount } from './tarnid-limbs.js';
 import { createSwimWake, swimmerWakeGLSL } from './swim-wake.js';
 import { advanceFlight, jumpDuration, requestJump, steerFox } from './fox-motion.js';
+import { tarnidSlide } from './tarnid-slide.js';
 import { foxController } from './gamepad.js';
 import { specimenCount, caveDrumcaps, drumcapBeds, amberStones, clearingAt, fieldActivities, fieldSpecimens } from './field-sites.js';
 import { createFieldHud } from './field-hud.js';
@@ -4162,6 +4163,9 @@ function savePreference(key, value) {
   try { localStorage.setItem('tarn.' + key, value); } catch { /* Play for this session. */ }
 }
 let fox, thirdPerson = readPreference('camera') !== 'first', selection = 0;
+const slide=tarnidSlide();
+let touchSlide=false, swimFromSlide=0;
+const skidSites=Array.from({length:4},()=>({x:0,z:0,active:false}));
 const chase = { height: player.y, arm: 3.55, bankTilt: 0 };
 const contactGrid = TEST ? null : contactVolume();
 const bladeContact = TEST ? null : createBladeContact(gl,solveBlades,stampBlades,contactGrid);
@@ -4255,7 +4259,8 @@ function updateFox(dt, ground, distance, alongBody, running) {
   const f = Math.sin(foxPose.yaw), g = -Math.cos(foxPose.yaw);
   const span = 0.44 * size, width = 0.20 * size;
   // Sample the paws' reach, including the lip before the body reaches a stone.
-  const pawHeight = (ahead, side) => player.grounded
+  const skimming=slide.ride.active && slide.ride.water;
+  const pawHeight = (ahead, side) => player.grounded && !skimming
     ? climbingSupport(x + ahead*f + side*g, z + ahead*g - side*f) : ground;
   const fl = pawHeight(span,width), fr = pawHeight(span,-width);
   const hl = pawHeight(-span,width), hr = pawHeight(-span,-width);
@@ -4272,15 +4277,16 @@ function updateFox(dt, ground, distance, alongBody, running) {
   foxPose.roll += (roll - foxPose.roll) * ease;
   foxPose.landingTime += dt;
   const settle = player.grounded ? foxPose.impact * sm(0,0.055,foxPose.landingTime) * (1-sm(0.055,0.23,foxPose.landingTime)) : 0;
-  const sole = ground + Math.min(0.10*size,Math.max(-0.05,0.225*(front+rear-2*ground))) + 0.02;
+  const rideHeight=slide.ride.active?Math.max(0,player.y-ground):0;
+  const sole = ground + rideHeight + Math.min(0.10*size,Math.max(-0.05,0.225*(front+rear-2*ground))) + 0.02;
   foxPose.height = player.grounded ? Math.max(ground - 0.05, foxPose.height + (sole-foxPose.height)*ease) : player.y + 0.02;
-  const follow = player.swimming || player.onStone ? player.y : ground + 0.65*Math.max(0, player.y-ground);
+  const follow = player.swimming || skimming || player.onStone ? player.y : ground + 0.65*Math.max(0, player.y-ground);
   chase.height += (follow - chase.height) * -Math.expm1(-10*dt);
   const reverse = Math.abs(alongBody) > 0.0001 ? alongBody < 0 : foxPose.backing;
   const stride = Math.max(distance, Math.abs(foxPose.turn)*0.33) * (reverse ? -1 : 1);
-  const phase = player.grounded || player.swimming ? -1 : Math.min(0.94, 0.24 + 0.70*player.flight/jumpDuration);
+  const phase = player.grounded || player.swimming ? -1 : Math.min(0.94, 0.24 + 0.70*player.flight/(player.flightDuration ?? jumpDuration));
   const grade = player.grounded ? Math.max(-1, Math.min(1, (front-rear)/(2*span))) * sm(0.1,0.6,distance/dt) : 0;
-  fox?.advance(dt,stride,running && distance/dt>2,foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1);
+  fox?.advance(dt,stride,running && distance/dt>2,foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride);
 }
 
 const CHASE_FOV = 1.04;
@@ -4360,7 +4366,7 @@ async function chooseAnimal(species, seed=Number(readPreference('individual.'+sp
   picker.value = species.id;
   status.textContent = '';
   const roll=document.getElementById('newIndividual');
-  roll.hidden=!species.tarnid;
+  roll.hidden=!species.tarnid || species.authored;
   if (fox?.species === species && fox.seed === seed) return;
   status.textContent = 'Loading ' + species.label + '…';
   try {
@@ -4368,6 +4374,8 @@ async function chooseAnimal(species, seed=Number(readPreference('individual.'+sp
     if (version !== selection) { next.dispose(); return; }
     const previous = fox;
     fox = next;
+    slide.reset(); swimFromSlide=0;
+    document.getElementById('bSlide').disabled=!species.authored;
     document.getElementById('animalGestures').hidden=!species.tarnid;
     previous?.dispose();
     bladeContact?.reset();
@@ -4379,7 +4387,7 @@ async function chooseAnimal(species, seed=Number(readPreference('individual.'+sp
   } catch (error) {
     if (version !== selection) return;
     picker.value = fox?.species.id ?? '';
-    roll.hidden=!fox?.species.tarnid;
+    roll.hidden=!fox?.species.tarnid || !!fox?.species.authored;
     status.textContent = 'Couldn’t load ' + species.label + '. Choose it again to retry.';
     console.warn(error);
   }
@@ -4448,6 +4456,29 @@ function crossSlope(dx, dz, draft) {
 
 const pushDuration = 0.15;
 let jumpBuffer = 0, pushTime = 0;
+function traceSkid(paws,dt){
+  const {water,dig,speed}=slide.ride;
+  if(speed<.04)return;
+  for(let i=0;i<4;i++){
+    const j=4*i, x=paws[j], z=paws[j+1], sole=paws[j+2], width=paws[j+3];
+    const bed=terrainFloor(x,z),level=waterLevel(x,z),depth=level-bed;
+    const loaded=1-sm(.015,.09,sole-bed);
+    const spot=skidSites[i], fills=sm(.005,.09,depth)* (1-sm(.01,.085,sole-level));
+    if(fills>.02){
+      const grip=(water?.082:.044)*fills*(i%2===1?1:.76);
+      surface.pressure(x,z,player.vx,player.vz,dt,.105,width,grip);
+    }
+    if(!pawTracks || loaded<.1 || depth>.055 || water){spot.active=false;continue;}
+    const distance=spot.active?Math.hypot(x-spot.x,z-spot.z):0;
+    if(spot.active && distance<.085)continue;
+    const connect=spot.active&&distance<.21;
+    const px=connect?(x+spot.x)/2:x, pz=connect?(z+spot.z)/2:z;
+    const yaw=connect?Math.atan2(x-spot.x,spot.z-z):foxPose.yaw;
+    pawTracks.add(px,pz,yaw,width,-1,loaded*(.55+.42*dig),'skid',0,Math.max(width,distance*.68));
+    spot.x=x;spot.z=z;spot.active=true;
+  }
+}
+
 function stepPlayer(dt) {
   if (jumpBuffer > 0) {
     if (player.swimming) jumpBuffer = 0;
@@ -4467,7 +4498,25 @@ function stepPlayer(dt) {
   const draft = fox?.draft ?? 0.42, depth = Math.max(0, level - player.y);
   const run = controller.input.run || keys.ShiftLeft || keys.ShiftRight || (stick.id !== null && len > 0.92 && mz >= -0.24);
   const moveYaw = GRASS_LAB && labView ? (labView === 2 ? 0 : -1.30) : player.yaw;
-  const speedLimit = steerFox(foxPose, mx, mz, moveYaw, run, dt, !player.grounded && !player.swimming);
+  const slideHeld=!!(keys.KeyC || controller.input.slide || touchSlide);
+  const ride=slide.ride, wasSliding=ride.active;
+  let slideExit='';
+  if((slideHeld || wasSliding) && fox?.species.authored){
+    const {x,z}=player, span=.55;
+    const slopeX=(climbingSupport(x+span,z)-climbingSupport(x-span,z))/(2*span);
+    const slopeZ=(climbingSupport(x,z+span)-climbingSupport(x,z-span))/(2*span);
+    slideExit=slide.step(player,{dt,held:slideHeld,enabled:pushTime===0,forward:mz,steer:Math.max(-1,Math.min(1,mx)),
+      slopeX,slopeZ,depth:level-climbingSupport(x,z,ground)});
+  }
+  if(slideExit==='bound')requestJump(player,.48);
+  if(slideExit==='swim')swimFromSlide=0.90;
+  const usingSlide=ride.active||wasSliding;
+  if(usingSlide){
+    const delta=Math.atan2(Math.sin(slide.yaw-foxPose.yaw),Math.cos(slide.yaw-foxPose.yaw));
+    foxPose.turn=delta*-Math.expm1(-8*dt);foxPose.yaw+=foxPose.turn;
+    foxPose.bend=ride.lean*.24;foxPose.backing=false;foxPose.reverseYaw=null;
+  }
+  const speedLimit = usingSlide ? 0 : steerFox(foxPose,mx,mz,moveYaw,run,dt,!player.grounded&&!player.swimming);
   const waterDrag = player.swimming ? 0.69 : 1 - 0.40 * sm(0.02, draft + 0.08, depth);
   const pace = speedLimit * waterDrag;
   let vx = Math.sin(foxPose.yaw)*pace, vz = -Math.cos(foxPose.yaw)*pace;
@@ -4480,14 +4529,16 @@ function stepPlayer(dt) {
     const [cx,cz]=riverCurrent(player.x,player.z,level,[0,0]);
     vx+=.34*cx; vz+=.34*cz;
   }
-  const rate = player.swimming ? 3.5 : !player.grounded ? 2.4 : len > 0.05 ? 10 : 17, blend = -Math.expm1(-rate * dt);
-  const dx = vx * dt + (player.vx - vx) * blend / rate, dz = vz * dt + (player.vz - vz) * blend / rate;
+  const rate = swimFromSlide>0?1.9:player.swimming ? 3.5 : !player.grounded ? 2.4 : len > 0.05 ? 10 : 17;
+  const blend = usingSlide?0:-Math.expm1(-rate * dt);
+  const dx = usingSlide?player.vx*dt:vx * dt + (player.vx - vx) * blend / rate;
+  const dz = usingSlide?player.vz*dt:vz * dt + (player.vz - vz) * blend / rate;
   player.vx += (vx - player.vx) * blend; player.vz += (vz - player.vz) * blend;
   const oldX = player.x, oldZ = player.z, oldY=player.y, wasGrounded = player.grounded;
   const wasSwimming = player.swimming;
   let target;
   if (wasGrounded || wasSwimming) {
-    crossSlope(dx,dz,draft);
+    crossSlope(dx,dz,ride.water?0:draft);
     target = climbingSupport(player.x,player.z);
   } else {
     const x = oldX+dx, z = oldZ+dz, terrain = H(x,z);
@@ -4508,14 +4559,22 @@ function stepPlayer(dt) {
   }
   const newLevel=waterLevel(player.x,player.z), waterDepth=newLevel-target;
   const touched = wasGrounded || wasSwimming || (player.vy<=0 && player.y<=newLevel-draft+0.04);
-  player.swimming = touched && waterDepth > draft + (wasSwimming ? -0.055 : 0.08);
-  if (player.swimming) {
+  const skimming=ride.active && ride.water;
+  const floatRecovery=swimFromSlide>0 && waterDepth>.075;
+  player.swimming = !skimming && touched && (floatRecovery || waterDepth > draft + (wasSwimming ? -0.055 : 0.08));
+  if(skimming){
+    player.y=newLevel;player.grounded=true;player.onStone=player.scrambling=false;player.vy=player.flight=0;
+  }else if (player.swimming) {
     player.grounded=false; player.onStone=false; player.scrambling=false; player.vy=player.flight=0;
     const floatY=Math.max(target,newLevel-draft+0.018*Math.sin(player.stroke*4*Math.PI));
-    player.y=Math.max(target,player.y+(floatY-player.y)*-Math.expm1(-12*dt));
+    const settle=floatRecovery ? 2.0+7.0*sm(.03,.47,.90-swimFromSlide) : 12;
+    player.y=Math.max(target,player.y+(floatY-player.y)*-Math.expm1(-settle*dt));
   } else if (wasGrounded || wasSwimming || player.grounded) {
-    player.y=target; player.grounded=true; player.onStone=target>H(player.x,player.z)+0.012;
+    const surfRise=ride.active?sm(.025,.24,waterDepth)*Math.max(0,waterDepth):0;
+    player.y=target+surfRise;
+    player.grounded=true; player.onStone=target>H(player.x,player.z)+0.012;
   }
+  swimFromSlide=Math.max(0,swimFromSlide-dt);
   const submerged=newLevel-player.y;
   if (!wasGrounded && !wasSwimming && oldY>=level && submerged>0 && waterDepth>0.01) {
     const u=(oldY-level)/(oldY-level+submerged);
@@ -4524,7 +4583,7 @@ function stepPlayer(dt) {
   const travel = Math.hypot(player.x-oldX, player.z-oldZ);
   const rise=player.y-oldY;
   const distance = wasGrounded && player.grounded ? Math.hypot(travel,rise) : player.swimming || player.grounded ? travel : 0;
-  if (player.grounded && wasGrounded && travel>0.0001) {
+  if (player.grounded && wasGrounded && !ride.active && travel>0.0001) {
     player.scrambling=Math.abs(rise)/travel > (player.scrambling ? 0.65 : 0.84);
   } else if (!player.grounded || !wasGrounded) player.scrambling=false;
   if (player.swimming) {
@@ -4532,15 +4591,17 @@ function stepPlayer(dt) {
   }
   const speed = distance / dt, strideLen = 0.48 + 0.49 * sm(1.9, 4.2, speed);
   const alongBody = (player.x-oldX)*Math.sin(foxPose.yaw) - (player.z-oldZ)*Math.cos(foxPose.yaw);
-  updateFox(dt, target, distance, alongBody, run);
+  updateFox(dt,skimming?newLevel:target,skimming?travel:distance,alongBody,run);
   if (fox) {
     const basis=foxBasis();
-    const grounded=player.grounded && !player.swimming;
+    const grounded=player.grounded && !player.swimming && !skimming;
     const pads=grounded ? fox.sampleGroundShadow(player.x,foxPose.height,player.z,basis).paws : null;
-    pawContacts.update(pads,grounded,
+    pawContacts.update(pads,grounded && !ride.active,
       travel>.0001 || Math.abs(foxPose.turn)>.0001 || !wasGrounded);
+    if(ride.active) traceSkid(fox.sampleGroundShadow(player.x,foxPose.height,player.z,basis).paws,dt);
+    else for(const spot of skidSites) spot.active=false;
     swimmerWake.update(fox,[player.x,foxPose.height,player.z],basis,
-      (player.x-oldX)/dt,(player.z-oldZ)/dt,dt,simT,player.swimming,night,player.grounded);
+      (player.x-oldX)/dt,(player.z-oldZ)/dt,dt,simT,player.swimming||skimming,night,grounded);
   }
   const phase = player.grounded ? player.stride + distance / strideLen : 0;
   if (phase >= 1 && !fox) {
@@ -4562,7 +4623,7 @@ function stepPlayer(dt) {
 }
 
 function jump() {
-  if (!started || menu.open || capture?.viewing || player.swimming) return;
+  if (!started || menu.open || capture?.viewing || player.swimming || slide.ride.active) return;
   if (player.grounded) { if (pushTime === 0) pushTime = pushDuration; }
   else if (player.vy < 0) jumpBuffer = 0.12;
 }
@@ -5332,6 +5393,8 @@ function cycleMode() { setMode(mode === BOXEL ? DENSE : BOXEL); refreshModeUI();
 function resetMovement() {
   for (const k in keys) keys[k] = false;
   player.vx = player.vz = player.bob = 0;
+  slide.reset(); touchSlide=false;
+  document.getElementById('bSlide').setAttribute('aria-pressed','false');
   stick = { x: 0, y: 0, id: null };
   lookId = lookLast = null;
   document.getElementById('knob').style.transform = '';
@@ -5373,7 +5436,7 @@ function bindInput() {
     if (e.code === 'KeyM') cycleMode();
     if (e.code === 'KeyH') toggleHud();
     if (e.code === 'KeyN') toggleNight();
-    if (e.code === 'KeyC') toggleDay();
+    if (e.code === 'KeyO') toggleDay();
     if (e.code === 'KeyL') toggleTimelapse();
     if (e.code === 'KeyP') toggleCamera();
     if (GRASS_LAB && e.code === 'KeyB') document.getElementById('labView').click();
@@ -5463,6 +5526,26 @@ function bindInput() {
     button.onclick = action;
   }
   bindFieldAction('bJump', jump);
+  const slideButton=document.getElementById('bSlide');
+  slideButton.addEventListener('pointerdown',event=>{
+    if(!started || menu.open)return;
+    event.preventDefault();
+    slideButton.setPointerCapture(event.pointerId);
+    touchSlide=true;slideButton.setAttribute('aria-pressed','true');
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])
+    slideButton.addEventListener(type,()=>{
+      touchSlide=false;slideButton.setAttribute('aria-pressed','false');
+    });
+  slideButton.addEventListener('keydown',event=>{
+    if(event.code!=='Space'&&event.code!=='Enter')return;
+    event.preventDefault();event.stopPropagation();
+    touchSlide=true;slideButton.setAttribute('aria-pressed','true');
+  });
+  slideButton.addEventListener('keyup',event=>{
+    if(event.code!=='Space'&&event.code!=='Enter')return;
+    touchSlide=false;slideButton.setAttribute('aria-pressed','false');
+  });
   for(const [id,action] of [['bTalk','talk'],['bWag','wag']]) {
     document.getElementById(id).onclick=()=>{
       if(!started || !fox?.species.tarnid) return;
@@ -5675,10 +5758,12 @@ function scripted(m, frames = 900, view = 'shore') {
         player.y=level-fox.draft; player.swimming=true; player.grounded=false;
       }
       foxPose.yaw = player.yaw; foxPose.reverseYaw = null; foxPose.pitch = foxPose.roll = 0;
-      jumpBuffer = pushTime = 0; foxPose.impact = 0; foxPose.landingTime = 1;
+      jumpBuffer = pushTime = 0; slide.reset(); swimFromSlide=0;
+      foxPose.impact = 0; foxPose.landingTime = 1;
       foxPose.height = chase.height = player.swimming ? player.y : terrain;
       chase.arm = 3.55; chase.bankTilt = 0; swimmerWake.reset(); pawContacts.reset(); post.previous = null;
     }, soak: (amount) => { terrainState.moisture.rain(amount); sheet = terrainState.moisture.sheet; }, strike: (x, z) => { strike(rng(7), [x, z]); flash = 1; boltLight = 1; }, hdr: HDR, get samples() { return sceneSamples; }, scripted, setMode, H, ready: true, engine: engine.kind, state: () => ({ player: { ...player }, pose: { ...foxPose }, camera: playerCamera(0), thirdPerson: Boolean(fox && thirdPerson), animal: fox?.species.id, gait: fox?.gait, started, pawTracks: pawTracks && {...pawTracks.state(),ripples:pawRipples,lastRipple:lastPawRipple}, wildlife: wildlife?.state() ?? [],
+    slide: {...slide.ride},
     ...(GRASS_LAB && { grassLab: { occupied: contactOn ? contactGrid.occupied : 0, contactMs: bladeContact.stats.cpuMs, activeRoots: bladeContact.stats.roots, uploadBytes: bladeContact.stats.uploadBytes, coupled, markContacts, stillGrass, contactOn, view: labView } }),
     blocks: layers().map((l) => l.stats().blocks), instances: { grass: grass.count, oaks: 0, ridgeTrees:far.trees.count, trees: forest.count, leaves: leaves.count + forest.shoots, plants: plants?.count ?? 0, grassDrawn } }) };
   const entryView = qs.get('view');

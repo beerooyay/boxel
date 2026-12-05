@@ -17,8 +17,10 @@ const families = [
   ['Tumbra', .24, [1.38,.54,.55,1.45], '877467','bfa88c','cab18e','brace',6,['burrower','spade','button/shell','rake']],
   ['Ajax', .43, [.94,.66,1.32,1.20], '736e71','c2b7ad','75d6ff','streamer',8,['stalker','tapered','swept','track']],
 ];
+const authoredTarnids = new Set(['Rivergale','Bracken','Pandan','Ajax']);
 export const tarnids = families.map(([id,scale,build,coat,bib,lumen,form,tails,parts]) => ({
-  id,label:id,scale,build,coat,bib,lumen,form,tails,parts,tarnid:true,url:new URL('./fox.glb',import.meta.url)
+  id,label:id,scale,build,coat,bib,lumen,form,tails,parts,tarnid:true,authored:authoredTarnids.has(id),
+  url:new URL(authoredTarnids.has(id)?'./tarnid-rigs/'+id+'.glb':'./fox.glb',import.meta.url)
 }));
 function linear(hex) {
   return hex.match(/../g).map(pair=>((parseInt(pair,16)/255+.055)/1.055)**2.4);
