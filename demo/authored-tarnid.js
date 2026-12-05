@@ -1,5 +1,6 @@
 import { interpolate, loadAnimal } from './animal-rig.js';
 import { gestures } from './tarnid-gestures.js';
+import { createLife } from './tarnid-life.js';
 import { sampleWaterline, waterlineEdges } from './swim-wake.js';
 
 const clips = ['Idle','Walk','Trot','Canter','Bound','Swim','Upright','UprightIdle','TurnLeft','TurnRight','Leap'];
@@ -59,7 +60,7 @@ export async function loadAuthoredTarnid(gl, shader, species, seed){
       return r.arrayBuffer();
     })
   ]);
-  const rig=await loadAnimal(gl,shader,species.url,clips,false,null,true);
+  const rig=await loadAnimal(gl,shader,species.url,profile.clips.Jump_Hold?[...clips,'Jump_Hold']:clips,false,null,true);
   try { return poseController(rig,shader,species,seed,profile,padBytes); }
   catch(error){rig.dispose();throw error;}
 }
@@ -80,6 +81,12 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   // Gait changes and procedural step sway can be tuned per creature.
   const gaitSpeed={trot:1.38,canter:2.42,bound:3.55,...profile.gaits};
   const sway=profile.sway??1;
+  // Reactive head, spine and plume springs for creatures whose clips are
+  // authored to carry them (see tarnid-life.js).
+  const life=profile.life?createLife(node,tilt,seed):null;
+  // A braced crouch for surfing: the slide leans into the held jump crouch.
+  const brace=rig.clips.Jump_Hold?rig.rest.map(v=>v.slice()):null;
+  let braceClock=0, frameDt=1/60, landing=false;
   const voice=gestures(species.form);
   const pads=decodePads(padBytes,rig.boneNames);
   const padCentres=Array.from({length:4},()=>new Float32Array(3));
@@ -155,6 +162,14 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       pose[root][2]=rig.rest[root][2];
       if(!grounded) pose[root][1]=rig.rest[root][1]+.24*(pose[root][1]-rig.rest[root][1]);
     }
+    if(brace&&gait==='Slide'){
+      const hold=rig.clips.Jump_Hold, depth=.28+.5*load;
+      rig.sample(brace,hold,braceClock*hold.duration);
+      for(let i=0;i<pose.length;i++){
+        interpolate(pose[i],pose[i],0,brace[i],0,3,depth,0);
+        interpolate(pose[i],pose[i],3,brace[i],3,4,depth,3);
+      }
+    }
     const weight=smooth(fade);
     for(let i=0;i<pose.length;i++){
       if(fade>=1) live[i].set(pose[i]);
@@ -186,6 +201,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         tilt(m,1,2,side*(.026*step*wave+.064*skim*swell));
       }
       if(tail.includes(i))tilt(m,2,0,(-.065*turn+voice.voice.swing*voice.wagWeight*Math.sin(voice.wagPhase))/Math.sqrt(tail.length));
+      life?.adjust(i,world,frameDt);
     });
     probeFeet();
     poseDirty=false;
@@ -206,9 +222,17 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     load=mix(load,isSliding?mix(.61,1.0,ride.dig):0,-Math.expm1(-9*dt));
     flexCycle=(flexCycle+dt*(.7+.65*skim))%1;
     stepAmount=mix(stepAmount,grounded&&!isSliding?clamp(speed/1.6):0,-Math.expm1(-8*dt));
-    const gaitOnLand=pace<.11?'Idle':!running?'Walk':pace>gaitSpeed.bound?'Bound':
+    // The game only reports running above 2 m/s; with a tuned speed ladder the
+    // gait follows the actual pace so the walk never has to skate.
+    const gaitOnLand=pace<.11?'Idle':!running&&!profile.gaits?'Walk':pace>gaitSpeed.bound?'Bound':
       pace>gaitSpeed.canter?'Canter':pace>gaitSpeed.trot?'Trot':'Walk';
-    const next=isSliding?'Slide':swimming?'Swim':push>=0||jumpPhase>=0?'Leap':scrambling?'Scramble':gaitOnLand;
+    let next=isSliding?'Slide':swimming?'Swim':push>=0||jumpPhase>=0?'Leap':scrambling?'Scramble':gaitOnLand;
+    // Let the authored landing absorb play out after touchdown unless the
+    // creature is already running away from it.
+    if(push>=0||jumpPhase>=0) landing=false;
+    else if(gait==='Leap'&&next!=='Swim'&&next!=='Slide'&&(landing||phase>=profile.touchdown-.02)&&
+      phase<.96&&pace<gaitSpeed.canter){ next='Leap'; landing=true; }
+    else landing=false;
     if(next!==gait){
       from.forEach((value,i)=>value.set(live[i]));
       if(!['Walk','Trot','Canter','Bound','Scramble'].includes(next) ||
@@ -220,11 +244,20 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     const moveProfile=profile.clips[active], period=moveProfile.duration;
     if(gait==='Slide') phase=0;
     else if(gait==='Swim')phase=stroke;
+    else if(gait==='Leap'&&landing)phase=Math.min(1,phase+dt/period);
     else if(gait==='Leap')phase=push>=0?mix(profile.crouch,profile.takeoff,smooth(push)):
       mix(profile.takeoff,profile.touchdown,clamp((jumpPhase-.24)/.70));
     else if(gait==='Idle')phase=(phase+dt/period)%1;
     else phase=(phase+1+Math.sign(distance)*Math.min(2.1*dt,Math.abs(distance)/moveProfile.stride))%1;
     fade=clamp(fade+dt/(gait==='Slide'?.29:gait==='Swim'?.47:gait==='Leap'?.13:.24));
+    frameDt=dt;
+    if(brace) braceClock=(braceClock+dt/rig.clips.Jump_Hold.duration)%1;
+    if(life){
+      const flight=clamp((jumpPhase-.24)/.70);
+      life.advance({dt,pace,turn,gait,lean,load,
+        airborne:jumpPhase>=.24&&!swimming, rise:Math.cos(Math.PI*flight),
+        crouch:push>=0?1:0});
+    }
     poseDirty=true;
     palette();
     // Keep the supporting paws near the ground without muffling the lift of
@@ -291,5 +324,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   }
   return {shader,species,seed,eyeHeight,shoulderHeight,silhouette,sampleGroundShadow,draft,
     swimPitch:.032,waterline,contactScale,emote:action=>voice.trigger(action),advance,draw,contactSurfaces,waterContacts,
-    dispose:rig.dispose,get gait(){return gait;}};
+    dispose:rig.dispose,get gait(){return gait;},
+    // The posed skin palette, for offline renders and tests.
+    get skinPalette(){palette();return rig.skinMatrices;}};
 }

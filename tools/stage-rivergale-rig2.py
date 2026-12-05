@@ -294,6 +294,8 @@ def profile(rig, old):
     hind = ((T - 1.04) + .52)/T, (1 - 1.04/T) % 1
     clips['Leap'] = {'stride': 0.0, 'duration': T, 'duty': [round(hind[0], 4), round(fore[0], 4)]*2,
                      'phase': [round(hind[1], 4), round(fore[1], 4)]*2}
+    # The held jump crouch doubles as the braced surfing stance.
+    clips['Jump_Hold'] = {'stride': 0.0, 'duration': duration(rig, 'Jump_Hold'), 'duty': [1.0]*4, 'phase': [0.0]*4}
     for name in CARRY:
         clips[name] = dict(clips[name], duration=duration(rig, name))
     # Rig 2 sits on the ground (floor 0); the waterline is measured from the
@@ -305,6 +307,8 @@ def profile(rig, old):
             # The baked clips already carry their own spine, neck and chest
             # cadence, so the controller's per-step sway would double it.
             'sway': 0,
+            # tarnid-life.js: reactive head, spine, landing and plume springs.
+            'life': 1,
             'clips': clips}
 
 
