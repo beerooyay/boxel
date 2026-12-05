@@ -95,6 +95,33 @@ test('authored pigment corrections and tail emission masks reach the draw call',
   }
 });
 
+test('Aven gathers the plume hull by input and at a full sprint',async t=>{
+  t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
+  const actor=await loadPlayerAnimal(new Proxy({}, {get:()=>()=>{}}),{},primaryAnimal);
+  t.after(()=>actor.dispose());
+  const width=()=>{
+    const {positions}=actor.contactSurfaces()[0];
+    // After the three torso hull segments are two per plume. Average the
+    // opposite hull corners on each distal segment to get its centerline.
+    const x=Array.from({length:4},(_,i)=>{
+      const base=(4+2*i)*18;
+      return (positions[base+6]+positions[base+12])*.5;
+    });
+    return Math.max(...x)-Math.min(...x);
+  };
+  const play=speed=>{
+    for(let i=0;i<125;i++)actor.advance(1/60,speed/60,speed>2,0,-1,false,false,0);
+    return width();
+  };
+  const fan=play(0);
+  assert.equal(actor.toggleTail(),true);
+  assert.ok(play(0)<.38*fan,'the plumes can gather while standing');
+  assert.equal(actor.toggleTail(),false);
+  assert.ok(play(0)>.80*fan,'the fan opens again');
+  assert.ok(play(4.2)<.50*fan,'a sprint gathers the plumes automatically');
+  assert.equal(actor.clip,'Bound');
+});
+
 // Run the real GLB decoder, skinning and pose evaluation. Only buffer uploads
 // and draw submission need a graphics stub for this check.
 test('every selectable animal has a usable eye, flotation depth and moving limbs in both traversal gaits', async t => {

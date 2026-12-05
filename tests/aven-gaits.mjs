@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {primaryAnimal} from '../demo/animal-catalog.js';
 import {loadAnimal} from '../demo/animal-rig.js';
+import {loadFlex} from '../demo/tarnid-flex.js';
 
 async function sampleAven(t, clips, inspectMesh) {
   t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
@@ -12,10 +13,10 @@ async function sampleAven(t, clips, inspectMesh) {
   t.after(()=>rig.dispose());
   const pose=rig.rest.map(joint=>joint.slice());
   const bone=name=>rig.world[rig.nodeIndex(name)];
-  inspectMesh?.(uploads,rig.skinMatrices);
-  return (clip,phase)=>{
+  inspectMesh?.(uploads,rig.skinMatrices,rig);
+  return (clip,phase,resolve)=>{
     rig.sample(pose,rig.clips[clip],phase*rig.clips[clip].duration);
-    rig.apply(pose);
+    rig.apply(pose,null,0,resolve);
     return bone;
   };
 }
@@ -44,6 +45,27 @@ test("Aven flexes through the back and neck while the skull stays level through 
   }
   const stand=sample('Idle',0);
   assert.ok(slope(stand('neck_01'),stand('head'))>60,'upright standing carriage');
+});
+
+test('Aven can absorb a landing without dragging his planted forepaw',async t=>{
+  let flex;
+  const sample=await sampleAven(t,['Gallop_Leap'],(_mesh,_palette,rig)=>{
+    const aliases={Pelvis:'pelvis',Chest:'spine_04'};
+    flex=loadFlex(name=>rig.nodeIndex(aliases[name]??name),true);
+  });
+  const bone=sample('Gallop_Leap',.79);
+  const point=name=>Array.from(bone(name).subarray(12,15));
+  const before=point('hand_l'), head=point('head');
+  const elbowAngle=()=>{
+    const e=point('lowerarm_l'), a=point('upperarm_l').map((v,i)=>v-e[i]), b=point('hand_l').map((v,i)=>v-e[i]);
+    return Math.acos(a.reduce((v,x,i)=>v+x*b[i],0)/(Math.hypot(...a)*Math.hypot(...b)));
+  };
+  const angle=elbowAngle();
+  sample('Gallop_Leap',.79,world=>flex(world,.046,.027,0));
+  assert.ok(head[1]-point('head')[1]>.041,'the chest and head yield over the contact');
+  assert.ok(angle-elbowAngle()>.10,'the elbow carries the weight in flexion');
+  assert.ok(Math.hypot(...point('hand_l').map((v,i)=>v-before[i]))<.002,'the planted hand stays in place');
+  assert.ok(Math.hypot(...point('wrist_l').map((v,i)=>v-before[i]))<.002,'the skin helper follows the planted hand');
 });
 
 test("Aven's back and neck join the authored walk and trot transitions without a pose jump",async t=>{

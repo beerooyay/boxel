@@ -2,7 +2,8 @@ import { interpolate, loadAnimal } from './animal-rig.js';
 import { rigURL } from './tarnids.js';
 import { avenClips, avenJump, brackenClips, brackenJump } from './aven-motion.js';
 import { groundTravel, matchFootfalls } from './tarnid-locomotion.js';
-import { brackenFlex } from './bracken-flex.js';
+import { loadFlex } from './tarnid-flex.js';
+import { tarnidExpressions } from './tarnid-expressions.js';
 import { gestures } from './tarnid-gestures.js';
 import { sampleWaterline, waterlineEdges } from './swim-wake.js';
 
@@ -110,7 +111,9 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const gaitSpeed={trot:1.38,canter:2.42,bound:3.55,...profile.gaits};
   const sway=profile.sway??1;
   const bracken=rig.clips.Jump_Start && profile.jump;
-  const absorb=bracken && brackenFlex(node);
+  const aven=plumes.size>0;
+  const absorb=(bracken || aven) && loadFlex(node,aven);
+  const expressions=(bracken || aven) && tarnidExpressions(aven,node,tilt);
   const jump=rig.clips.Jump_Start && (bracken ? brackenJump(rig.clips,bracken) : avenJump(rig.clips));
   const walkSpeed=profile.walkSpeed;
   const walk=walkSpeed && groundTravel(walkSpeed,profile.clips.Walk.stride,!!rig.clips.Walk_Start);
@@ -172,7 +175,10 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   let outgoing=null;
   let stepAmount=0, bodyLift=0, isSliding=false, submerged=false, grounded=true;
   let foreLoad=0, rearLoad=0, sideLoad=0, slipLoad=0;
-  const resolveFlex=absorb && (world=>absorb(world,foreLoad,rearLoad,sideLoad));
+  const resolveBody=absorb && (world=>{
+    absorb(world,foreLoad,rearLoad,sideLoad);
+    expressions.resolve(world);
+  });
   let poseDirty=true, meshDirty=true;
   function probeFeet(){
     for(let i=0;i<4;i++){
@@ -238,8 +244,9 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         tilt(m,1,2,side*(.026*step*wave+.064*skim*swell));
       }
       carryPlume(i,world);
+      if(expressions)expressions.pose(i,m);
       if(tail.includes(i))tilt(m,2,0,(-.065*turn+voice.voice.swing*voice.wagWeight*Math.sin(voice.wagPhase))/Math.sqrt(tail.length));
-    },0,resolveFlex);
+    },0,resolveBody);
     probeFeet();
     poseDirty=false;
     meshDirty=true;
@@ -267,6 +274,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     isSliding=!!ride?.active;
     submerged=!!ride?.water;
     grounded=jumpPhase<0 && !swimming;
+    if(expressions)expressions.advance(dt,pace,turn,swimming,isSliding,grounded);
     if(absorb) {
       const acceleration=(pace-previousPace)/dt;
       const braking=grounded && !isSliding ? clamp(-acceleration/5.5) : 0;
@@ -274,8 +282,9 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       const corner=grounded ? turn*clamp(pace/1.6) : 0;
       const response=-Math.expm1(-17*dt);
       slipLoad=mix(slipLoad,isSliding?mix(.57,1,ride.dig):0,-Math.expm1(-11*dt));
-      foreLoad=mix(foreLoad,.057*settle+.028*braking+.020*Math.abs(corner)+.035*slipLoad,response);
-      rearLoad=mix(rearLoad,.036*settle+.030*driving+.012*braking+.047*slipLoad,response);
+      const scale=aven ? .86 : 1;
+      foreLoad=mix(foreLoad,scale*(.057*settle+.028*braking+.020*Math.abs(corner)+.035*slipLoad),response);
+      rearLoad=mix(rearLoad,scale*(.036*settle+.030*driving+.012*braking+.047*slipLoad),response);
       sideLoad=mix(sideLoad,-.055*corner,response);
     }
     lean=mix(lean,isSliding?ride.lean:0,-Math.expm1(-7*dt));
@@ -349,7 +358,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     const sole=bearings.length?Math.min(...bearings.map(p=>p[1])):0;
     const skimmingSink=.045+.020*Math.sin(flexCycle*4*Math.PI);
     const support=isSliding ? (submerged?-skimmingSink:0)-sole :
-      grounded?clamp(-sole,-.12,.14)-(bracken?0:.035*settle):0;
+      grounded?clamp(-sole,-.12,.14)-(absorb?0:.035*settle):0;
     bodyLift=mix(bodyLift,support,-Math.expm1(-(grounded||isSliding?19:10)*dt));
     if(jump && grounded && !isSliding && (!bracken || gait==='Leap')){
       // A downward landing can outrun the suspension filter. Allow 4 mm of
@@ -412,6 +421,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   return {shader,species,seed,eyeHeight,shoulderHeight,silhouette,sampleGroundShadow,draft,
     swimPitch:.032,waterline,contactScale,emote:action=>voice.trigger(action),advance,draw,contactSurfaces,waterContacts,
     jump, walk, walkSpeed, runSpeed:profile.runSpeed,
+    toggleTail:aven?expressions.toggle:undefined,
     beginJump:jump?()=>jump.begin(gait==='Bound',phase):undefined,
     dispose:rig.dispose,get gait(){return gait;},get clip(){return active;}};
 }

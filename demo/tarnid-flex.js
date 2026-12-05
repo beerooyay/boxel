@@ -9,20 +9,24 @@ const unit = v => {
   return v.map(x=>x*scale);
 };
 
-function reaim(matrix,from,to) {
+function reaim(matrix,from,to,fraction=1) {
   const a=unit(from), b=unit(to), axis=cross(a,b), cos=dot(a,b);
   if(cos>.999999 || cos<-.999999)return;
+  const half = fraction===.5;
+  const scale = half ? 1/(2*Math.sqrt((1+cos)/2)) : 1;
+  const twice = half ? 1/(2*(1+cos)*(1+Math.sqrt((1+cos)/2))) : 1/(1+cos);
   for(let i=0;i<12;i+=4){
     const original=[matrix[i],matrix[i+1],matrix[i+2]];
     const first=cross(axis,original), second=cross(axis,first);
-    for(let j=0;j<3;j++)matrix[i+j]=original[j]+first[j]+second[j]/(1+cos);
+    for(let j=0;j<3;j++)matrix[i+j]=original[j]+first[j]*scale+second[j]*twice;
   }
 }
 
-export function brackenFlex(node) {
+export function loadFlex(node, aven=false) {
   const hips=node('Pelvis'), chest=node('Chest');
-  const legs=['L','R'].flatMap(side=>[['Thigh','Shin','Hock','HindPaw'],['UpperFore','LowerFore','Carpus','ForePaw']]
-    .map(names=>names.map(name=>node(name+'_'+side))));
+  const chains=aven ? [['thigh','calf','foot','toes','hock','toejoint'],['upperarm','lowerarm','hand','fingers','wrist','knuckle']] :
+    [['Thigh','Shin','Hock','HindPaw'],['UpperFore','LowerFore','Carpus','ForePaw']];
+  const legs=(aven?['l','r']:['L','R']).flatMap(side=>chains.map(names=>names.map(name=>node(name+'_'+side))));
   const anchored=new Set(legs.flatMap(leg=>leg.slice(2)));
   const lock=new Set([node('Root'),node('Bracken'),...anchored]);
 
@@ -35,7 +39,7 @@ export function brackenFlex(node) {
       const reach=Math.max(0,Math.min(1,(m[14]-back)/Math.max(.23,front-back)));
       m[13]-=rear+(fore-rear)*reach+bank*m[12];
     }
-    legs.forEach(([upper,lower,ankle,paw],i)=>{
+    legs.forEach(([upper,lower,ankle,paw,ankleHelper,pawHelper],i)=>{
       const u=world[upper], l=world[lower], foot=world[ankle];
       const [oldU,oldL]=start[i], oldA=point(foot);
       const oldUpper=sub(oldL,oldU), oldLower=sub(oldA,oldL);
@@ -49,10 +53,15 @@ export function brackenFlex(node) {
       const goal=hip.map((x,j)=>x+axis[j]*reach);
       reaim(u,oldUpper,sub(knee,hip));
       reaim(l,oldLower,sub(goal,knee));
+      if(ankleHelper!==undefined)reaim(world[ankleHelper],oldLower,sub(goal,knee),.5);
       for(let j=0;j<3;j++){
         l[12+j]=knee[j];
         foot[12+j]=goal[j];
         world[paw][12+j]+=goal[j]-oldA[j];
+        if(ankleHelper!==undefined){
+          world[ankleHelper][12+j]+=goal[j]-oldA[j];
+          world[pawHelper][12+j]+=goal[j]-oldA[j];
+        }
       }
     });
   };

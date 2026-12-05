@@ -4,7 +4,7 @@ import test from 'node:test';
 import {playableById} from '../demo/animal-catalog.js';
 import {loadPlayerAnimal} from '../demo/fox.js';
 import {loadAnimal} from '../demo/animal-rig.js';
-import {brackenFlex} from '../demo/bracken-flex.js';
+import {loadFlex} from '../demo/tarnid-flex.js';
 import {advanceFlight,requestJump,JUMP_HEIGHT} from '../demo/fox-motion.js';
 
 const axes=[1,0,0,0,1,0,0,0,1];
@@ -128,7 +128,7 @@ test('Bracken carries a quieter bound and bends his front leg around a fixed paw
     const A=[12,13,14].map(i=>a[i]-pivot[i]),B=[12,13,14].map(i=>b[i]-pivot[i]);
     return Math.acos(A.reduce((v,x,i)=>v+x*B[i],0)/(Math.hypot(...A)*Math.hypot(...B)));
   };
-  const before=angle(), flex=brackenFlex(node);
+  const before=angle(), flex=loadFlex(node);
   rig.apply(pose,null,0,world=>flex(world,.050,.025,0));
   assert.ok(before-angle()>.12,'loaded elbow visibly yields');
   assert.ok(Math.hypot(...bone('ForePaw_R').slice(12,15).map((x,i)=>x-paw[i]))<.002,'paw stays anchored');

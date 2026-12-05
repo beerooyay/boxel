@@ -4406,6 +4406,9 @@ async function chooseAnimal(species, seed=individualSeed(species,readPreference)
     document.getElementById('bSlide').disabled=!species.authored;
     document.getElementById('bJump').title=next.jump?'Tap to jump · hold and release to charge':'Jump';
     document.getElementById('animalGestures').hidden=!species.tarnid;
+    const tail=document.getElementById('bTail');
+    tail.hidden=!next.toggleTail;
+    tail.setAttribute('aria-pressed','false');
     previous?.dispose();
     bladeContact?.reset();
     swimmerWake.reset(); pawContacts.reset();
@@ -4662,6 +4665,11 @@ function stepPlayer(dt) {
   player.bob += (bob - player.bob) * -Math.expm1(-24 * dt);
   player.wet = submerged>0.035 ? 1 : Math.max(0,player.wet-dt/9);
   if (!GRASS_LAB) brush.advance(player.x, player.y, player.z, dt);
+}
+
+function toggleAvenTail() {
+  const gathered=fox.toggleTail();
+  document.getElementById('bTail').setAttribute('aria-pressed',String(gathered));
 }
 
 function jump() {
@@ -5475,6 +5483,7 @@ function bindInput() {
     if (e.code === 'Space') { e.preventDefault(); jump(); }
     if (e.code === 'KeyY') fox?.emote('talk');
     if (e.code === 'KeyU') fox?.emote('wag');
+    if (e.code === 'KeyJ' && fox?.toggleTail) toggleAvenTail();
     if (e.code === 'KeyF') throwStone();
     if (e.code === 'KeyR') toggleRain();
     if (e.code === 'KeyT') toggleStorm();
@@ -5610,6 +5619,11 @@ function bindInput() {
       fox.emote(action);
     };
   }
+  document.getElementById('bTail').onclick=()=>{
+    if(!started || !fox?.toggleTail)return;
+    toggleAvenTail();
+    if(menu.open)toggleMenu();
+  };
   bindFieldAction('bThrow', () => started && throwStone());
   document.getElementById('bRain').onclick = () => started && toggleRain();
   document.getElementById('bStorm').onclick = () => started && toggleStorm();
