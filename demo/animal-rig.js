@@ -85,7 +85,7 @@ function readRig(bytes, keep) {
     const tracks = animation.channels.map(({ sampler, target }) => {
       const sample = animation.samplers[sampler];
       return { index: target.node, offset: target.path === 'rotation' ? 3 : 0,
-        times: read(sample.input), values: read(sample.output) };
+        step: sample.interpolation === 'STEP', times: read(sample.input), values: read(sample.output) };
     });
     clips[name] = { tracks, duration: Math.max(...tracks.map(t => t.times[t.times.length - 1])) };
   }
@@ -515,13 +515,13 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
 
   function sample(pose, clip, time) {
     for (let i = 0; i < rest.length; i++) pose[i].set(rest[i]);
-    for (const { index, offset, times, values } of clip.tracks) {
+    for (const { index, offset, step, times, values } of clip.tracks) {
       let low = 0, high = times.length - 1;
       while (high - low > 1) {
         const mid = (low + high) >> 1;
         if (times[mid] <= time) low = mid; else high = mid;
       }
-      const t = high === low ? 0 : Math.max(0, Math.min(1, (time - times[low]) / (times[high] - times[low])));
+      const t = step ? Number(time >= times[high]) : high === low ? 0 : Math.max(0, Math.min(1, (time - times[low]) / (times[high] - times[low])));
       const count = offset ? 4 : 3;
       interpolate(pose[index], values, low*count, values, high*count, count, t, offset);
     }

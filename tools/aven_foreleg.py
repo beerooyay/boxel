@@ -30,8 +30,13 @@ def apply_foreleg(clip, phase, positions, rotations, names):
         goal = carpus.copy()
         goal[:, 0] += sign * .016
         axis = unit(goal - shoulder)
-        reach = np.minimum(np.linalg.norm(goal - shoulder, axis=1),
-                           humerus_length + forearm_length - 1e-8)
+        # Ease into a bent elbow instead of snapping onto the fully straight
+        # two-bone limit when the lateral paw correction extends the arm.
+        distance = np.linalg.norm(goal - shoulder, axis=1)
+        limit = np.sqrt(humerus_length**2 + forearm_length**2 -
+                        2*humerus_length*forearm_length*np.cos(np.deg2rad(155)))
+        reach = limit - .006*np.logaddexp(0., (limit-distance)/.006)
+        reach = np.maximum(reach, np.abs(humerus_length-forearm_length)+1e-6)
         goal = shoulder + reach[:, None] * axis
         along = (reach**2 + humerus_length**2 - forearm_length**2) / (2 * reach)
         radius = np.sqrt(np.maximum(0, humerus_length**2 - along**2))
@@ -39,7 +44,14 @@ def apply_foreleg(clip, phase, positions, rotations, names):
         pole = elbow - centre
         pole[:, 0] += sign * .034
         pole -= axis * np.sum(pole * axis, axis=1, keepdims=True)
-        new_elbow = centre + radius[:, None] * unit(pole)
+        # The carried right foreleg can cross its hinge plane in canter and
+        # bound. Guide that near-straight section toward a backward, outward
+        # pole before it flips, without changing the normal bent poses.
+        correction = ease(-.065, .0, pole[:, 2])
+        preferred = np.broadcast_to([sign*.32, 0., -1.], pole.shape).copy()
+        preferred -= axis * np.sum(preferred*axis, axis=1, keepdims=True)
+        pole = unit((1-correction[:,None])*unit(pole) + correction[:,None]*unit(preferred))
+        new_elbow = centre + radius[:, None] * pole
 
         # The digit's local +Y follows the toes. Turn around vertical so the
         # sole keeps its authored pitch and bank. A tucked paw keeps its flex.

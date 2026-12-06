@@ -80,7 +80,7 @@ export function createPawTracks(gl, program, heightAt) {
       float lip=1.-smoothstep(.0,.45+aa,abs(d-.30));
       // Millimetres of compressed soil. Recover the relief slope in world
       // coordinates so the lit inner wall follows the sun as the camera turns.
-      float h=vPress*(vToes<-.5?(-.018*bowl+.0025*lip):(-.0045*bowl+.0008*lip));
+      float h=vPress*(vToes<-.5?(-.035*bowl+.005*lip):(-.0045*bowl+.0008*lip));
       vec2 dx=dFdx(vXZ),dy=dFdy(vXZ);
       float det=dx.x*dy.y-dx.y*dy.x;
       vec2 slope=vec2(0.);

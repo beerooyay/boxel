@@ -100,7 +100,7 @@ def hind_recovery(target, toe, toe_rotation, time, loop):
     target[:, 1:] += airborne[:, None] * delta
 
 
-def change_limb(p, r, src_p, src_r, rest_p, names, side, fore, gain, time=None, loop=False):
+def change_limb(p, r, src_p, src_r, rest_p, names, side, fore, gain, time=None, loop=False, settle=None):
     """Solve the two long bones, preserving the authored hinge plane and distal pose."""
     socket, hinge, ankle, toe = [names.index(f'{bone}_{side}') for bone in
         (('upperarm','lowerarm','hand','fingers') if fore else ('thigh','calf','foot','toes'))]
@@ -109,16 +109,12 @@ def change_limb(p, r, src_p, src_r, rest_p, names, side, fore, gain, time=None, 
     dz = (src_p[:, toe, 2] - rest_p[toe, 2]) * gain
     target = src_p[:, ankle].copy()
     target[:, 2] += dz
+    if settle is not None:
+        target[:, 1] -= settle
     if fore:
-        # The scapula slides over the ribcage and rotates with protraction. Take
-        # part of the added reach here, before asking the elbow to straighten.
+        # Let the original blade rotation carry the arm; do not translate the
+        # socket forward as a substitute for reach.
         blade = names.index('scapula_'+side)
-        arm = p[:, socket] - p[:, blade]
-        angle = np.clip(dz / np.minimum(-.12, arm[:, 1]) * .28, -.14, .14)
-        roll = Rotation.from_rotvec(np.column_stack((angle, angle*0, angle*0))).as_matrix()
-        p[:, blade, 2] += .58*dz
-        r[:, blade] = roll @ r[:, blade]
-        p[:, socket] = p[:, blade] + transform(roll, arm)
     else:
         # Move the complete planted track forward, including the stance a
         # jump departs from and returns to. A constant offset does not slide
@@ -135,9 +131,9 @@ def change_limb(p, r, src_p, src_r, rest_p, names, side, fore, gain, time=None, 
         # a soft bend. Let the blade yield instead of lifting the planted sole.
         lateral = (base[:, 0:1]-target[:, 0:1])**2
         forward = (base[:, 2:3]-target[:, 2:3])**2
-        reach_squared = a*a + b*b - 2*a*b*np.cos(np.deg2rad(160))
+        reach_squared = a*a + b*b - 2*a*b*np.cos(np.deg2rad(155))
         highest = target[:, 1:2] + np.sqrt(np.maximum(0, reach_squared-lateral-forward))
-        settle = .003*np.logaddexp(0., (base[:, 1:2]-highest)/.003)
+        settle = .018*np.logaddexp(0., (base[:, 1:2]-highest)/.018)
         p[:, blade, 1:2] -= settle
         base[:, 1:2] -= settle
     else:
@@ -163,7 +159,7 @@ def change_limb(p, r, src_p, src_r, rest_p, names, side, fore, gain, time=None, 
     p[:, toe] = p[:, ankle] + (src_p[:, toe]-src_p[:, ankle])
 
 
-def sample_animation(rig, animation, rest_p, rest_r):
+def sample_animation(rig, animation, rest_p, rest_r, rate=30):
     channels = animation['channels']
     original = animation['samplers']
     times_by_sampler = [np.ravel(rig.read(s['input'])) for s in original]
@@ -171,7 +167,7 @@ def sample_animation(rig, animation, rest_p, rest_r):
     # Preserve every original key; add intermediate samples only to sparse
     # authored clips. Float32 ensures coincident key times share one row.
     sample_times = np.unique(np.concatenate(times_by_sampler +
-        [np.linspace(0, duration, round(duration*30)+1, dtype=np.float32)]).astype(np.float32))
+        [np.linspace(0, duration, round(duration*rate)+1, dtype=np.float32)]).astype(np.float32))
     frames = len(sample_times)
     local_p = np.broadcast_to(rest_p, (frames, *rest_p.shape)).copy()
     local_r = np.broadcast_to(rest_r, (frames, *rest_r.shape)).copy()
@@ -188,6 +184,32 @@ def sample_animation(rig, animation, rest_p, rest_r):
         elif path=='translation':
             local_p[:,index] = np.column_stack([np.interp(clamped,t,v) for v in values.T])
     return local_p, local_r, sample_times, lookup
+
+
+def fore_swing_clearance(clip, phase, side):
+    def clearance(cycle, trot):
+        offset = .33 if trot else .10
+        if side == 'r':
+            offset += .48 if trot else .5
+        cycle = ((cycle-offset+.5)%1)-.5
+        if trot:
+            return .055*smooth((cycle+.10)/.065)*(1-smooth((cycle+.005)/.065))
+        return .056*smooth((cycle+.145)/.12)*(1-smooth((cycle-.030)/.17))
+
+    if clip in ('Walk_To_Trot','Trot_To_Walk'):
+        # These authored morphs advance two cycles, with a changing period.
+        # Integrate their phase the same way as the source clip.
+        start, end = (1.45,.84) if clip == 'Walk_To_Trot' else (.84,1.45)
+        steps = np.linspace(0, 1, 1201)
+        rate = 1/(start+(end-start)*smooth(steps))
+        integral = np.r_[0,np.cumsum((rate[:-1]+rate[1:])/2)]
+        cycle = 2*np.interp(phase, steps, integral)/integral[-1]
+        trot = smooth(phase if clip == 'Walk_To_Trot' else 1-phase)
+        return (1-trot)*clearance(cycle,False) + trot*clearance(cycle,True)
+    lift = clearance(phase, clip == 'Trot')
+    if clip in ('Walk_Start','Walk_Stop'):
+        lift *= smooth(phase if clip == 'Walk_Start' else 1-phase)
+    return lift
 
 
 def retarget(rig, apply_spine, apply_foreleg):
@@ -216,7 +238,42 @@ def retarget(rig, apply_spine, apply_foreleg):
                 change_limb(p, r, before_p, before_r, world_rest[0], names, side, False,
                             gain, sample_times, loop=clip in STRIDES)
             if moving:
-                change_limb(p, r, before_p, before_r, world_rest[0], names, side, True, gain)
+                # The carried canter's left forepaw hovers through its support
+                # interval. Ease it down around the original contact, then let
+                # it recover before lift-off; keep the rotary timing intact.
+                settle = None
+                if clip == 'Canter' and side == 'l':
+                    settle = .018 * smooth((phase-.22)/.10) * (1-smooth((phase-.66)/.09))
+                fore_p, fore_r = before_p, before_r
+                if clip in ('Walk','Walk_Start','Walk_Stop','Trot','Walk_To_Trot','Trot_To_Walk'):
+                    # The skin's sole probe dips through the ground in the
+                    # middle of swing, before the intended footfall. Lift the
+                    # paw as one piece through that dip on both sides.
+                    lift = fore_swing_clearance(clip, phase, side)
+                    fore_p = before_p.copy()
+                    for bone in ('hand_'+side,'fingers_'+side):
+                        fore_p[:,names.index(bone),1] += lift
+                if clip == 'Bound' and side == 'l':
+                    # Avoid the premature toe dip in the free swing; it reads
+                    # as a second, aborted step before the real plant.
+                    fore_p = before_p.copy()
+                    lift = .035*smooth((phase-.06)/.045)*(1-smooth((phase-.16)/.07))
+                    for bone in ('hand_l','fingers_l'):
+                        fore_p[:,names.index(bone),1] += lift
+                if clip == 'Bound' and side == 'r':
+                    # Retime the entire trailing paw path in world space,
+                    # then solve the arm from its current attached shoulder.
+                    delayed = (sample_times - .08*duration) % duration
+                    fore_p, fore_r = before_p.copy(), before_r.copy()
+                    for bone in ('hand_r','fingers_r'):
+                        i=names.index(bone)
+                        for col in range(3):
+                            fore_p[:,i,col] = np.interp(delayed, sample_times, before_p[:,i,col])
+                        fore_r[:,i] = Slerp(sample_times, Rotation.from_matrix(before_r[:,i]))(delayed).as_matrix()
+                    lift = .045*smooth((phase-.27)/.08)*(1-smooth((phase-.45)/.09))
+                    for bone in ('hand_r','fingers_r'):
+                        fore_p[:,names.index(bone),1] += lift
+                change_limb(p, r, fore_p, fore_r, world_rest[0], names, side, True, gain, settle=settle)
         apply_foreleg(clip, phase, p, r, names)
         if np.array_equal(p,before_p) and np.array_equal(r,before_r):
             continue
@@ -258,3 +315,43 @@ def retarget(rig, apply_spine, apply_foreleg):
                     animation['samplers'].append(sampler)
                 else:
                     animation['samplers'][sid] = sampler
+
+
+def join_running_leap(rig):
+    """Blend the corrected bounding legs into the running leap's endpoints."""
+    nodes, names = rig.json['nodes'], rig.names
+    rest_p = np.array([n.get('translation', [0,0,0]) for n in nodes], dtype=float)
+    rest_r = Rotation.from_quat(np.array([n.get('rotation', [0,0,0,1]) for n in nodes])).as_matrix()
+    bound = next(a for a in rig.json['animations'] if a['name'] == 'Bound')
+    leap = next(a for a in rig.json['animations'] if a['name'] == 'Gallop_Leap')
+    bp, br, bt, _ = sample_animation(rig, bound, rest_p, rest_r)
+    lp, lr, lt, lookup = sample_animation(rig, leap, rest_p, rest_r)
+    duration, period = lt[-1], bt[-1]
+    # The approach starts on bound phase zero and the recovery ends there.
+    begin = 1-smooth(lt/.14)
+    end = smooth((lt-(duration-.14))/.14)
+    weight = np.maximum(begin, end)
+    query = np.where(begin >= end, lt, lt-duration) % period
+    # Exact endpoints use exactly the same bound sample, including helper bones.
+    query[0] = query[-1] = 0
+    times = rig.add(lt[:,None].tolist(), 'SCALAR', True)
+    for side in 'lr':
+        for name in ('scapula','upperarm','lowerarm','hand','wrist','fingers','knuckle','thigh','calf','foot','hock','toes','toejoint'):
+            index = names.index(name+'_'+side)
+            target_p = np.column_stack([np.interp(query, bt, bp[:,index,k]) for k in range(3)])
+            current = Rotation.from_matrix(lr[:,index])
+            target = Slerp(bt, Rotation.from_matrix(br[:,index]))(query)
+            blend = current * Rotation.from_rotvec((current.inv()*target).as_rotvec()*weight[:,None])
+            q = blend.as_quat()
+            signs = np.where(np.sum(q[:-1]*q[1:],axis=1)<0,-1.,1.)
+            q[1:] *= np.cumprod(signs)[:,None]
+            position = lp[:,index]*(1-weight[:,None]) + target_p*weight[:,None]
+            for path, values, width in (('rotation',q,'VEC4'),('translation',position,'VEC3')):
+                accessor=rig.add(values.tolist(),width)
+                sampler={'input':times,'output':accessor,'interpolation':'LINEAR'}
+                sid=lookup.get((index,path))
+                if sid is None:
+                    leap['channels'].append({'sampler':len(leap['samplers']), 'target':{'node':index,'path':path}})
+                    leap['samplers'].append(sampler)
+                else:
+                    leap['samplers'][sid]=sampler

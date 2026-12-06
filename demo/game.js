@@ -4497,7 +4497,7 @@ function traceSkid(paws,dt){
     const loaded=1-sm(.015,.09,sole-bed);
     const spot=skidSites[i], fills=sm(.005,.09,depth)* (1-sm(.01,.085,sole-level));
     if(fills>.02){
-      const grip=(water?.082:.044)*fills*(i%2===1?1:.76);
+      const grip=(water?.12:.07)*fills*(i%2===1?1:.76);
       surface.pressure(x,z,player.vx,player.vz,dt,.105,width,grip);
     }
     if(!pawTracks || loaded<.1 || depth>.055 || water){spot.active=false;continue;}
@@ -4506,7 +4506,7 @@ function traceSkid(paws,dt){
     const connect=spot.active&&distance<.21;
     const px=connect?(x+spot.x)/2:x, pz=connect?(z+spot.z)/2:z;
     const yaw=connect?Math.atan2(x-spot.x,spot.z-z):foxPose.yaw;
-    pawTracks.add(px,pz,yaw,width,-1,loaded*(.55+.42*dig),'skid',0,Math.max(width,distance*.68));
+    pawTracks.add(px,pz,yaw,width*1.20,-1,loaded*(.83+.32*dig),'skid',0,Math.max(width*1.1,distance*.85));
     spot.x=x;spot.z=z;spot.active=true;
   }
 }
@@ -4539,11 +4539,9 @@ function stepPlayer(dt) {
   const ride=slide.ride, wasSliding=ride.active;
   let slideExit='';
   if((slideHeld || wasSliding) && fox?.species.authored){
-    const {x,z}=player, span=.55;
-    const slopeX=(climbingSupport(x+span,z)-climbingSupport(x-span,z))/(2*span);
-    const slopeZ=(climbingSupport(x,z+span)-climbingSupport(x,z-span))/(2*span);
-    slideExit=slide.step(player,{dt,held:slideHeld,enabled:pushTime===0 && !fox?.jump?.pending,forward:mz,steer:Math.max(-1,Math.min(1,mx)),
-      slopeX,slopeZ,depth:level-climbingSupport(x,z,ground)});
+    slideExit=slide.step(player,{dt,held:slideHeld,enabled:pushTime===0 && !fox?.jump?.pending,
+      forward:mz,steer:Math.max(-1,Math.min(1,mx)),yaw:foxPose.yaw,runSpeed:fox.runSpeed ?? 4.2,
+      depth:level-climbingSupport(player.x,player.z,ground)});
   }
   if(slideExit==='bound')requestJump(player,.48);
   if(slideExit==='swim')swimFromSlide=0.90;
@@ -4583,7 +4581,7 @@ function stepPlayer(dt) {
   const wasSwimming = player.swimming;
   let target;
   if (wasGrounded || wasSwimming) {
-    crossSlope(dx,dz,ride.water?0:draft);
+    crossSlope(dx,dz,ride.active?0:draft);
     target = climbingSupport(player.x,player.z);
   } else {
     const x = oldX+dx, z = oldZ+dz, terrain = H(x,z);
@@ -4608,7 +4606,7 @@ function stepPlayer(dt) {
   const floatRecovery=swimFromSlide>0 && waterDepth>.075;
   player.swimming = !skimming && touched && (floatRecovery || waterDepth > draft + (wasSwimming ? -0.055 : 0.08));
   if(skimming){
-    player.y=newLevel;player.grounded=true;player.onStone=player.scrambling=false;player.vy=player.flight=0;
+    player.y=player.y<newLevel-.03 ? newLevel+(player.y-newLevel)*Math.exp(-12*dt) : newLevel;player.grounded=true;player.onStone=player.scrambling=false;player.vy=player.flight=0;
   }else if (player.swimming) {
     player.grounded=false; player.onStone=false; player.scrambling=false; player.vy=player.flight=0;
     const floatY=Math.max(target,newLevel-draft+0.018*Math.sin(player.stroke*4*Math.PI));
@@ -4640,13 +4638,13 @@ function stepPlayer(dt) {
   if (fox) {
     const basis=foxBasis();
     const grounded=player.grounded && !player.swimming && !skimming;
-    const pads=grounded ? fox.sampleGroundShadow(player.x,foxPose.height,player.z,basis).paws : null;
+    const pads=grounded || ride.active ? fox.sampleGroundShadow(player.x,foxPose.height,player.z,basis).paws : null;
     pawContacts.update(pads,grounded && !ride.active,
       travel>.0001 || Math.abs(foxPose.turn)>.0001 || !wasGrounded);
-    if(ride.active) traceSkid(fox.sampleGroundShadow(player.x,foxPose.height,player.z,basis).paws,dt);
+    if(ride.active) traceSkid(pads,dt);
     else for(const spot of skidSites) spot.active=false;
     swimmerWake.update(fox,[player.x,foxPose.height,player.z],basis,
-      (player.x-oldX)/dt,(player.z-oldZ)/dt,dt,simT,player.swimming||skimming,night,grounded);
+      (player.x-oldX)/dt,(player.z-oldZ)/dt,dt,simT,player.swimming||skimming,night,grounded && !ride.active,ride.active);
   }
   const phase = player.grounded ? player.stride + distance / strideLen : 0;
   if (phase >= 1 && !fox) {

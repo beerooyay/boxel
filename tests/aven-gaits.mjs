@@ -36,12 +36,14 @@ test("Aven flexes through the back and neck while the skull stays level through 
       // The local X basis crosses the eyes. Its slope is visible head-on.
       skullRoll.push(Math.abs(Math.atan2(head[1],Math.hypot(head[0],head[2]))*180/Math.PI));
     }
-    assert.ok(span(back)>6 && span(back)<13,clip+' back flexion');
-    assert.ok(span(neck)>11 && span(neck)<17,clip+' neck excursion');
-    assert.ok(Math.max(...neck)<57,clip+' upper neck crest');
+    // The updated trot intentionally has a larger neck and back range than
+    // the walk, while retaining the relaxed average carriage and level gaze.
+    assert.ok(span(back)>6 && span(back)<(clip==='Trot'?15:13),clip+' back flexion');
+    assert.ok(span(neck)>11 && span(neck)<(clip==='Trot'?25:17),clip+' neck excursion');
+    assert.ok(Math.max(...neck)<(clip==='Trot'?60:57),clip+' upper neck crest');
     assert.ok(neck.reduce((a,b)=>a+b)/neck.length<51,clip+' averages a forward reach');
     assert.ok(Math.max(...skullRoll)<4.25,clip+' head bank');
-    assert.ok(span(skull)<10,clip+' gaze stability');
+    assert.ok(span(skull)<(clip==='Trot'?13:10),clip+' gaze stability');
   }
   const stand=sample('Idle',0);
   assert.ok(slope(stand('neck_01'),stand('head'))>60,'upright standing carriage');
@@ -68,6 +70,66 @@ test('Aven can absorb a landing without dragging his planted forepaw',async t=>{
   assert.ok(Math.hypot(...point('wrist_l').map((v,i)=>v-before[i]))<.002,'the skin helper follows the planted hand');
 });
 
+test('Aven folds both rear knees and hocks before driving out of the crouch',async t=>{
+  const clips=['Jump_Start','Jump_Hold','Jump_Launch','Jump_Launch_Far','Gallop_Leap'];
+  const profile=JSON.parse(await readFile(new URL('../demo/tarnid-rigs/profiles.json',import.meta.url))).Rivergale;
+  let rig;
+  const sample=await sampleAven(t,clips,(_mesh,_palette,loaded)=>{rig=loaded;});
+  function angles(clip,phase,side){
+    const bone=sample(clip,phase);
+    const [hip,knee,hock,toes]=['thigh','calf','foot','toes'].map(name=>bone(name+'_'+side));
+    function bend(a,b,c){
+      const u=[12,13,14].map(i=>a[i]-b[i]),v=[12,13,14].map(i=>c[i]-b[i]);
+      return Math.acos(u.reduce((sum,x,i)=>sum+x*v[i],0)/(Math.hypot(...u)*Math.hypot(...v)))*180/Math.PI;
+    }
+    return [bend(hip,knee,hock),bend(knee,hock,toes)];
+  }
+  for(const side of ['l','r']){
+    const stand=angles('Jump_Start',0,side), ready=angles('Jump_Start',1,side);
+    assert.ok(stand[0]-ready[0]>35,side+' knee folds in the crouch');
+    assert.ok(stand[1]-ready[1]>40,side+' hock folds in the crouch');
+    for(const clip of ['Jump_Hold','Jump_Launch','Jump_Launch_Far']){
+      const seam=angles(clip,0,side);
+      seam.forEach((angle,i)=>assert.ok(Math.abs(angle-ready[i])<.5,clip+' carries the loaded pose'));
+    }
+    assert.ok(angles('Jump_Hold',.5,side)[1]<76,side+' hock stays loaded when held');
+    const {duration}=rig.clips.Gallop_Leap, {takeoff}=profile.launches.Gallop_Leap;
+    const approach=angles('Gallop_Leap',.615/duration,side), compression=angles('Gallop_Leap',.675/duration,side);
+    const release=angles('Gallop_Leap',(takeoff-.045)/duration,side), extend=angles('Gallop_Leap',takeoff/duration,side);
+    assert.ok(approach[0]-compression[0]>7,side+' knee flexes on the running load');
+    assert.ok(approach[1]-compression[1]>22,side+' hock flexes on the running load');
+    assert.ok(extend[0]-release[0]>13 && extend[1]-release[1]>14,side+' stays loaded into the rear push');
+  }
+});
+
+test('Aven extends the hind legs under load while the hocks and toes retain their length',async t=>{
+  const profile=JSON.parse(await readFile(new URL('../demo/tarnid-rigs/profiles.json',import.meta.url))).Rivergale;
+  const clips=Object.keys(profile.launches);
+  let rig;
+  const sample=await sampleAven(t,clips,(_mesh,_palette,loaded)=>{rig=loaded;});
+  const vector=(m,n)=>[12,13,14].map(i=>m[i]-n[i]);
+  for(const clip of clips){
+    const {takeoff,land}=profile.launches[clip];
+    const duration=rig.clips[clip].duration;
+    const peak=[0,0], lengths=[[],[]];
+    for(let time=takeoff-.09;time<=land;time+=1/120){
+      const bone=sample(clip,time/duration);
+      for(const [i,side] of ['l','r'].entries()){
+        const knee=bone('calf_'+side), hip=bone('thigh_'+side), ankle=bone('foot_'+side);
+        const a=vector(hip,knee), b=vector(ankle,knee);
+        const cos=a.reduce((sum,v,j)=>sum+v*b[j],0)/(Math.hypot(...a)*Math.hypot(...b));
+        const angle=Math.acos(Math.max(-1,Math.min(1,cos)))*180/Math.PI;
+        if(time<=takeoff)peak[i]=Math.max(peak[i],angle);
+        lengths[i].push(Math.hypot(...vector(ankle,bone('toes_'+side))));
+      }
+    }
+    for(const [i,values] of lengths.entries()){
+      assert.ok(peak[i]>115 && peak[i]<160,`${clip} hind knee extends without locking: ${peak[i]}°`);
+      assert.ok(Math.max(...values)-Math.min(...values)<.002,`${clip} metatarsus retains its length`);
+    }
+  }
+});
+
 test("Aven's back and neck join the authored walk and trot transitions without a pose jump",async t=>{
   const seams=[
     ['Walk_Start','Walk'],['Walk','Walk_Stop'],['Walk','Walk_To_Trot'],['Walk_To_Trot','Trot'],
@@ -83,6 +145,21 @@ test("Aven's back and neck join the authored walk and trot transitions without a
       const m=start(name);
       const difference=Math.max(...expected[i].map((v,j)=>Math.abs(v-m[j])));
       assert.ok(difference<.001,outgoing+' to '+incoming+' at '+name+' '+difference);
+    });
+  }
+});
+
+test('the retimed legs join the running leap at both ends',async t=>{
+  const joints=['scapula_l','upperarm_l','lowerarm_l','hand_l','fingers_l',
+    'scapula_r','upperarm_r','lowerarm_r','hand_r','fingers_r',
+    'thigh_l','calf_l','foot_l','toes_l','thigh_r','calf_r','foot_r','toes_r'];
+  const sample=await sampleAven(t,['Bound','Gallop_Leap']);
+  const ground=sample('Bound',0), expected=joints.map(name=>ground(name).slice());
+  for(const end of [0,1]){
+    const leap=sample('Gallop_Leap',end);
+    joints.forEach((name,i)=>{
+      const difference=Math.max(...expected[i].map((v,j)=>Math.abs(v-leap(name)[j])));
+      assert.ok(difference<.001,'running leap '+end+' '+name+' difference '+difference);
     });
   }
 });
@@ -222,10 +299,33 @@ test('Aven keeps a soft elbow at maximum walking and running reach',async t=>{
         const cosine=upper.reduce((sum,v,i)=>sum+v*lower[i],0)/(Math.hypot(...upper)*Math.hypot(...lower));
         const angle=Math.acos(Math.max(-1,Math.min(1,cosine)))*180/Math.PI;
         peak[side]=Math.max(peak[side],angle);
+        const axis=[12,13,14].map(i=>wrist[i]-shoulder[i]);
+        const length=Math.hypot(...axis);
+        const direction=axis.map(v=>v/length);
+        const joint=[12,13,14].map(i=>elbow[i]-shoulder[i]);
+        const projection=joint.reduce((sum,v,i)=>sum+v*direction[i],0);
+        assert.ok(joint[2]-projection*direction[2]<-.015,clip+' '+side+' elbow bends backward');
       }
     }
     for(const [side,angle] of Object.entries(peak)){
-      assert.ok(angle>154 && angle<164,clip+' '+side+' peak elbow extension '+angle);
+      assert.ok(angle>145 && angle<157,clip+' '+side+' peak elbow extension '+angle);
+    }
+  }
+});
+
+test('the walking shoulder stays attached and the elbow eases through extension',async t=>{
+  const sample=await sampleAven(t,['Walk','Trot']);
+  for(const clip of ['Walk','Trot']) for(const side of ['l','r']){
+    const shoulder=[],elbow=[];
+    for(let i=0;i<240;i++){
+      const bone=sample(clip,i/240);
+      shoulder.push(bone('upperarm_'+side)[14]-bone('spine_04')[14]);
+      elbow.push(Array.from(bone('lowerarm_'+side).subarray(12,15)));
+    }
+    assert.ok(Math.max(...shoulder)-Math.min(...shoulder)<.19,clip+' shoulder remains close to the chest');
+    for(let i=0;i<elbow.length;i++){
+      const a=elbow[(i+239)%240],b=elbow[i],c=elbow[(i+1)%240];
+      assert.ok(Math.hypot(...c.map((v,j)=>v-2*b[j]+a[j]))<.0076,clip+' elbow path has no sharp reversal');
     }
   }
 });

@@ -77,7 +77,7 @@ export function createSwimWake(surface, levelAt, emitLight) {
   const contact={};
   let lastForced=-Infinity;
 
-  function update(fox, origin, basis, xSpeed, zSpeed, dt, t, swimming, night, grounded = false) {
+  function update(fox, origin, basis, xSpeed, zSpeed, dt, t, swimming, night, grounded = false, surfing = false) {
     const [x,y,z]=origin, level=levelAt(x,z);
     const nearby=y<level+0.22;
     const centreWet=nearby && surface.contactAt(x,z,water);
@@ -153,9 +153,13 @@ export function createSwimWake(surface, levelAt, emitLight) {
       if (!wet && part.force<0.004) part.force=0;
     }
 
-    if (swimming && centreWet) {
+    if ((swimming || surfing) && centreWet) {
       const hull=fox.waterline;
-      surface.swim(x+fx*hull.centre,z+fz*hull.centre,xSpeed,zSpeed,dt,hull);
+      if(surfing){
+        const immersion=Math.min(1,Math.max(0,(level-y+.10)/.10));
+        surface.pressure(x+fx*hull.centre,z+fz*hull.centre,xSpeed,zSpeed,dt,
+          hull.halfLength,hull.halfWidth,.40*hull.draft*immersion);
+      }else surface.swim(x+fx*hull.centre,z+fz*hull.centre,xSpeed,zSpeed,dt,hull);
     }
     if (t>=next) {
       next=t+INTERVAL-(t-next)%INTERVAL;

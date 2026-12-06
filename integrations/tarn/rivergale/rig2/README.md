@@ -192,3 +192,23 @@ This is a parallel asset. The existing ShoreWalk adapter still expects the old j
   The neck reaches forward as Aven takes his first step, then returns upright at rest.
 - The browser walk tops out at 1.25 m/s. Gait changes begin at 1.39 m/s for trot,
   1.95 m/s for canter and 2.85 m/s for bound. The clips carry the spine and neck cadence.
+- The trot and gallop source clips use Claude's wider back and neck motion. The
+  runtime also carries his wider-elbow and straighter-hock stance, alongside the
+  existing expressions and tail gather. A partial horizon response steadies
+  the eyes through the stride.
+- The web bake uses one contact schedule for its trot, canter and bound. Each
+  paw sweeps back during support at travel speed and eases into and out of a
+  separate swing arc. The bake solves the elbows and hocks against those sole
+  paths and joins both pairs of legs to the running leap. Ground gait phase
+  follows distance, and the controller scores the visible sole paths when
+  choosing the incoming phase and blend length.
+- Tap, charged, and running jumps share the web spring bake in
+  `tools/aven_jump.py`. The forelegs brace and release while the back paws
+  still carry the push. The hips lower and the rear hocks fold around the
+  planted pads from crouch through forepaw release. The hocks and toe joints
+  keep their lengths and turn together through flight. The staged profile
+  carries the spring's takeoff and landing times. The runtime eases the baked
+  height around the collision arc.
+
+- Jump transitions carry the displayed joint velocities into the incoming pose.
+  Supporting paws briefly retain their ground contact as the blend releases.

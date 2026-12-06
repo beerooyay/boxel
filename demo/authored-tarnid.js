@@ -2,7 +2,7 @@ import { interpolate, loadAnimal } from './animal-rig.js';
 import { rigURL } from './tarnids.js';
 import { avenClips, avenJump, brackenClips, brackenJump } from './aven-motion.js';
 import { groundTravel, matchFootfalls } from './tarnid-locomotion.js';
-import { loadFlex } from './tarnid-flex.js';
+import { loadFlex, loadPawPlacement } from './tarnid-flex.js';
 import { tarnidExpressions } from './tarnid-expressions.js';
 import { gestures } from './tarnid-gestures.js';
 import { sampleWaterline, waterlineEdges } from './swim-wake.js';
@@ -11,7 +11,8 @@ const clips = ['Idle','Walk','Trot','Canter','Bound','Swim','Upright','UprightId
 const clamp = (v,min=0,max=1) => Math.max(min,Math.min(max,v));
 const smooth = v => v*v*(3-2*v);
 const mix = (a,b,t) => a+(b-a)*t;
-const travelGait = name => ['Walk','Trot','Canter','Bound'].includes(name);
+const groundGaits=['Walk','Trot','Canter','Bound'];
+const travelGait = name => groundGaits.includes(name);
 const rollPhase = (phase,distance,stride) => ((phase+distance/stride)%1+1)%1;
 let profiles;
 
@@ -112,9 +113,19 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const sway=profile.sway??1;
   const bracken=rig.clips.Jump_Start && profile.jump;
   const aven=plumes.size>0;
+  // Claude's wider elbows and straighter rear columns are a world-space
+  // adjustment, applied before each joint's children so the whole limb follows.
+  const splay=new Map();
+  if(aven) for(const [side,sign] of [['l',1],['r',-1]]){
+    for(const [name,degrees] of [['upperarm',6.5],['lowerarm',-2.5],['wrist',-2],['hand',-4],
+      ['thigh',2],['calf',-2.5],['foot',5],['hock',2.5],['toejoint',-2.25],['toes',-4.5]]){
+      const joint=node(name+'_'+side);
+      if(joint>=0)splay.set(joint,sign*degrees*Math.PI/180);
+    }
+  }
   const absorb=(bracken || aven) && loadFlex(node,aven);
   const expressions=(bracken || aven) && tarnidExpressions(aven,node,tilt);
-  const jump=rig.clips.Jump_Start && (bracken ? brackenJump(rig.clips,bracken) : avenJump(rig.clips));
+  const jump=rig.clips.Jump_Start && (bracken ? brackenJump(rig.clips,bracken) : avenJump(rig.clips,profile.launches));
   const walkSpeed=profile.walkSpeed;
   const walk=walkSpeed && groundTravel(walkSpeed,profile.clips.Walk.stride,!!rig.clips.Walk_Start);
   // Bracken's diagonal and rotary gaits can have the same loaded foot but
@@ -154,10 +165,12 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   } else {
     supports.push(...tail.slice(0,3).map(index=>[pelvis,index,.11,5]));
   }
+  const braceJoints=new Map();
   for(let i=0;i<4;i++){
     const side=i<2?'L':'R', fore=i%2===1, group=fore?(i<2?1:2):(i<2?3:4);
     const upper=node((fore?'UpperFore':'Thigh')+'_'+side), lower=node((fore?'LowerFore':'Shin')+'_'+side);
     const paw=node((fore?'ForePaw':'HindPaw')+'_'+side);
+    braceJoints.set(upper,i);
     supports.push([upper,lower,.12,group],[lower,paw,.083,group],[paw,~i,.074,group]);
   }
   const segments=supports.filter(([a])=>a>=0);
@@ -172,11 +185,16 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const wetEdges=waterlineEdges(surfaces,groups);
   const worldPads={paws:new Float32Array(16),x:0,z:0,length:0,width:0};
   let gait='Idle', active='Idle', phase=0, fade=1, pace=0, flexCycle=0, turn=0, curve=0, lean=0, skim=0, load=0;
-  let outgoing=null;
+  let outgoing=null, selectedBlend=0;
   let stepAmount=0, bodyLift=0, isSliding=false, submerged=false, grounded=true;
+  let jumpTravel=0;
   let foreLoad=0, rearLoad=0, sideLoad=0, slipLoad=0;
+  const priorPawDepth=new Float64Array(4), pawVelocity=new Float64Array(4);
+  let priorDistance=0, priorDt=0;
+  let rawHeadPitch=0, headHorizon=null, gazeBlend=0;
+  const resolveLegs=absorb && (world=>absorb(world,foreLoad,rearLoad,sideLoad));
   const resolveBody=absorb && (world=>{
-    absorb(world,foreLoad,rearLoad,sideLoad);
+    resolveLegs(world);
     expressions.resolve(world);
   });
   let poseDirty=true, meshDirty=true;
@@ -195,26 +213,83 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       }
       padHeights[i].sort();
       const n=pads[i].length;
-      padCentres[i].set([x/n,padHeights[i][Math.floor(.17*n)],z/n]);
+      const pad=padCentres[i];
+      pad[0]=x/n; pad[1]=padHeights[i][Math.floor(.17*n)]; pad[2]=z/n;
     }
+  }
+  // Keep the two last displayed poses, including interrupted blends. Velocity
+  // is measured per joint, so a swinging hock can carry on while the hips settle.
+  const previous=aven && live.map(joint=>joint.slice());
+  const departure=aven && live.map(joint=>joint.slice());
+  const momentumPose=aven && live.map(joint=>joint.slice());
+  const placePaws=aven && loadPawPlacement(node);
+  let poseDt=0, elapsed=0, carryDt=0, carried=false, distanceSinceSwitch=0;
+  let contacts=[];
+  let launchSupport=null;
+  const applySplay=(i,world)=>{
+    const angle=splay.get(i);
+    if(angle!==undefined)tilt(world[i],0,1,angle);
+  };
+  function sampleLaunchPads(time){
+    rig.sample(pose,rig.clips.Gallop_Leap,time);
+    pose[root][0]=rig.rest[root][0];
+    pose[root][2]=rig.rest[root][2];
+    rig.apply(pose,applySplay,0,resolveLegs);
+    probeFeet();
+    const low=Math.min(...padCentres.map(p=>p[1]));
+    return padCentres.map(p=>[p[1]-low,p[2]]);
+  }
+  function beginJump(){
+    if(aven && gait==='Bound' && !jump.pending && priorDt>0){
+      const start=padCentres.map(p=>[p[1]+bodyLift,p[2]]);
+      jump.begin(true,phase);
+      const entry=jump.sample(true,0).time;
+      const takeoff=profile.launches?.Gallop_Leap.takeoff ?? .7755;
+      const foreTime=takeoff-.137;
+      const fore=sampleLaunchPads(foreTime), rear=sampleLaunchPads(takeoff);
+      const speed=priorDistance/priorDt;
+      launchSupport=start.map((p,i)=>{
+        const hind=i%2===0;
+        const span=(hind ? takeoff-.103 : foreTime)-entry;
+        const target=(hind ? rear : fore)[i][1]+speed*((hind ? takeoff : foreTime)-entry);
+        const dz=target-p[1], drift=clamp(pawVelocity[i],-3,7);
+        const tangent=Math.sign(dz)*Math.min(Math.abs(dz),Math.max(0,Math.sign(dz)*drift)*span);
+        const toeOff=dz<-.025 ? .28*(1-clamp(p[0]/.10)) : 0;
+        return {start:p,dz,span,tangent,toeOff,height:Math.min(.17,.70*Math.abs(dz)),
+          release:hind ? takeoff-entry : span+.026};
+      });
+      poseDirty=true;
+    }else jump.begin(gait==='Bound',phase);
   }
   function palette(){
     if(!poseDirty) return;
     rig.sample(pose,rig.clips[active],clamp(phase)*rig.clips[active].duration);
     if(outgoing)rig.sample(from,rig.clips[outgoing.clip],outgoing.phase*rig.clips[outgoing.clip].duration);
     if(gait==='Leap'){
-      // Kinematic travel comes from the input controller. Use the pose for the
-      // compression, push and landing while collision supplies the higher arc.
+      // Collision supplies travel and the flight arc. Ease the baked height
+      // out in mid-flight so takeoff and touchdown keep their matching poses.
       pose[root][0]=rig.rest[root][0];
       pose[root][2]=rig.rest[root][2];
-      if(!grounded) pose[root][1]=rig.rest[root][1]+.24*(pose[root][1]-rig.rest[root][1]);
+      if(!grounded){
+        const trim=aven ? .76*smooth(clamp(jumpTravel/.16))*smooth(clamp((1-jumpTravel)/.16)) : .76;
+        pose[root][1]=mix(pose[root][1],rig.rest[root][1],trim);
+      }
     }
     const weight=smooth(fade);
+    const extrapolation=carried ? .048*-Math.expm1(-elapsed/.048)/carryDt : 0;
     for(let i=0;i<pose.length;i++){
       if(fade>=1) live[i].set(pose[i]);
       else {
-        interpolate(live[i],from[i],0,pose[i],0,3,weight,0);
-        interpolate(live[i],from[i],3,pose[i],3,4,weight,3);
+        let source=from[i];
+        if(carried){
+          // Extrapolate on the same quaternion hemisphere, damping velocity
+          // continuously as the incoming pose gains influence.
+          source=momentumPose[i];
+          interpolate(source,from[i],0,departure[i],0,3,-extrapolation,0);
+          interpolate(source,from[i],3,departure[i],3,4,-extrapolation,3);
+        }
+        interpolate(live[i],source,0,pose[i],0,3,weight,0);
+        interpolate(live[i],source,3,pose[i],3,4,weight,3);
       }
     }
     const wave=Math.sin(phase*2*Math.PI), lag=Math.sin(phase*2*Math.PI-.9);
@@ -226,8 +301,9 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     const bank=walk ? curve*mix(.16,.30,clamp((pace-walkSpeed)/2.4)) : 0;
     const rearRoll=axial*(-.048*step*lag+.06*lean-.054*skim*swell)+.44*bank;
     const frontRoll=axial*(.073*step*wave+.12*lean+.072*skim*swell)+bank;
-    rig.apply(live,(i,world)=>{
+    const articulate=(i,world)=>{
       const m=world[i];
+      applySplay(i,world);
       if(i===pelvis){tilt(m,0,1,rearRoll);tilt(m,1,2,.025*skim*swell);}
       if(spine.includes(i)) {
         tilt(m,2,0,(.052*step*wave+.075*turn+.13*curve)*axial/spine.length);
@@ -239,15 +315,72 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         tilt(m,1,2,.047*step*lag+.063*load+voice.nod);
         tilt(m,2,0,.22*curve);
       }
+      if(load>.001 && braceJoints.has(i)){
+        const leg=braceJoints.get(i);
+        const offset=[.036,-.024,-.029,.040][leg];
+        tilt(m,1,2,load*(offset+.014*Math.sin(flexCycle*2*Math.PI+leg*1.7)));
+      }
       if(scapula.includes(i)){
         const side=i===scapula[0]?1:-1;
         tilt(m,1,2,side*(.026*step*wave+.064*skim*swell));
       }
       carryPlume(i,world);
       if(expressions)expressions.pose(i,m);
+      if(aven && i===head){
+        // Preserve the head's small authored looks, but let the neck counter
+        // some of the stride's pitch and eye-line roll against the horizon.
+        rawHeadPitch=Math.atan2(m[5],m[6]);
+        if(headHorizon===null)headHorizon=rawHeadPitch;
+        const pitch=Math.atan2(Math.sin(rawHeadPitch-headHorizon),Math.cos(rawHeadPitch-headHorizon));
+        tilt(m,1,2,clamp(.58*pitch,-.20,.20)*gazeBlend);
+        const bank=Math.atan2(m[1],Math.hypot(m[0],m[2]));
+        tilt(m,0,1,clamp(-.35*bank*Math.sign(m[0]||1),-.08,.08)*gazeBlend);
+      }
       if(tail.includes(i))tilt(m,2,0,(-.065*turn+voice.voice.swing*voice.wagWeight*Math.sin(voice.wagPhase))/Math.sqrt(tail.length));
-    },0,resolveBody);
+    };
+    rig.apply(live,articulate,0,resolveBody);
     probeFeet();
+    if((launchSupport && active==='Gallop_Leap') || (carried && contacts.length)){
+      const offsets=padCentres.map((pad,i)=>{
+        const anchor=contacts[i];
+        if(launchSupport && active==='Gallop_Leap'){
+          const foot=launchSupport[i], t=clamp(elapsed/foot.span);
+          const grip=1-smooth(clamp((elapsed-foot.release)/(i%2 ? .045 : .05)));
+          const u=clamp((t-foot.toeOff)/(1-foot.toeOff));
+          const z=foot.start[1]+foot.dz*smooth(u)+foot.tangent*u*(1-u)**2;
+          const y=mix(foot.start[0],.003,smooth(t))+foot.height*smooth(clamp(t/.23))*smooth(clamp((1-t)/.20));
+          return [0,grip*(y-bodyLift-pad[1]),grip*(z-distanceSinceSwitch-pad[2])];
+        }
+        const grip=anchor ? (1-weight)*(1-smooth(clamp((pad[1]+bodyLift-anchor.y)/.055))) : 0;
+        return [0,anchor ? grip*(anchor.y-bodyLift-pad[1]) : 0,
+          anchor ? grip*(anchor.z-distanceSinceSwitch-pad[2]) : 0];
+      });
+      const targets=offsets.map((o,i)=>o.map((v,j)=>v+padCentres[i][j]));
+      const resolveContacts=world=>{
+        resolveBody(world);
+        const yieldAt=(i,j)=>clamp(-Math.min(offsets[i][1],offsets[j][1]),0,.075);
+        absorb(world,yieldAt(1,3),yieldAt(0,2),0);
+        placePaws(world,offsets);
+      };
+      // Skin weights span the knee and ankle. Recheck the rendered sole
+      // after the first solve before applying the residual correction.
+      if(offsets.some(o=>Math.max(Math.abs(o[1]),Math.abs(o[2]))>.0005)){
+        rig.apply(live,articulate,0,resolveContacts);
+        probeFeet();
+        let residual=0;
+        offsets.forEach((o,i)=>{
+          for(let j=1;j<3;j++){
+            const error=targets[i][j]-padCentres[i][j];
+            residual=Math.max(residual,Math.abs(error));
+            o[j]+=error;
+          }
+        });
+        if(residual>.001){
+          rig.apply(live,articulate,0,resolveContacts);
+          probeFeet();
+        }
+      }
+    }
     poseDirty=false;
     meshDirty=true;
   }
@@ -264,16 +397,93 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     return cost;
   }
 
+  const movingBlendSeconds=.18;
+  const locomotionBlend=(from,to)=>aven && ((from==='Walk' && to==='Trot') || (from==='Trot' && to==='Walk')) ? .24 : movingBlendSeconds;
+  const forecastFrames=8, phaseCandidates=16;
+  const newPose=()=>rig.rest.map(v=>v.slice());
+  const forecastFrom=aven && Array.from({length:forecastFrames},newPose);
+  const forecastTo=aven && newPose(), forecastPose=aven && newPose();
+
+  // Score the actual skinned soles through the blend. Stance timing labels
+  // alone can't distinguish a planted paw from a folded paw skimming the ground.
+  function matchMeasured(sourceName, sourcePhase, targetName, speed, acceleration, reference, velocity, duration){
+    const source=rig.clips[sourceName], target=rig.clips[targetName];
+    const sourceStride=profile.clips[sourceName].stride, targetStride=profile.clips[targetName].stride;
+    const interval=duration/forecastFrames, topSpeed=profile.runSpeed??4.2;
+    const speedAt=time=>clamp(speed+acceleration*time,0,topSpeed);
+    const distances=new Float64Array(forecastFrames);
+    let travel=0;
+    for(let frame=0;frame<forecastFrames;frame++){
+      travel+=(speedAt(frame*interval)+speedAt((frame+1)*interval))*interval/2;
+      distances[frame]=travel;
+      rig.sample(forecastFrom[frame],source,rollPhase(sourcePhase,travel,sourceStride)*source.duration);
+    }
+    let best=sourcePhase, least=Infinity;
+    for(let i=0;i<phaseCandidates;i++){
+      const start=i/phaseCandidates;
+      const previousY=reference.map(p=>p[0]), previousZ=reference.map(p=>p[1]);
+      const priorVelocity=velocity.slice(), backwards=[0,0,0,0];
+      let cost=0, lift=bodyLift;
+      for(let frame=0;frame<forecastFrames;frame++){
+        const travel=distances[frame], fromPose=forecastFrom[frame];
+        rig.sample(forecastTo,target,rollPhase(start,travel,targetStride)*target.duration);
+        const weight=smooth((frame+1)/forecastFrames);
+        for(let joint=0;joint<forecastPose.length;joint++){
+          interpolate(forecastPose[joint],fromPose[joint],0,forecastTo[joint],0,3,weight,0);
+          interpolate(forecastPose[joint],fromPose[joint],3,forecastTo[joint],3,4,weight,3);
+        }
+        rig.apply(forecastPose,applySplay,0,resolveLegs);
+        probeFeet();
+        const lowest=Math.min(...padCentres.map(p=>p[1]));
+        lift=mix(lift,clamp(-lowest,-.12,.14),-Math.expm1(-19*interval));
+        lift=Math.max(lift,-lowest-.004);
+        for(let paw=0;paw<4;paw++){
+          const y=padCentres[paw][1]+lift, z=padCentres[paw][2]+travel;
+          const velocity=(z-previousZ[paw])/interval;
+          const support=clamp((.055-Math.min(y,previousY[paw]))/.040);
+          const slip=Math.max(0,Math.abs(velocity)-.25);
+          backwards[paw]+=support*Math.max(0,-velocity-.2)*interval;
+          cost+=support*slip**2*.015 + Math.min(100,(velocity-priorVelocity[paw])**2)*.003;
+          previousY[paw]=y;
+          previousZ[paw]=z;
+          priorVelocity[paw]=velocity;
+        }
+        // Backward movement of a supporting forepaw is particularly visible at the handoff.
+        const backwardCost=26*Math.max(...backwards)+7*backwards.reduce((sum,v)=>sum+v,0);
+        if(frame===forecastFrames-1){cost+=backwardCost;}
+        else if(cost+backwardCost>=least){cost=Infinity;break;}
+      }
+      if(cost<least){least=cost;best=start;}
+    }
+    return {phase:best,cost:least,duration};
+  }
+
   function advance(dt,distance,running,turning,jumpPhase,swimming,scrambling,stroke,grade=0,diagonal=0,settle=0,push=-1,ride=null,travelSpeed=Math.abs(distance)/dt){
     palette();
-    voice.advance(dt);
     const speed=Math.abs(distance)/dt;
+    const acceleration=priorDt>0 ? clamp((speed-Math.abs(priorDistance)/priorDt)/dt,-6,6) : 0;
+    if(aven){
+      for(let i=0;i<4;i++){
+        const depth=padCentres[i][2];
+        pawVelocity[i]=priorDt>0 ? (depth-priorPawDepth[i]+priorDistance)/priorDt : 0;
+        priorPawDepth[i]=depth;
+      }
+      priorDistance=distance;
+      priorDt=dt;
+    }
+    voice.advance(dt);
     const previousPace=pace;
+    if(aven){
+      if(headHorizon===null)headHorizon=rawHeadPitch;
+      headHorizon+=Math.atan2(Math.sin(rawHeadPitch-headHorizon),Math.cos(rawHeadPitch-headHorizon))*-Math.expm1(-1.5*dt);
+      gazeBlend=mix(gazeBlend,clamp(speed/.8),-Math.expm1(-5*dt));
+    }
     pace=mix(pace,walk?travelSpeed:speed,-Math.expm1(-12*dt));
     turn=mix(turn,turning,-Math.expm1(-10*dt));
     isSliding=!!ride?.active;
     submerged=!!ride?.water;
     grounded=jumpPhase<0 && !swimming;
+    jumpTravel=clamp((jumpPhase-.24)/.70);
     if(expressions)expressions.advance(dt,pace,turn,swimming,isSliding,grounded);
     if(absorb) {
       const acceleration=(pace-previousPace)/dt;
@@ -302,18 +512,40 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     if(swimming || isSliding)jump?.reset();
     const jumpPose=jump?.sample(grounded,(jumpPhase-.24)/.70);
     let next=isSliding?'Slide':swimming?'Swim':jumpPose||push>=0||jumpPhase>=0?'Leap':scrambling?'Scramble':gaitOnLand;
-    if(outgoing && fade<1 && travelGait(gait) && travelGait(next) && !ramp?.clip)next=gait;
+    if(travelGait(gait) && travelGait(next) && !ramp?.clip){
+      if(outgoing && fade<1)next=gait;
+      else if(aven){
+        const current=groundGaits.indexOf(gait), wanted=groundGaits.indexOf(next);
+        // A fast input or a long frame can cross two speed thresholds.
+        // Enter the adjacent gait so a paw cannot skip its next support beat.
+        next=groundGaits[current+clamp(wanted-current,-1,1)];
+      }
+    }
     const previousClip=active, previousPhase=phase, changedGait=next!==gait;
     const runningCatch=bracken && previousClip==='Running_Leap' && travelGait(next);
-    const base=next==='Slide'?'Idle':next==='Scramble'?'Walk':next;
+    const base=next==='Slide'?'Leap':next==='Scramble'?'Walk':next;
     const moveProfile=profile.clips[base];
     let joined=false;
     if(changedGait){
+      selectedBlend=0;
       if(runningCatch || (walk && travelGait(previousClip) && travelGait(next) && !ramp?.clip)){
         const poseCost=matchJoints.length ? candidate=>limbMismatch(rig.clips[next],candidate) : undefined;
         const source=profile.clips[runningCatch ? 'Leap' : previousClip];
         const phaseInSource=runningCatch ? mix(profile.crouch,1,phase) : phase;
-        phase=matchFootfalls(source,phaseInSource,moveProfile,poseCost);
+        if(aven && distance>0 && fade===1){
+          const feet=padCentres.map(p=>[p[1]+bodyLift,p[2]]);
+          const alreadyRunning=previousClip==='Walk' && next==='Trot' && speed>gaitSpeed.bound;
+          const duration=alreadyRunning ? .15 : locomotionBlend(previousClip,next);
+          let best=matchMeasured(previousClip,phaseInSource,next,speed,acceleration,feet,pawVelocity,duration);
+          if(duration>.18){
+            for(const option of [.16,.20]){
+              const alternate=matchMeasured(previousClip,phaseInSource,next,speed,acceleration,feet,pawVelocity,option);
+              if(alternate.cost<best.cost)best=alternate;
+            }
+          }
+          phase=best.phase;
+          selectedBlend=best.duration;
+        } else phase=matchFootfalls(source,phaseInSource,moveProfile,poseCost);
       } else if(!(travelGait(next) || next==='Scramble') || !(travelGait(gait) || gait==='Scramble'))phase=0;
       gait=next;
     }
@@ -327,7 +559,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       phase=0;
       joined=true;
     }
-    else if(gait==='Slide') phase=0;
+    else if(gait==='Slide') phase=profile.crouch;
     else if(gait==='Swim')phase=stroke;
     else if(gait==='Leap')phase=push>=0?mix(profile.crouch,profile.takeoff,smooth(push)):
       mix(profile.takeoff,profile.touchdown,clamp((jumpPhase-.24)/.70));
@@ -336,18 +568,32 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       const travel=walk ? distance : clamp(distance,-2.1*dt*moveProfile.stride,2.1*dt*moveProfile.stride);
       phase=rollPhase(phase,travel,moveProfile.stride);
     }
+    if(active!=='Gallop_Leap')launchSupport=null;
     if(active!==previousClip || changedGait){
       from.forEach((value,i)=>value.set(live[i]));
+      carried=aven && poseDt>0 && (next==='Leap' || previousClip==='Gallop_Leap' ||
+        previousClip==='Jump_Launch' || previousClip==='Jump_Launch_Far') && !joined;
+      elapsed=distanceSinceSwitch=0;
+      carryDt=poseDt;
+      if(carried)departure.forEach((v,i)=>v.set(previous[i]));
+      contacts=carried ? padCentres.map((p,i)=>p[1]+bodyLift<.028 && Math.abs(pawVelocity[i])<1.4 ?
+        {y:p[1]+bodyLift,z:p[2]} : null) : [];
       const runningLeap=bracken && active==='Running_Leap';
       outgoing=walk && !joined && fade>=1 && travelGait(previousClip) &&
         (travelGait(active) || active==='Idle' || active==='Walk_Stop' || runningLeap) ? {clip:previousClip,phase:previousPhase} : null;
       fade=joined?1:0;
     }
     if(outgoing)outgoing.phase=rollPhase(outgoing.phase,distance,profile.clips[outgoing.clip].stride);
-    const groundBlend=walk ? (gait==='Idle' ? .24 : .18) : .24;
+    const groundBlend=walk && gait!=='Idle' ? (outgoing && selectedBlend ? selectedBlend : movingBlendSeconds) : .24;
     const leapBlend=outgoing && bracken ? .15 : jump ? .08 : .13;
     const blendSeconds=gait==='Slide'?.29:gait==='Swim'?.47:gait==='Leap'?leapBlend:groundBlend;
-    fade=clamp(fade+dt/blendSeconds);
+    elapsed+=dt;
+    distanceSinceSwitch+=distance;
+    if(launchSupport && elapsed>=launchSupport[0].release+.05)launchSupport=null;
+    fade=clamp(fade+dt/(carried && active==='Gallop_Leap' ? .14 : blendSeconds));
+    if(fade===1)carried=false;
+    if(aven)previous.forEach((value,i)=>value.set(live[i]));
+    poseDt=dt;
     if(fade===1)outgoing=null;
     poseDirty=true;
     palette();
@@ -357,7 +603,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       walkRamp || outgoing || jumpPose || (phase+moveProfile.phase[i])%1<moveProfile.duty[i] || gait==='Slide');
     const sole=bearings.length?Math.min(...bearings.map(p=>p[1])):0;
     const skimmingSink=.045+.020*Math.sin(flexCycle*4*Math.PI);
-    const support=isSliding ? (submerged?-skimmingSink:0)-sole :
+    const support=isSliding ? (-skim*skimmingSink)-sole :
       grounded?clamp(-sole,-.12,.14)-(absorb?0:.035*settle):0;
     bodyLift=mix(bodyLift,support,-Math.expm1(-(grounded||isSliding?19:10)*dt));
     if(jump && grounded && !isSliding && (!bracken || gait==='Leap')){
@@ -422,6 +668,6 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     swimPitch:.032,waterline,contactScale,emote:action=>voice.trigger(action),advance,draw,contactSurfaces,waterContacts,
     jump, walk, walkSpeed, runSpeed:profile.runSpeed,
     toggleTail:aven?expressions.toggle:undefined,
-    beginJump:jump?()=>jump.begin(gait==='Bound',phase):undefined,
+    beginJump:jump?beginJump:undefined,
     dispose:rig.dispose,get gait(){return gait;},get clip(){return active;}};
 }

@@ -1,4 +1,4 @@
-// Seconds in the staged GLB, measured from the Rig 2 contact markers.
+// Fallback for older staged profiles that don't carry their spring markers.
 const launches = {
   Jump_Launch: { takeoff: .182, land: .572, heightRatio: 1 },
   Jump_Launch_Far: { takeoff: .21, land: .66, heightRatio: .50/.38 },
@@ -9,10 +9,10 @@ export const avenClips = ['Walk_Start','Walk_Stop',
   'Jump_Start','Jump_Hold',...Object.keys(launches)];
 export const brackenClips = ['Jump_Start','Jump_Hold','Jump_Launch','Running_Leap'];
 
-export function avenJump(clips) {
-  // Join the current gallop stride close to the two-hind push.
-  return authoredJump(clips, launches, 'Gallop_Leap', phase=>.55+Math.min(.19,phase*clips.Bound.duration),
-    'Jump_Launch_Far', launches.Jump_Launch_Far.heightRatio);
+export function avenJump(clips, timings=launches) {
+  // Enter before the forepaw brace, even when the current stride is late.
+  return authoredJump(clips, timings, 'Gallop_Leap', phase=>.55+.04*phase,
+    'Jump_Launch_Far', timings.Jump_Launch_Far.heightRatio);
 }
 
 export function brackenJump(clips, {takeoff,land,chargedHeight}) {

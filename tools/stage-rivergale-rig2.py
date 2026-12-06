@@ -30,8 +30,10 @@ from tempfile import TemporaryDirectory
 from aven_foreleg import apply_foreleg, stabilize_shoulders
 from aven_paws import align_outer_toes, shape_paws
 from aven_spine import apply_spine
-from aven_stride import STRIDES, retarget
+from aven_stride import STRIDES, retarget, join_running_leap
 from tarnid_glb import Glb
+from aven_run import RUN, bake_running_soles
+from aven_jump import JUMPS, bake_jump_springs
 
 repo = Path(__file__).resolve().parents[1]
 build = repo / 'integrations/tarn/rivergale/rig2/Build/RivergaleRig2.glb'
@@ -240,7 +242,7 @@ def profile(rig, old):
     # Gait tables mirror gaits_anim.py (period, stride, duty fore/hind, offsets).
     walk = (.79, .62, .64, {'LH': 0, 'LF': .25, 'RH': .5, 'RF': .75})
     trot = (1.16, .50, .48, {'LH': 0, 'RF': .015, 'RH': .5, 'LF': .515})
-    gallop = (1.67, .30, .30, {'LH': 0, 'RH': .12, 'LF': .42, 'RF': .54})
+    gallop = (1.67, .30, .30, {'LH': 0, 'RH': .12, 'LF': .42, 'RF': .62})
     clips = dict(old['clips'])
 
     def gait(name, table):
@@ -250,6 +252,8 @@ def profile(rig, old):
     gait('Walk', walk)
     gait('Trot', trot)
     gait('Bound', gallop)
+    for name, (contacts,duty,_) in RUN.items():
+        clips[name].update(phase=[stance(value) for value in contacts],duty=list(duty))
     clips['Idle'] = {'stride': 0.0, 'duration': duration(rig, 'Idle'), 'duty': [1.0]*4, 'phase': [0.0]*4}
     # Jump (published as Leap), 1.3 s: fore paws leave at .39 s and land at .91 s,
     # hinds leave at .52 s and land at 1.04 s; the crouch bottoms out at .26.
@@ -272,6 +276,7 @@ def profile(rig, old):
             # The baked clips already carry their own spine, neck and chest
             # cadence, so the controller's per-step sway would double it.
             'sway': 0,
+            'launches': JUMPS,
             'clips': clips}
 
 
@@ -296,6 +301,9 @@ with TemporaryDirectory(dir=out) as tmp:
     shape_paws(packed)
     stabilize_shoulders(packed)
     retarget(packed, apply_spine, apply_foreleg)
+    bake_running_soles(packed,probes,profiles['Rivergale']['clips'])
+    bake_jump_springs(packed,probes)
+    join_running_leap(packed)
     final = Path(tmp) / 'aven.glb'
     packed.write(final)
     final.replace(out / 'Rivergale.glb')

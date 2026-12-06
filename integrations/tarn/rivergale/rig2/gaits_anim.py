@@ -13,11 +13,11 @@ class Gait:
     def __init__(s,name,period,stride,duty_f,duty_h,phases,lift_f,lift_h,fold_f,fold_h,**body):
         s.__dict__.update(locals()); s.body=body
 WALK=Gait('Walk',1.45,.79,.62,.64,{'hind_l':0.,'fore_l':.25,'hind_r':.5,'fore_r':.75},.115,.085,68,28,
-          bob=.010,roll=2.2,yaw=3.,spine_yaw=2.6,spine_pitch=0.,head_bob=.012,tail=6.)
+          bob=.010,roll=2.2,yaw=3.,spine_yaw=2.6,spine_pitch=0.,head_bob=.012,tail=6.,neck=1.)
 TROT=Gait('Trot',.84,1.16,.50,.48,{'hind_l':0.,'fore_r':.015,'hind_r':.5,'fore_l':.515},.13,.11,75,34,
-          bob=.022,roll=1.4,yaw=1.6,spine_yaw=1.4,spine_pitch=1.5,head_bob=.010,tail=8.)
+          bob=.022,roll=2.0,yaw=2.5,spine_yaw=2.0,spine_pitch=3.,head_bob=.010,tail=8.,neck=1.5)
 GALLOP=Gait('Gallop',.55,1.67,.30,.30,{'hind_l':0.,'hind_r':.12,'fore_l':.42,'fore_r':.54},.15,.15,88,45,
-          bob=.05,roll=1.2,yaw=1.0,spine_yaw=1.,spine_pitch=11.,head_bob=.02,tail=14.)
+          bob=.05,roll=1.6,yaw=1.6,spine_yaw=1.6,spine_pitch=16.,head_bob=.02,tail=14.,neck=2.1)
 
 LEAP_OFF={}
 def paw(rig,limb,s,p,g,scale=1.):
@@ -96,11 +96,11 @@ def pose(rig,g,t,scale=1.):
         support=(loads['fore_l']+loads['fore_r']+loads['hind_l']+loads['hind_r'])
         pb_loc=(0,0,b['bob']*(1-min(1.,support))-.02)
         # front rises while the hinds drive, drops onto the leading forelimb
-        pitch=4.*(loads['hind_l']+loads['hind_r'])-4.*(loads['fore_l']+loads['fore_r'])
+        pitch=6.*(loads['hind_l']+loads['hind_r'])-6.*(loads['fore_l']+loads['fore_r'])
         set_rot(rig,'pelvis',P*flex+pitch)
         for n,k in (('spine_01',.3),('spine_02',-.5),('spine_03',-.5),('spine_04',-.3)):
             set_rot(rig,n,k*P*flex,0,b['spine_yaw']*math.sin(c-.4))
-        neck_pitch=-pitch*.8+3*flex
+        neck_pitch=-pitch*.7+6*flex
     else:
         bob=-b['bob']*(loads['fore_l']+loads['fore_r']+loads['hind_l']+loads['hind_r'])/2+b['bob']
         pb_loc=(0,0,bob-b['bob']*.6)
@@ -128,10 +128,12 @@ def pose(rig,g,t,scale=1.):
     # stabilised against the trunk pitch; a slow look drift (whole-cycle harmonics, so it still loops)
     hb=b['head_bob']; nod=hit('fore_l',.06,.06)+hit('fore_r',.06,.06)
     look=2.4*math.sin(c-.7)+1.1*math.sin(3*c+.4)
-    set_rot(rig,'neck_01',neck_pitch-3*math.sin(2*c-.6)+2.2*nod,.8*math.sin(c-.4),-1.2*math.sin(c-.5)+.3*look)
-    set_rot(rig,'neck_02',-1.5*math.sin(2*c-.9)-1.0*nod,.6*math.sin(c-.7),-.8*math.sin(c-.8)+.3*look)
-    set_rot(rig,'neck_03',-neck_pitch*.6+1.5*math.sin(2*c-1.2)-.8*nod,0,.6*math.sin(c-1.1)+.2*look)
-    set_rot(rig,'head',-neck_pitch*.5+2.*math.sin(2*c-1.5)-.6*nod,-1.2*math.sin(c-1.0),1.*math.sin(c-1.3)+.4*look)
+    # range of motion through the neck grows with the gait (body['neck'])
+    k=b.get('neck',1.)*getattr(g,'neck_gain',1.)
+    set_rot(rig,'neck_01',neck_pitch-3*k*math.sin(2*c-.6)+2.2*nod,.8*k*math.sin(c-.4),-1.2*k*math.sin(c-.5)+.3*look)
+    set_rot(rig,'neck_02',-1.5*k*math.sin(2*c-.9)-1.0*nod,.6*k*math.sin(c-.7),-.8*k*math.sin(c-.8)+.3*look)
+    set_rot(rig,'neck_03',-neck_pitch*.6+1.5*k*math.sin(2*c-1.2)-.8*nod,0,.6*k*math.sin(c-1.1)+.2*look)
+    set_rot(rig,'head',-neck_pitch*.5+2.*k*math.sin(2*c-1.5)-.6*nod,-1.2*k*math.sin(c-1.0),1.*k*math.sin(c-1.3)+.4*look)
     set_rot(rig,'jaw',1.2*(1+math.sin(2*c-2.2))*getattr(g,'pant',1. if g.name=='Walk' else 1.8))   # breathing with the stride
     for s,sx in (('l',1),('r',-1)):
         # ears swivel independently and flop back a little on each landing

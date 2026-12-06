@@ -22,11 +22,48 @@ function reaim(matrix,from,to,fraction=1) {
   }
 }
 
-export function loadFlex(node, aven=false) {
-  const hips=node('Pelvis'), chest=node('Chest');
+function legChains(node, aven) {
   const chains=aven ? [['thigh','calf','foot','toes','hock','toejoint'],['upperarm','lowerarm','hand','fingers','wrist','knuckle']] :
     [['Thigh','Shin','Hock','HindPaw'],['UpperFore','LowerFore','Carpus','ForePaw']];
-  const legs=(aven?['l','r']:['L','R']).flatMap(side=>chains.map(names=>names.map(name=>node(name+'_'+side))));
+  return (aven?['l','r']:['L','R']).flatMap(side=>chains.map(names=>names.map(name=>node(name+'_'+side))));
+}
+
+function aimLeg(world,[upper,lower,ankle,...digits],oldU,oldL,desired) {
+  const u=world[upper], l=world[lower], foot=world[ankle], oldA=point(foot);
+  const oldUpper=sub(oldL,oldU), oldLower=sub(oldA,oldL);
+  const a=Math.hypot(...oldUpper), b=Math.hypot(...oldLower);
+  const hip=point(u), direction=sub(desired,hip), axis=unit(direction);
+  const reach=Math.max(Math.abs(a-b)+.0002,Math.min(a+b-.0002,Math.hypot(...direction)));
+  const along=(a*a-b*b+reach*reach)/(2*reach), radius=Math.sqrt(Math.max(0,a*a-along*along));
+  const aim=sub(oldL,hip), projection=dot(aim,axis);
+  const pole=unit(aim.map((x,j)=>x-axis[j]*projection));
+  const knee=hip.map((x,j)=>x+axis[j]*along+radius*pole[j]);
+  const goal=hip.map((x,j)=>x+axis[j]*reach);
+  reaim(u,oldUpper,sub(knee,hip));
+  reaim(l,oldLower,sub(goal,knee));
+  if(digits.length>1)reaim(world[digits[1]],oldLower,sub(goal,knee),.5);
+  for(let j=0;j<3;j++){
+    l[12+j]=knee[j];
+    foot[12+j]=goal[j];
+    for(const joint of digits)world[joint][12+j]+=goal[j]-oldA[j];
+  }
+}
+
+export function loadPawPlacement(node) {
+  const legs=legChains(node,true);
+  return (world,offsets)=>{
+    legs.forEach((leg,i)=>{
+      const offset=offsets[i];
+      if(Math.hypot(...offset)<.0001)return;
+      const desired=point(world[leg[2]]).map((v,j)=>v+offset[j]);
+      aimLeg(world,leg,point(world[leg[0]]),point(world[leg[1]]),desired);
+    });
+  };
+}
+
+export function loadFlex(node, aven=false) {
+  const hips=node('Pelvis'), chest=node('Chest');
+  const legs=legChains(node,aven);
   const anchored=new Set(legs.flatMap(leg=>leg.slice(2)));
   const lock=new Set([node('Root'),node('Bracken'),...anchored]);
 
@@ -39,30 +76,6 @@ export function loadFlex(node, aven=false) {
       const reach=Math.max(0,Math.min(1,(m[14]-back)/Math.max(.23,front-back)));
       m[13]-=rear+(fore-rear)*reach+bank*m[12];
     }
-    legs.forEach(([upper,lower,ankle,paw,ankleHelper,pawHelper],i)=>{
-      const u=world[upper], l=world[lower], foot=world[ankle];
-      const [oldU,oldL]=start[i], oldA=point(foot);
-      const oldUpper=sub(oldL,oldU), oldLower=sub(oldA,oldL);
-      const a=Math.hypot(...oldUpper), b=Math.hypot(...oldLower);
-      const hip=point(u), direction=sub(oldA,hip), axis=unit(direction);
-      const reach=Math.max(Math.abs(a-b)+.0002,Math.min(a+b-.0002,Math.hypot(...direction)));
-      const along=(a*a-b*b+reach*reach)/(2*reach), radius=Math.sqrt(Math.max(0,a*a-along*along));
-      const aim=sub(oldL,hip), projection=dot(aim,axis);
-      const pole=unit(aim.map((x,j)=>x-axis[j]*projection));
-      const knee=hip.map((x,j)=>x+axis[j]*along+radius*pole[j]);
-      const goal=hip.map((x,j)=>x+axis[j]*reach);
-      reaim(u,oldUpper,sub(knee,hip));
-      reaim(l,oldLower,sub(goal,knee));
-      if(ankleHelper!==undefined)reaim(world[ankleHelper],oldLower,sub(goal,knee),.5);
-      for(let j=0;j<3;j++){
-        l[12+j]=knee[j];
-        foot[12+j]=goal[j];
-        world[paw][12+j]+=goal[j]-oldA[j];
-        if(ankleHelper!==undefined){
-          world[ankleHelper][12+j]+=goal[j]-oldA[j];
-          world[pawHelper][12+j]+=goal[j]-oldA[j];
-        }
-      }
-    });
+    legs.forEach((leg,i)=>aimLeg(world,leg,...start[i],point(world[leg[2]])));
   };
 }

@@ -35,7 +35,7 @@ def apply_spine(clip, phase, rotations, names, rest_rotations, authored_world):
     bend = gain * limit * np.tanh((.70 * neck + .65 * pitch('spine_04')) / limit)
     lumbar = relative_rotation('spine_01')
     twist = np.arctan2(-lumbar[:, 0, 1], lumbar[:, 1, 1])
-    side = gain * np.radians(1.5) * np.tanh(twist / np.radians(1.5))
+    side = gain * np.radians(2.1) * np.tanh(twist / np.radians(1.5))
     reach = limit * np.tanh(neck / limit)
     follow = limit * np.tanh((.65 * neck + upper_neck) / limit)
 

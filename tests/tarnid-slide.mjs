@@ -9,18 +9,19 @@ function fixture(fps=60,vz=-4.2){
   }) };
 }
 
-test('a moving Tarnid can slide on the flat and downhill, and uphill or a walk cannot start it',()=>{
+test('surf starts from rest facing the animal and carries a carve across the shoreline',()=>{
   for(const fps of [24,30,60,120]){
-    const flat=fixture(fps);
-    flat.step();
-    assert(flat.controller.ride.active && flat.controller.ride.speed>4.5);
-    const down=fixture(fps);
-    down.step({slopeZ:.18});
-    assert(down.controller.ride.speed>flat.controller.ride.speed);
-    const up=fixture(fps);up.step({slopeZ:-.045});
-    assert(!up.controller.ride.active);
-    const walk=fixture(fps,-1.9);walk.step();
-    assert(!walk.controller.ride.active);
+    const surf=fixture(fps,0);
+    surf.step({yaw:Math.PI/2,forward:0});
+    assert(surf.controller.ride.active && surf.player.vx>0);
+    for(let i=0;i<fps*3;i++)surf.step({forward:0,runSpeed:3.6});
+    const cruise=surf.controller.ride.speed;
+    assert(Math.abs(cruise-3.6*1.16)<.001);
+    for(let i=0;i<fps;i++)surf.step({forward:0,depth:.5*i/fps,steer:.65,runSpeed:3.6});
+    assert(surf.controller.ride.water && surf.player.vz>cruise*.7);
+    assert(Math.abs(surf.controller.ride.speed-cruise)<.001);
+    surf.step({depth:.04});
+    assert(surf.controller.ride.active && !surf.controller.ride.water);
   }
 });
 
