@@ -52,7 +52,8 @@ export function createPawTracks(gl, program, heightAt) {
       if(vHeight<uClip) discard;
       vec2 p=vPad; float d;
       if(vToes<-.5){
-        d=oval(p,vec2(.76,.95));
+        float grain=sin(dot(vXZ,vec2(41.,23.)))+.5*sin(dot(vXZ,vec2(-57.,31.)));
+        d=oval(p,vec2(.76,.95))+.078*grain;
       }else if(vToes<.5){
         // Hoof wall enclosing a triangular frog.
         float wall=oval(p,vec2(.76,.90));
@@ -89,7 +90,7 @@ export function createPawTracks(gl, program, heightAt) {
       float light=dot(normalize(vec3(-slope.x,1.,-slope.y)),uSunDir)-uSunDir.y;
       float relief=clamp(light,-.32,.30)*.80*(1.-smoothstep(.30,.9,fwidth(d)));
       if(bowl+lip<.006) discard;
-      float tint=.13*vPress*bowl-relief;
+      float tint=vToes<-.5 ? .047*vPress*bowl-.039*vPress*lip-.66*relief : .13*vPress*bowl-relief;
       o=vec4(vec3(max(-tint,0.)),max(tint,0.));
     }`;
   const shader = program(vertex,fragment);

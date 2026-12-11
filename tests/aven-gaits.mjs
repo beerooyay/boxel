@@ -339,13 +339,30 @@ test('the inner forearm follows the leg clear of the pale chest fur',async t=>{
   const [position,,weights,joints]=buffers;
   const ribs=rig.boneNames.map(name=>name.startsWith('spine_'));
   const samples=[0,0];
-  for(let i=0;i<position.length/3;i++){
-    const x=position[3*i], y=position[3*i+1], z=position[3*i+2];
-    if(y<.37 || y>.43 || z<.23 || z>.42 || Math.abs(x)<.026 || Math.abs(x)>.14)continue;
-    let chestShare=0;
-    for(let j=4*i;j<4*i+4;j++)if(ribs[joints[j]])chestShare+=weights[j];
-    assert.ok(chestShare<.05,'the free inner forearm is tethered to the ribcage');
+  const chestShare=i=>{
+    let share=0;
+    for(let j=4*i;j<4*i+4;j++)if(ribs[joints[j]])share+=weights[j];
+    return share;
+  };
+  function inspect(x,y,z,share){
+    if(y<.37 || y>.43 || z<.23 || z>.42 || Math.abs(x)<.026 || Math.abs(x)>.14)return;
+    assert.ok(share<.05,'the free inner forearm is tethered to the ribcage');
     samples[Number(x>0)]++;
+  }
+  for(let i=0;i<position.length/3;i++)inspect(position[3*i],position[3*i+1],position[3*i+2],chestShare(i));
+  // The lighter Aven mesh has fewer vertices in the inner elbow. Check the
+  // interpolated skin inside each triangle as well as its three corners.
+  const indices=buffers.at(-1);
+  for(let i=0;i<indices.length;i+=3){
+    const a=indices[i],b=indices[i+1],c=indices[i+2];
+    if(Math.min(position[3*a+1],position[3*b+1],position[3*c+1])>.43 ||
+       Math.max(position[3*a+1],position[3*b+1],position[3*c+1])<.37)continue;
+    const sum=j=>position[3*a+j]+position[3*b+j]+position[3*c+j];
+    const share=chestShare(a)+chestShare(b)+chestShare(c);
+    for(const vertex of [a,b,c]){
+      const axis=j=>(sum(j)+3*position[3*vertex+j])/6;
+      inspect(axis(0),axis(1),axis(2),(share+3*chestShare(vertex))/6);
+    }
   }
   assert.ok(samples.every(count=>count>100),'both elbows were sampled');
 });

@@ -53,21 +53,25 @@ export function tarnidExpressions(aven, node, tilt) {
   const fan=aven ? [root,...branches.flatMap(branch=>branch.chain)] : [];
   let time=aven ? .72 : 2.6, stride=0, alert=0, running=0, fold=0, steer=0, tucked=false;
 
+  let surfBank=0, tailBank=0;
+
   function advance(dt, speed, turn, swim, slide, grounded) {
     time+=dt;
     const fast=swim ? 0 : ease(clamp((speed-1.70)/1.42));
     running=approach(running,fast,3.1,dt);
     fold=approach(fold,tucked?1:.90*running,3.0,dt);
     steer=approach(steer,turn,5,dt);
-    alert=approach(alert,grounded&&!swim?1:0,5,dt);
+    surfBank=approach(surfBank,slide ? turn : 0,6,dt);
+    tailBank=approach(tailBank,surfBank,3,dt);
+    alert=approach(alert,slide ? .68 : grounded&&!swim ? 1 : 0,5,dt);
     stride=approach(stride,swim?0:clamp(speed/2.9),3.8,dt);
-    if(slide)alert=approach(alert,.36,10,dt);
+
   }
 
   function pose(index,m) {
     const roam=(1-.58*stride)*alert;
     if(index===neck){
-      tilt(m,2,0,roam*.023*Math.sin(1.37*time-.36));
+      tilt(m,2,0,roam*.023*Math.sin(1.37*time-.36)+.065*surfBank);
       tilt(m,1,2,roam*.016*Math.sin(2.13*time-.5));
     }
     if(index===head){
@@ -78,7 +82,7 @@ export function tarnidExpressions(aven, node, tilt) {
     if(ear){
       const flick=Math.max(0,Math.cos(time*(ear===1?1.19:1.32)+ear*.83))**10;
       tilt(m,2,0,ear*alert*(.030*Math.sin(2.06*time+ear*.85)+.12*flick));
-      tilt(m,1,2,-.055*running+ear*roam*.024*Math.sin(2.93*time));
+      tilt(m,1,2,-.055*running-.065*ear*surfBank+ear*roam*.024*Math.sin(2.93*time));
     }
     const section=tail.get(index);
     if(!section)return;
@@ -114,7 +118,7 @@ export function tarnidExpressions(aven, node, tilt) {
       const origin=xyz(world[chain[0]]), tip=world[chain.at(-1)];
       const heading=Math.atan2(sign*(tip[12]-origin[0]),origin[2]-tip[14]);
       const yaw=Math.min(upper ? .34 : .46,Math.max(0,heading-.17));
-      rotateBranch(world,chain,origin,[0,1,0],sign*gather*yaw);
+      rotateBranch(world,chain,origin,[0,1,0],sign*gather*yaw+.11*tailBank*gather);
     }
   }
   return {advance,pose,resolve,toggle:()=>tucked=!tucked};

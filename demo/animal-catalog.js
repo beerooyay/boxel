@@ -4,7 +4,7 @@ export const playableAnimals = tarnids;
 export const primaryAnimal = tarnids[0];
 
 const previousNames = {
-  Aven:['Rivergale'], Basko:['Pandan'], Lirren:['Pikelark'], Sivik:['Flicker'],
+  Aven:['Rivergale','Aven1','Aven 1','Aven2'], Basko:['Pandan'], Lirren:['Pikelark'], Sivik:['Flicker'],
   Rime:['Snowcap'], Orrum:['Tumbra'], Selka:['Ajax','Reedwake']
 };
 

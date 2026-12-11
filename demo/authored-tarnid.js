@@ -1,3 +1,4 @@
+import { pivotSteps, movingTurnSteps } from './aven-pivot.js';
 import { interpolate, loadAnimal } from './animal-rig.js';
 import { rigURL } from './tarnids.js';
 import { avenClips, avenJump, brackenClips, brackenJump } from './aven-motion.js';
@@ -61,7 +62,7 @@ const octahedron=[0,2,3, 0,3,4, 0,4,5, 0,5,2, 1,3,2, 1,4,3, 1,5,4, 1,2,5];
 export async function loadAuthoredTarnid(gl, shader, species, seed){
   const [profile, padBytes] = await Promise.all([
     loadProfile(species.rigId),
-    fetch(rigURL(species.rigId+'.pads')).then(r=>{
+    fetch(rigURL((species.modelId ?? species.rigId)+'.pads')).then(r=>{
       if(!r.ok) throw Error('Could not load Tarnid paw probes');
       return r.arrayBuffer();
     })
@@ -84,6 +85,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const bones=rig.world, root=node('Root')>=0?node('Root'):node('Pelvis');
   const pelvis=node('Pelvis'), chest=node('Chest'), head=node('Head'), neck=node('Neck');
   const spine=['Spine','spine_01','spine_02','spine_03'].map(node).filter(i=>i>=0);
+  const upperNeck=node('neck_02');
   const scapula=[node('Scapula_L'),node('Scapula_R')];
   // The scanned plume fan lies almost entirely across the rump. Sweep its
   // branches aft at their sockets. The six animated joints still shape each plume.
@@ -126,8 +128,10 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const absorb=(bracken || aven) && loadFlex(node,aven);
   const expressions=(bracken || aven) && tarnidExpressions(aven,node,tilt);
   const jump=rig.clips.Jump_Start && (bracken ? brackenJump(rig.clips,bracken) : avenJump(rig.clips,profile.launches));
+  const bodyScale=aven ? .90 : species.rigId==='Bracken' ? 1.50 : 1;
   const walkSpeed=profile.walkSpeed;
-  const walk=walkSpeed && groundTravel(walkSpeed,profile.clips.Walk.stride,!!rig.clips.Walk_Start);
+  const runSpeed=aven ? 4.45 : profile.runSpeed;
+  const walk=walkSpeed && groundTravel(walkSpeed,bodyScale*profile.clips.Walk.stride,!!rig.clips.Walk_Start,aven ? 8 : 0);
   // Bracken's diagonal and rotary gaits can have the same loaded foot but
   // opposite knee folds. Score the limb pose as well as its contact clock.
   const matchJoints=bracken ? ['L','R'].flatMap(side=>
@@ -152,8 +156,9 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     silhouette.width=Math.max(silhouette.width,Math.abs(transform[12])+.10);
   }
   const contactScale=Math.max(1,eyeHeight/1.02,silhouette.front/.95,silhouette.rear/1.14,silhouette.width/.45);
-  const waterline={centre:(bones[chest][14]+bones[pelvis][14])*.5,halfLength:.53*shoulderHeight,
-    halfWidth:.32*shoulderHeight,draft};
+  for(const extent of Object.keys(silhouette))silhouette[extent]*=bodyScale;
+  const waterline={centre:(bones[chest][14]+bones[pelvis][14])*.5*bodyScale,halfLength:.53*shoulderHeight*bodyScale,
+    halfWidth:.32*shoulderHeight*bodyScale,draft:draft*bodyScale};
   for(let i=0;i<4;i++) radius[i]=clamp(.108*shoulderHeight,.044,.113)*(i%2?.99:1.06);
   const supports=[
     [pelvis,chest,.27,0],[chest,neck,.24,0],[neck,head,.19,0]
@@ -188,7 +193,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   let outgoing=null, selectedBlend=0;
   let stepAmount=0, bodyLift=0, isSliding=false, submerged=false, grounded=true;
   let jumpTravel=0;
-  let foreLoad=0, rearLoad=0, sideLoad=0, slipLoad=0;
+  let foreLoad=0, rearLoad=0, sideLoad=0, slipLoad=0, surfPosture=0;
   const priorPawDepth=new Float64Array(4), pawVelocity=new Float64Array(4);
   let priorDistance=0, priorDt=0;
   let rawHeadPitch=0, headHorizon=null, gazeBlend=0;
@@ -198,25 +203,44 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     expressions.resolve(world);
   });
   let poseDirty=true, meshDirty=true;
-  function probeFeet(){
+  const surfFeet=aven && ['l','r'].flatMap(side=>[
+    ['toes','toejoint'],['hand','wrist','fingers','knuckle']
+  ].map(names=>({joints:names.map(name=>node(name+'_'+side)),roll:0,pitch:0,y:0})));
+  function probeFeet(measureSurf=false){
     for(let i=0;i<4;i++){
-      let x=0,z=0;
+      let x=0,z=0,sumY=0,xx=0,zz=0,xz=0,xy=0,zy=0;
       for(let j=0;j<pads[i].length;j++){
-        let y=0;
+        let vx=0,y=0,vz=0;
         for(const [joint,px,py,pz,w] of pads[i][j]){
           const m=rig.skinMatrices[joint];
-          x+=w*(m[0]*px+m[4]*py+m[8]*pz+m[12]);
+          vx+=w*(m[0]*px+m[4]*py+m[8]*pz+m[12]);
           y+=w*(m[1]*px+m[5]*py+m[9]*pz+m[13]-floor);
-          z+=w*(m[2]*px+m[6]*py+m[10]*pz+m[14]);
+          vz+=w*(m[2]*px+m[6]*py+m[10]*pz+m[14]);
+        }
+        x+=vx; z+=vz;
+        if(measureSurf){
+          sumY+=y; xx+=vx*vx; zz+=vz*vz; xz+=vx*vz; xy+=vx*y; zy+=vz*y;
         }
         padHeights[i][j]=y;
       }
       padHeights[i].sort();
       const n=pads[i].length;
       const pad=padCentres[i];
+      if(measureSurf){
+        // Fit the loaded sole to the support plane in body coordinates.
+        xx-=x*x/n; zz-=z*z/n; xz-=x*z/n; xy-=x*sumY/n; zy-=z*sumY/n;
+        const det=xx*zz-xz*xz, foot=surfFeet[i];
+        foot.roll=det>1e-10 ? clamp(-Math.atan((xy*zz-zy*xz)/det),-.45,.45) : 0;
+        foot.pitch=det>1e-10 ? clamp(Math.atan((zy*xx-xy*xz)/det),-.45,.45) : 0;
+        foot.y=sumY/n+floor;
+      }
       pad[0]=x/n; pad[1]=padHeights[i][Math.floor(.17*n)]; pad[2]=z/n;
     }
   }
+  probeFeet();
+  const pivot=aven && pivotSteps(padCentres.map(p=>p.slice()),bodyScale);
+  const stepThroughTurn=aven && movingTurnSteps(bodyScale);
+  let pivotTargets=null, movingTurnFrame=null, movingTurnDt=0;
   // Keep the two last displayed poses, including interrupted blends. Velocity
   // is measured per joint, so a swinging hock can carry on while the hips settle.
   const previous=aven && live.map(joint=>joint.slice());
@@ -226,6 +250,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   let poseDt=0, elapsed=0, carryDt=0, carried=false, distanceSinceSwitch=0;
   let contacts=[];
   let launchSupport=null;
+  let gazeTurn=0, shoulderTurn=0, hipLag=0;
   const applySplay=(i,world)=>{
     const angle=splay.get(i);
     if(angle!==undefined)tilt(world[i],0,1,angle);
@@ -240,7 +265,8 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     return padCentres.map(p=>[p[1]-low,p[2]]);
   }
   function beginJump(){
-    if(aven && gait==='Bound' && !jump.pending && priorDt>0){
+    const inStride=gait==='Bound' || (aven && travelGait(gait) && pace>gaitSpeed.trot);
+    if(aven && inStride && !jump.pending && priorDt>0){
       const start=padCentres.map(p=>[p[1]+bodyLift,p[2]]);
       jump.begin(true,phase);
       const entry=jump.sample(true,0).time;
@@ -259,7 +285,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
           release:hind ? takeoff-entry : span+.026};
       });
       poseDirty=true;
-    }else jump.begin(gait==='Bound',phase);
+    }else jump.begin(inStride,phase);
   }
   function palette(){
     if(!poseDirty) return;
@@ -304,16 +330,29 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     const articulate=(i,world)=>{
       const m=world[i];
       applySplay(i,world);
+      if(aven){
+        // Local +X points left. In a right turn the hips trail toward +X
+        // while the shoulders and gaze lead toward -X. Each child inherits
+        // its parent’s yaw, so distribute only the difference down the chain.
+        if(i===pelvis)tilt(m,2,0,hipLag);
+        if(spine.includes(i))tilt(m,2,0,(-shoulderTurn-hipLag)/spine.length);
+        if(i===neck || i===upperNeck){
+          tilt(m,2,0,-.40*(gazeTurn-shoulderTurn));
+          tilt(m,1,2,surfPosture*(i===neck ? .19 : .08));
+        }
+        if(i===head)tilt(m,1,2,-.10*surfPosture);
+        if(i===head)tilt(m,2,0,-.20*(gazeTurn-shoulderTurn));
+      }
       if(i===pelvis){tilt(m,0,1,rearRoll);tilt(m,1,2,.025*skim*swell);}
       if(spine.includes(i)) {
-        tilt(m,2,0,(.052*step*wave+.075*turn+.13*curve)*axial/spine.length);
+        tilt(m,2,0,(.052*step*wave+(aven ? 0 : .075*turn+.13*curve))*axial/spine.length);
         tilt(m,1,2,(.030*step*lag-.041*load)*axial/spine.length);
       }
-      if(i===chest){tilt(m,0,1,frontRoll);tilt(m,2,0,-.051*axial*turn);}
+      if(i===chest){tilt(m,0,1,frontRoll);tilt(m,2,0,aven ? 0 : -.051*axial*turn);}
       if(i===neck){
         tilt(m,0,1,-.44*frontRoll);
         tilt(m,1,2,.047*step*lag+.063*load+voice.nod);
-        tilt(m,2,0,.22*curve);
+        tilt(m,2,0,(aven ? 0 : .22*curve)+.065*lean);
       }
       if(load>.001 && braceJoints.has(i)){
         const leg=braceJoints.get(i);
@@ -339,7 +378,60 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       if(tail.includes(i))tilt(m,2,0,(-.065*turn+voice.voice.swing*voice.wagWeight*Math.sin(voice.wagPhase))/Math.sqrt(tail.length));
     };
     rig.apply(live,articulate,0,resolveBody);
-    probeFeet();
+    const onStride=aven && grounded && travelGait(active) && !outgoing;
+    const onPads=aven && (isSliding || onStride);
+    probeFeet(onPads);
+    if(onPads){
+      const gaitProfile=profile.clips[active];
+      const supportHeight=Math.min(...padCentres.map(p=>p[1]));
+      const corrections=surfFeet.map((foot,i)=>{
+        let weight=smooth(fade);
+        if(onStride){
+          const stance=((phase+gaitProfile.phase[i])%1)/gaitProfile.duty[i];
+          const gap=padCentres[i][1]+bodyLift;
+          weight*=smooth(clamp(stance/.15))*(1-smooth(clamp((stance-.68)/.25)))
+            *(1-smooth(clamp((gap-.024)/.035)));
+        }
+        const [x,,z]=padCentres[i], pivot=bones[foot.joints[0]];
+        const rear=i%2===0, side=i<2?1:-1;
+        // Keep the pads near their support plane. Small, offset fore/aft
+        // corrections are taken up by each knee and hock independently.
+        const wobble=2*Math.PI*flexCycle+i*1.81;
+        const sway=surfPosture*weight;
+        const lateral=sway*(side*(rear ? .014 : .009)+.014*Math.sin(wobble));
+        const reach=sway*((rear ? -.064 : .009)+.021*Math.sin(wobble-.72));
+        const give=isSliding ? sway*(.009+.009*Math.sin(wobble+.48+side*lean)) : 0;
+        const rise=clamp(supportHeight-padCentres[i][1],-.055,0)*weight;
+        const roll=foot.roll*weight,pitch=foot.pitch*weight;
+        const cr=Math.cos(roll),sr=Math.sin(roll),cp=Math.cos(pitch),sp=Math.sin(pitch);
+        const rotate=(dx,dy,dz)=>{
+          const raised=dx*sr+dy*cr;
+          return [dx*cr-dy*sr,raised*cp-dz*sp,raised*sp+dz*cp];
+        };
+        const dx=pivot[12]-x,dy=pivot[13]-foot.y,dz=pivot[14]-z;
+        const [rx,ry,rz]=rotate(dx,dy,dz);
+        return {rotate,roll,pitch,weight,give,offset:[rx-dx+lateral,ry-dy+rise+give,rz-dz+reach]};
+      });
+      // Move the ankle through the hinge solve first to keep the shin attached.
+      placePaws(bones,corrections.map(c=>c.offset));
+      surfFeet.forEach((foot,i)=>{
+        const {rotate,roll,pitch}=corrections[i],pivot=bones[foot.joints[0]];
+        const x=pivot[12],y=pivot[13],z=pivot[14];
+        for(const joint of foot.joints){
+          const m=bones[joint], [dx,dy,dz]=rotate(m[12]-x,m[13]-y,m[14]-z);
+          tilt(m,0,1,roll); tilt(m,1,2,pitch);
+          m[12]=x+dx; m[13]=y+dy; m[14]=z+dz;
+        }
+      });
+      rig.updateSkin();
+      probeFeet();
+      const residual=padCentres.map((p,i)=>[0,clamp(supportHeight+corrections[i].give-p[1],-.045,.025)*corrections[i].weight,0]);
+      if(residual.some(o=>Math.abs(o[1])>.002)){
+        placePaws(bones,residual);
+        rig.updateSkin();
+        probeFeet();
+      }
+    }
     if((launchSupport && active==='Gallop_Leap') || (carried && contacts.length)){
       const offsets=padCentres.map((pad,i)=>{
         const anchor=contacts[i];
@@ -381,6 +473,31 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         }
       }
     }
+    const movingTargets=stepThroughTurn && movingTurnDt && stepThroughTurn(movingTurnDt,movingTurnFrame,padCentres,bodyLift);
+    movingTurnDt=0;
+    const turnTargets=pivotTargets || movingTargets;
+    if(turnTargets){
+      const targets=turnTargets.map((p,i)=>{
+        const pad=padCentres[i];
+        if(!p)return Array.from(pad);
+        const w=p.weight;
+        const angle=clamp(p.twist,-.9,.9)*w;
+        const foot=surfFeet[i], joints=foot.joints;
+        const c=Math.cos(angle),s=Math.sin(angle);
+        for(const j of joints){
+          const m=bones[j],dx=m[12]-pad[0],dz=m[14]-pad[2];
+          tilt(m,2,0,angle);
+          m[12]=pad[0]+c*dx+s*dz;m[14]=pad[2]+c*dz-s*dx;
+        }
+        return [mix(pad[0],p.x,w),mix(pad[1],p.lift-bodyLift,w),mix(pad[2],p.z,w)];
+      });
+      for(let pass=0;pass<2;pass++){
+        const offsets=targets.map((p,i)=>p.map((v,j)=>v-padCentres[i][j]));
+        placePaws(bones,offsets);
+        rig.updateSkin();
+        probeFeet();
+      }
+    }
     poseDirty=false;
     meshDirty=true;
   }
@@ -409,7 +526,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   function matchMeasured(sourceName, sourcePhase, targetName, speed, acceleration, reference, velocity, duration){
     const source=rig.clips[sourceName], target=rig.clips[targetName];
     const sourceStride=profile.clips[sourceName].stride, targetStride=profile.clips[targetName].stride;
-    const interval=duration/forecastFrames, topSpeed=profile.runSpeed??4.2;
+    const interval=duration/forecastFrames, topSpeed=(runSpeed??4.2)/bodyScale;
     const speedAt=time=>clamp(speed+acceleration*time,0,topSpeed);
     const distances=new Float64Array(forecastFrames);
     let travel=0;
@@ -458,8 +575,9 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     return {phase:best,cost:least,duration};
   }
 
-  function advance(dt,distance,running,turning,jumpPhase,swimming,scrambling,stroke,grade=0,diagonal=0,settle=0,push=-1,ride=null,travelSpeed=Math.abs(distance)/dt){
+  function advance(dt,distance,running,turning,jumpPhase,swimming,scrambling,stroke,grade=0,diagonal=0,settle=0,push=-1,ride=null,travelSpeed=Math.abs(distance)/dt,groundFrame=null){
     palette();
+    distance/=bodyScale; // The contact solver and clip stride lengths use rig metres.
     const speed=Math.abs(distance)/dt;
     const acceleration=priorDt>0 ? clamp((speed-Math.abs(priorDistance)/priorDt)/dt,-6,6) : 0;
     if(aven){
@@ -484,22 +602,32 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     submerged=!!ride?.water;
     grounded=jumpPhase<0 && !swimming;
     jumpTravel=clamp((jumpPhase-.24)/.70);
-    if(expressions)expressions.advance(dt,pace,turn,swimming,isSliding,grounded);
+    if(aven){
+      const steering=grounded && !isSliding && !scrambling ? turning : 0;
+      gazeTurn=mix(gazeTurn,1.13*steering,-Math.expm1(-20*dt));
+      shoulderTurn=mix(shoulderTurn,.46*steering,-Math.expm1(-11*dt));
+      hipLag=mix(hipLag,.54*steering,-Math.expm1(-8*dt));
+    }
+    if(expressions)expressions.advance(dt,pace,isSliding ? ride.lean : aven ? -turn : turn,swimming,isSliding,grounded);
     if(absorb) {
       const acceleration=(pace-previousPace)/dt;
       const braking=grounded && !isSliding ? clamp(-acceleration/5.5) : 0;
       const driving=grounded && !isSliding ? clamp(acceleration/7.6) : 0;
       const corner=grounded ? turn*clamp(pace/1.6) : 0;
       const response=-Math.expm1(-17*dt);
-      slipLoad=mix(slipLoad,isSliding?mix(.57,1,ride.dig):0,-Math.expm1(-11*dt));
+      slipLoad=mix(slipLoad,isSliding?mix(.69,1,ride.dig):0,-Math.expm1(-11*dt));
       const scale=aven ? .86 : 1;
-      foreLoad=mix(foreLoad,scale*(.057*settle+.028*braking+.020*Math.abs(corner)+.035*slipLoad),response);
-      rearLoad=mix(rearLoad,scale*(.036*settle+.030*driving+.012*braking+.047*slipLoad),response);
-      sideLoad=mix(sideLoad,-.055*corner,response);
+      const wave=2*Math.PI*flexCycle;
+      const foreRide=(aven ? .070 : .046)+.019*Math.sin(wave)+.019*Math.abs(lean)+.013*clamp(-grade,-1,1);
+      const rearRide=(aven ? .055 : .061)+.024*Math.sin(wave-.8)+.024*Math.abs(lean)+.014*clamp(grade,-1,1);
+      foreLoad=mix(foreLoad,scale*(.057*settle+.028*braking+.020*Math.abs(corner)+foreRide*slipLoad),response);
+      rearLoad=mix(rearLoad,scale*(.036*settle+.030*driving+.012*braking+rearRide*slipLoad),response);
+      sideLoad=mix(sideLoad,-.055*corner+(.075*slipLoad*lean),response);
     }
     lean=mix(lean,isSliding?ride.lean:0,-Math.expm1(-7*dt));
     skim=mix(skim,submerged?clamp(ride.speed/2.4):0,-Math.expm1(-7*dt));
     load=mix(load,isSliding?mix(.61,1.0,ride.dig):0,-Math.expm1(-9*dt));
+    surfPosture=mix(surfPosture,isSliding ? 1 : 0,-Math.expm1(-8*dt));
     flexCycle=(flexCycle+dt*(.7+.65*skim))%1;
     stepAmount=mix(stepAmount,grounded&&!isSliding?clamp(speed/1.6):0,-Math.expm1(-8*dt));
     const ramp=walk?.ramp;
@@ -521,6 +649,10 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         next=groundGaits[current+clamp(wanted-current,-1,1)];
       }
     }
+    pivotTargets=pivot && pivot(dt,groundFrame,padCentres,grounded && !isSliding && !scrambling && !jumpPose && push<0);
+    movingTurnFrame=aven && groundFrame && !pivotTargets && grounded && !isSliding && !scrambling &&
+      push<0 && travelSpeed>.45 && travelGait(next) ? groundFrame : null;
+    movingTurnDt=dt;
     const previousClip=active, previousPhase=phase, changedGait=next!==gait;
     const runningCatch=bracken && previousClip==='Running_Leap' && travelGait(next);
     const base=next==='Slide'?'Leap':next==='Scramble'?'Walk':next;
@@ -534,11 +666,11 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         const phaseInSource=runningCatch ? mix(profile.crouch,1,phase) : phase;
         if(aven && distance>0 && fade===1){
           const feet=padCentres.map(p=>[p[1]+bodyLift,p[2]]);
-          const alreadyRunning=previousClip==='Walk' && next==='Trot' && speed>gaitSpeed.bound;
-          const duration=alreadyRunning ? .15 : locomotionBlend(previousClip,next);
+          const alreadyRunning=previousClip==='Walk' && next==='Trot' && travelSpeed>gaitSpeed.bound;
+          const duration=bodyScale*(alreadyRunning ? .15 : locomotionBlend(previousClip,next));
           let best=matchMeasured(previousClip,phaseInSource,next,speed,acceleration,feet,pawVelocity,duration);
           if(duration>.18){
-            for(const option of [.16,.20]){
+            for(const option of [.16*bodyScale,.20*bodyScale]){
               const alternate=matchMeasured(previousClip,phaseInSource,next,speed,acceleration,feet,pawVelocity,option);
               if(alternate.cost<best.cost)best=alternate;
             }
@@ -638,14 +770,15 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   }
   function draw(origin,basis,wet,target){
     palette();
-    const offset=bodyLift-floor;
-    rig.draw([origin[0]+basis[3]*offset,origin[1]+basis[4]*offset,origin[2]+basis[5]*offset],basis,1,wet,target);
+    const offset=(bodyLift-floor)*bodyScale;
+    rig.draw([origin[0]+basis[3]*offset,origin[1]+basis[4]*offset,origin[2]+basis[5]*offset],basis,bodyScale,wet,target);
   }
   function sampleGroundShadow(x,y,z,basis){
     palette();
     let left=Infinity,right=-Infinity,aft=Infinity,front=-Infinity;
     for(let i=0;i<4;i++){
-      const [px,py,pz]=padCentres[i], vertical=py+bodyLift, r=radius[i], j=4*i;
+      const pad=padCentres[i],px=pad[0]*bodyScale,pz=pad[2]*bodyScale;
+      const vertical=(pad[1]+bodyLift)*bodyScale,r=radius[i]*bodyScale,j=4*i;
       worldPads.paws[j]=x+basis[0]*px+basis[3]*vertical+basis[6]*pz;
       worldPads.paws[j+1]=z+basis[2]*px+basis[5]*vertical+basis[8]*pz;
       worldPads.paws[j+2]=y+basis[1]*px+basis[4]*vertical+basis[7]*pz;
@@ -656,17 +789,17 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     const cx=(left+right)/2,cz=(aft+front)/2;
     worldPads.x=x+basis[0]*cx+basis[6]*cz;
     worldPads.z=z+basis[2]*cx+basis[8]*cz;
-    worldPads.length=(front-aft)/2+.20*shoulderHeight;
-    worldPads.width=(right-left)/2+.23*shoulderHeight;
+    worldPads.length=(front-aft)/2+.20*shoulderHeight*bodyScale;
+    worldPads.width=(right-left)/2+.23*shoulderHeight*bodyScale;
     return worldPads;
   }
   function waterContacts(origin,basis,height,slopeX,slopeZ,bounds){
     contactSurfaces();
-    sampleWaterline(wetEdges,contactScale,origin,basis,height,slopeX,slopeZ,bounds);
+    sampleWaterline(wetEdges,contactScale*bodyScale,origin,basis,height,slopeX,slopeZ,bounds);
   }
-  return {shader,species,seed,eyeHeight,shoulderHeight,silhouette,sampleGroundShadow,draft,
-    swimPitch:.032,waterline,contactScale,emote:action=>voice.trigger(action),advance,draw,contactSurfaces,waterContacts,
-    jump, walk, walkSpeed, runSpeed:profile.runSpeed,
+  return {shader,species,seed,bodyScale,eyeHeight:eyeHeight*bodyScale,shoulderHeight:shoulderHeight*bodyScale,silhouette,sampleGroundShadow,draft:draft*bodyScale,
+    swimPitch:.032,waterline,contactScale:contactScale*bodyScale,emote:action=>voice.trigger(action),advance,draw,contactSurfaces,waterContacts,
+    jump, walk, walkSpeed, runSpeed,
     toggleTail:aven?expressions.toggle:undefined,
     beginJump:jump?beginJump:undefined,
     dispose:rig.dispose,get gait(){return gait;},get clip(){return active;}};

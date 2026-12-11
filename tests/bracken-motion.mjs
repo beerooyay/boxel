@@ -24,7 +24,7 @@ function soleHeights(animal) {
 test('Bracken matches the longer walk and sprint to his speed and folds through braking',async t=>{
   const a=await bracken(t);
   for(const [speed,stride,gait] of [[a.walkSpeed,.82,'Walk'],[a.runSpeed,1.54,'Bound']]){
-    const frames=120,step=stride/(frames*speed),dx=speed*step;
+    const frames=120,step=stride*a.bodyScale/(frames*speed),dx=speed*step;
     for(let i=0;i<240;i++) a.advance(step,dx,gait==='Bound',0,-1,false,false,0);
     const stable=[0,0,0,0], longest=[0,0,0,0];
     let old;
@@ -48,7 +48,7 @@ test('Bracken matches the longer walk and sprint to his speed and folds through 
   for(let i=0;i<100;i++) {
     speed=a.walk.speed(dt,0,true,speed);
     a.advance(dt,speed*dt,false,0,-1,false,false,0);
-    assert.ok(Math.max(...soleHeights(a))<.34,'a braking paw should stay near its normal swing arc');
+    assert.ok(Math.max(...soleHeights(a))<.34*a.bodyScale,'a braking paw should stay near its normal swing arc');
   }
   assert.equal(a.clip,'Idle');
 });

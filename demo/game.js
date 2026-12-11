@@ -4181,7 +4181,7 @@ function savePreference(key, value) {
 }
 let fox, thirdPerson = readPreference('camera') !== 'first', selection = 0;
 const slide=tarnidSlide();
-let touchSlide=false, swimFromSlide=0;
+let touchSlide=false, swimFromSlide=0, surfCamera=0;
 const skidSites=Array.from({length:4},()=>({x:0,z:0,active:false}));
 const chase = { height: player.y, arm: 3.55, bankTilt: 0 };
 const contactGrid = TEST ? null : contactVolume();
@@ -4272,7 +4272,7 @@ function climbingSupport(x, z, terrain = H(x,z)) {
 
 function updateFox(dt, ground, distance, alongBody, running) {
   const ease = -Math.expm1(-15*dt);
-  const x = player.x, z = player.z, size = Math.sqrt(fox?.contactScale ?? 1);
+  const x = player.x, z = player.z, size = Math.sqrt((fox?.contactScale ?? 1)*(fox?.bodyScale ?? 1));
   const f = Math.sin(foxPose.yaw), g = -Math.cos(foxPose.yaw);
   const span = 0.44 * size, width = 0.20 * size;
   // Sample the paws' reach, including the lip before the body reaches a stone.
@@ -4295,7 +4295,7 @@ function updateFox(dt, ground, distance, alongBody, running) {
   foxPose.landingTime += dt;
   const settle = player.grounded ? foxPose.impact * sm(0,0.055,foxPose.landingTime) * (1-sm(0.055,0.23,foxPose.landingTime)) : 0;
   const rideHeight=slide.ride.active?Math.max(0,player.y-ground):0;
-  const padClearance = fox?.jump && !player.swimming && !slide.ride.active ? 0 : .02;
+  const padClearance = fox?.jump && !player.swimming && (!slide.ride.active || fox.species.rigId==='Rivergale') ? 0 : .02;
   const sole = ground + rideHeight + Math.min(0.10*size,Math.max(-0.05,0.225*(front+rear-2*ground))) + padClearance;
   foxPose.height = player.grounded ? Math.max(ground - 0.05, foxPose.height + (sole-foxPose.height)*ease) : player.y + padClearance;
   if (flying && fox?.jump) {
@@ -4309,7 +4309,7 @@ function updateFox(dt, ground, distance, alongBody, running) {
   const phase = player.grounded || player.swimming ? -1 : Math.min(0.94, 0.24 + 0.70*player.flight/(player.flightDuration ?? jumpDuration));
   const grade = player.grounded ? Math.max(-1, Math.min(1, (front-rear)/(2*span))) * sm(0.1,0.6,distance/dt) : 0;
   const travelSpeed = flying ? Math.hypot(player.vx,player.vz) : distance/dt;
-  fox?.advance(dt,stride,running && (!!fox?.jump || distance/dt>2),foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride,travelSpeed);
+  fox?.advance(dt,stride,running && (!!fox?.jump || distance/dt>2),foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride,travelSpeed,fox.species.id==='Aven' ? {x,z,yaw:foxPose.yaw} : null);
 }
 
 const CHASE_FOV = 1.04;
@@ -4398,8 +4398,8 @@ async function chooseAnimal(species, seed=individualSeed(species,readPreference)
     const previous = fox;
     fox = next;
     const portrait = document.getElementById('morphPortrait');
-    portrait.src = new URL('./portraits/' + species.id.toLowerCase() + '.webp', import.meta.url);
-    portrait.alt = species.label + ' in the Tarn class codex';
+    portrait.src = new URL('./portraits/' + (species.id==='Aven' ? 'aven-b' : species.id.toLowerCase()) + '.webp', import.meta.url);
+    portrait.alt = species.id==='Aven' ? 'Aven in the valley' : species.label + ' in the Tarn class codex';
     portrait.hidden = false;
     document.getElementById('morphAffinity').textContent = species.affinity;
     slide.reset(); swimFromSlide=0;
@@ -4506,7 +4506,7 @@ function traceSkid(paws,dt){
     const connect=spot.active&&distance<.21;
     const px=connect?(x+spot.x)/2:x, pz=connect?(z+spot.z)/2:z;
     const yaw=connect?Math.atan2(x-spot.x,spot.z-z):foxPose.yaw;
-    pawTracks.add(px,pz,yaw,width*1.20,-1,loaded*(.83+.32*dig),'skid',0,Math.max(width*1.1,distance*.85));
+    pawTracks.add(px,pz,yaw,width*(1.52+.22*Math.abs(slide.ride.lean)+.18*dig),-1,loaded*(.83+.32*dig),'skid',0,Math.max(width*1.32,distance*.90));
     spot.x=x;spot.z=z;spot.active=true;
   }
 }
@@ -4546,14 +4546,17 @@ function stepPlayer(dt) {
   if(slideExit==='bound')requestJump(player,.48);
   if(slideExit==='swim')swimFromSlide=0.90;
   const usingSlide=ride.active||wasSliding;
+  const speedEffect=ride.active ? sm(0,1.392*(fox.runSpeed ?? 4.2),ride.speed) : 0;
+  surfCamera+=(speedEffect-surfCamera)*-Math.expm1(-4*dt);
   if(usingSlide){
     const delta=Math.atan2(Math.sin(slide.yaw-foxPose.yaw),Math.cos(slide.yaw-foxPose.yaw));
     foxPose.turn=delta*-Math.expm1(-8*dt);foxPose.yaw+=foxPose.turn;
     foxPose.bend=ride.lean*.24;foxPose.backing=false;foxPose.reverseYaw=null;
   }
-  let speedLimit = usingSlide ? 0 : steerFox(foxPose,mx,mz,moveYaw,run,dt,!player.grounded&&!player.swimming);
+  let speedLimit = usingSlide ? 0 : steerFox(foxPose,mx,mz,moveYaw,run,dt,!player.grounded&&!player.swimming,fox?.species.id==='Aven');
   if (!run && fox?.walkSpeed && !player.swimming) speedLimit *= fox.walkSpeed/1.9;
   if (run && fox?.runSpeed && !player.swimming) speedLimit *= fox.runSpeed/4.2;
+  const wasStarting=fox?.walk?.ramp.clip==='Walk_Start';
   if (fox?.walk) {
     const eligible=thirdPerson && player.grounded && !player.swimming && !usingSlide && !player.scrambling && !fox.jump?.pending;
     speedLimit=fox.walk.speed(dt,speedLimit,eligible,Math.hypot(player.vx,player.vz),len>.05);
@@ -4572,7 +4575,8 @@ function stepPlayer(dt) {
     const [cx,cz]=riverCurrent(player.x,player.z,level,[0,0]);
     vx+=.34*cx; vz+=.34*cz;
   }
-  const rate = swimFromSlide>0?1.9:player.swimming ? 3.5 : !player.grounded ? 2.4 : len > 0.05 ? 10 : 17;
+  const firstStep=thirdPerson && fox?.species.id==='Aven' && (wasStarting || fox.walk.ramp.clip==='Walk_Start') && len>.05;
+  const rate = swimFromSlide>0?1.9:player.swimming ? 3.5 : !player.grounded ? 2.4 : firstStep ? 38 : len > 0.05 ? 10 : 17;
   const blend = usingSlide?0:-Math.expm1(-rate * dt);
   const dx = usingSlide?player.vx*dt:vx * dt + (player.vx - vx) * blend / rate;
   const dz = usingSlide?player.vz*dt:vz * dt + (player.vz - vz) * blend / rate;
@@ -4671,7 +4675,8 @@ function toggleAvenTail() {
 }
 
 function jump() {
-  if (!started || menu.open || capture?.viewing || player.swimming || slide.ride.active) return;
+  if (!started || menu.open || capture?.viewing || player.swimming || slide.ride.water) return;
+  if (slide.ride.active && player.grounded) slide.reset();
   if (player.grounded) {
     if (fox?.beginJump) fox.beginJump();
     else if (pushTime === 0) pushTime = pushDuration;
@@ -5150,7 +5155,7 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   const outWidth = output?.width ?? outputWidth, outHeight = output?.height ?? outputHeight;
   if (canvas.width !== outWidth) canvas.width = outWidth;
   if (canvas.height !== outHeight) canvas.height = outHeight;
-  const fov = started && thirdPerson && fox && !camOverride && !GRASS_LAB ? CHASE_FOV : 1.15;
+  const fov = started && thirdPerson && fox && !camOverride && !GRASS_LAB ? CHASE_FOV+.065*surfCamera : 1.15;
   const aspect = w / h, tanY = Math.tan(fov / 2), tanX = tanY * aspect;
   const cam = camOverride || playerCamera(dt);
   const avatar = Boolean(fox && (thirdPerson || labView) && !camOverride && started && chase.arm > 0.7);
@@ -5785,8 +5790,10 @@ function scripted(m, frames = 900, view = 'shore') {
   const picker = document.getElementById('animalChoice');
   for (const species of playableAnimals) picker.add(new Option(species.label, species.id));
   document.getElementById('playerSettings').hidden = TEST;
-  const saved = playableById(qs.get('animal')) ?? playableById(readPreference('animal')) ?? primaryAnimal;
+  const requested = playableById(qs.get('animal'));
+  const saved = requested ?? playableById(readPreference('animal')) ?? primaryAnimal;
   const avatarReady = TEST ? null : chooseAnimal(saved,undefined,false).then(async () => {
+    if (!fox && requested) throw Error('Could not load the selected animal (' + requested.label + '). Reload to try again.');
     if (!fox && saved !== primaryAnimal) await chooseAnimal(primaryAnimal,undefined,false);
     const fallback = playableById('Lirren');
     if (!fox && saved !== fallback) await chooseAnimal(fallback,undefined,false);

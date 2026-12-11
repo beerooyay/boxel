@@ -23,12 +23,13 @@ export function matchFootfalls(from, phase, to, poseCost = () => 0) {
   return best;
 }
 
-export function groundTravel(walkSpeed, stride, authoredSteps) {
+export function groundTravel(walkSpeed, stride, authoredSteps, startAcceleration=0) {
   const ramp = {clip:'', phase:0};
+  let brakingStart = false;
   let driven = false, value = 0, rampSpeed = 0, active = false;
 
   function reset() {
-    driven = active = false;
+    driven = active = brakingStart = false;
     value = rampSpeed = ramp.phase = 0;
     ramp.clip = '';
   }
@@ -46,20 +47,45 @@ export function groundTravel(walkSpeed, stride, authoredSteps) {
       if(moving && !driven && (ramp.clip==='Walk_Stop' || (target>.09 && actual<.16))) {
         ramp.phase = ramp.clip ? 1-ramp.phase : 0;
         if(!ramp.clip) rampSpeed = Math.min(target,walkSpeed);
+        brakingStart = false;
         ramp.clip = 'Walk_Start';
       } else if(!moving && ramp.clip!=='Walk_Stop' && (ramp.clip || (actual>.09 && actual<=walkSpeed+.13))) {
+        brakingStart = startAcceleration>0 && ramp.clip==='Walk_Start';
         ramp.phase = ramp.clip ? 1-ramp.phase : 0;
         if(!ramp.clip) rampSpeed = Math.min(walkSpeed,Math.max(.18,value,actual));
         ramp.clip = 'Walk_Stop';
       }
     }
     driven = moving && (driven || target>.09 || !!ramp.clip);
+    // Steering discounts the target while the body lines up. Refresh it
+    // throughout the opening step so a low initial speed cannot linger.
+    if(ramp.clip==='Walk_Start')rampSpeed=clamp(target,0,walkSpeed);
+    if(startAcceleration && ramp.clip==='Walk_Start') {
+      // Drive the authored pose by the distance of the first step. Its
+      // integrated velocity curve runs from zero to half a stride.
+      const next=value+clamp(rampSpeed-value,-startAcceleration*dt,startAcceleration*dt);
+      const travel=t=>t**4*(2.5+t*(-3+t));
+      const end=travel(ramp.phase)+next*dt/stride;
+      value=next;
+      if(end>=.5){ ramp.phase=1; ramp.clip=''; }
+      else {
+        let lo=ramp.phase,hi=1;
+        for(let i=0;i<18;i++){
+          const mid=(lo+hi)*.5;
+          if(travel(mid)<end)lo=mid;else hi=mid;
+        }
+        ramp.phase=(lo+hi)*.5;
+      }
+      return value;
+    }
     if(ramp.clip) {
       // Each authored ramp transports half a walk stride. Use its displacement
       // clock even on a sprint request, then continue through the running gaits.
-      ramp.phase = Math.min(1, ramp.phase + dt*Math.max(.65,rampSpeed/stride));
+      const starting=ramp.clip==='Walk_Start', previous=ramp.phase;
+      ramp.phase = Math.min(1, previous + dt*Math.max(.65,rampSpeed/stride));
       const t=ramp.phase, ease=t*t*t*(10+t*(-15+6*t));
-      value = rampSpeed*(ramp.clip==='Walk_Start' ? ease : 1-ease);
+      const goal = rampSpeed*(starting ? ease : 1-ease);
+      value = brakingStart ? Math.min(value,Math.max(goal,value-startAcceleration*dt)) : goal;
       if(t===1) ramp.clip='';
     } else {
       const change=(target-value)*-Math.expm1(-13*dt);

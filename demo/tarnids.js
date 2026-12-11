@@ -23,10 +23,13 @@ export function rigURL(file) {
   if (revision) url.searchParams.set('v', revision);
   return url;
 }
-export const tarnids = families.map(([id,rigId,affinity,scale,build,coat,bib,lumen,form,tails,parts]) => ({
-  id,label:id,rigId,affinity,scale,build,coat,bib,lumen,form,tails,parts,tarnid:true,authored:Boolean(rigId),
-  url:rigId ? rigURL(rigId + '.glb') : new URL('./fox.glb', import.meta.url)
-}));
+export const tarnids = families.map(([id,rigId,affinity,scale,build,coat,bib,lumen,form,tails,parts]) => {
+  const modelId=id==='Aven' ? 'Aven1' : rigId;
+  return {
+    id,label:id,rigId,affinity,scale,build,coat,bib,lumen,form,tails,parts,tarnid:true,authored:Boolean(rigId),
+    modelId,url:modelId ? rigURL(modelId+'.glb') : new URL('./fox.glb', import.meta.url)
+  };
+});
 function linear(hex) {
   return hex.match(/../g).map(pair=>((parseInt(pair,16)/255+.055)/1.055)**2.4);
 }

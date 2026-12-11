@@ -33,7 +33,7 @@ export function tarnidSlide(){
     }
     ride.dig=smooth(brace/.25);
     ride.lean+=(steer*(1-ride.dig)-ride.lean)*-Math.expm1(-10*dt);
-    if(held)ride.speed+=(1.16*runSpeed-ride.speed)*-Math.expm1(-4.5*dt);
+    if(held)ride.speed+=(1.392*runSpeed-ride.speed)*-Math.expm1(-4.5*dt);
     else ride.speed=Math.max(0,ride.speed-(wantsBound?5:15)*dt);
     const r=ride.lean*dt*2.05, c=Math.cos(r), s=Math.sin(r);
     const nextX=dx*c-dz*s;

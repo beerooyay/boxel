@@ -34,7 +34,7 @@ export function followFlightHeight(previous, y, vy, dt) {
   return previous + (target - previous) * -Math.expm1(-22 * dt);
 }
 
-export function steerFox(pose, mx, forward, cameraYaw, sprint, dt, airborne) {
+export function steerFox(pose, mx, forward, cameraYaw, sprint, dt, airborne, steppingPivot=false) {
   const strength = Math.min(1, Math.hypot(mx, forward));
   const reverse = forward < -0.24 && -forward > Math.abs(mx)*0.9;
   pose.backing = reverse && !sprint;
@@ -48,7 +48,10 @@ export function steerFox(pose, mx, forward, cameraYaw, sprint, dt, airborne) {
   const error = strength > 0.04 ? Math.atan2(Math.sin(desired-pose.yaw), Math.cos(desired-pose.yaw)) : 0;
   // Bleed speed in a tight switchback. The paws can step through the turn
   // while the hindquarters catch up and the chest starts the new heading.
-  const rate = airborne ? 1.7 : pose.backing ? 2.4 : sprint ? 4.6 : 5.6;
+  const freeRate=sprint ? 4.6 : 5.6;
+  const edge=Math.min(1,Math.max(0,(Math.abs(error)-.22)/.62));
+  const groundRate=steppingPivot ? freeRate+(2.65-freeRate)*edge*edge*(3-2*edge) : freeRate;
+  const rate=airborne ? 1.7 : pose.backing ? 2.4 : groundRate;
   const turn = Math.max(-rate*dt, Math.min(rate*dt, error * -Math.expm1(-10*dt)));
   pose.yaw += turn;
   pose.turn = turn;

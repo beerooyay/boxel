@@ -534,6 +534,9 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
       if (adjustBone) adjustBone(index, world);
     }
     if(resolvePose)resolvePose(world);
+    updateSkin(lift);
+  }
+  function updateSkin(lift=0) {
     for (let i = 0; i < bones.length; i++) {
       const bone = bones[i], m = skinMatrices[i];
       if (bone.inverse) multiply(m, world[bone.index], bone.inverse);
@@ -576,7 +579,7 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
     gl.bindVertexArray(vao);
     gl.drawElements(gl.TRIANGLES, count, indexType, 0);
   }
-  return { rest, clips, sample, apply, draw, dispose, skinMatrices, surfaces, world, jawHinge,
+  return { rest, clips, sample, apply, updateSkin, draw, dispose, skinMatrices, surfaces, world, jawHinge,
     boneNames: bones.map(bone => model.nodes[bone.index].name),
     nodeIndex: name => model.nodes.findIndex(n => n.name === name) };
 }
