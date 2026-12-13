@@ -49,8 +49,8 @@ function aimLeg(world,[upper,lower,ankle,...digits],oldU,oldL,desired) {
   }
 }
 
-export function loadPawPlacement(node) {
-  const legs=legChains(node,true);
+export function loadPawPlacement(node,aven=true) {
+  const legs=legChains(node,aven);
   return (world,offsets)=>{
     legs.forEach((leg,i)=>{
       const offset=offsets[i];

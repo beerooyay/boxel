@@ -22,7 +22,7 @@ export class BrushField {
     this.dirty = true;
   }
 
-  advance(x, y, z, dt) {
+  advance(x, y, z, dt, yaw=0, halfLength=0, radius=.69) {
     if (this.last && Math.hypot(x - this.last.x, z - this.last.z) > 2) this.reset();
     const last = this.last ??= { x, y, z };
     const dx = x - last.x, dz = z - last.z, distance = Math.hypot(dx, dz);
@@ -31,23 +31,30 @@ export class BrushField {
     while (this.carry + 1e-9 >= STEP) {
       this.carry = Math.max(0, this.carry - STEP);
       const u = Math.min(1, Math.max(0, 1 - this.carry / dt));
-      this.step(last.x + dx * u, last.y + (y - last.y) * u, last.z + dz * u, dx * weight, dz * weight);
+      this.step(last.x + dx * u, last.y + (y - last.y) * u, last.z + dz * u, dx * weight, dz * weight, yaw, halfLength, radius);
     }
     last.x = x; last.y = y; last.z = z;
   }
 
-  step(x, y, z, pushX, pushZ) {
-    const radius = 0.69, cx = Math.floor(x * PER_METRE), cz = Math.floor(z * PER_METRE);
-    for (let iz = cz - 3; iz <= cz + 3; iz++) for (let ix = cx - 3; ix <= cx + 3; ix++) {
+  step(x, y, z, pushX, pushZ, yaw=0, halfLength=0, radius=.69) {
+    // Sweep a capsule from shoulders to hips. As the animal turns the
+    // vegetation springs back independently on either side of the body.
+    const fx=Math.sin(yaw),fz=-Math.cos(yaw);
+    const along=(dx,dz)=>Math.min(halfLength,Math.max(-halfLength,dx*fx+dz*fz));
+    const nx=Math.ceil((radius+halfLength*Math.abs(fx))*PER_METRE);
+    const nz=Math.ceil((radius+halfLength*Math.abs(fz))*PER_METRE);
+    const cx = Math.floor(x * PER_METRE), cz = Math.floor(z * PER_METRE);
+    for (let iz = cz - nz; iz <= cz + nz; iz++) for (let ix = cx - nx; ix <= cx + nx; ix++) {
       const wx = (ix + 0.5) / PER_METRE, wz = (iz + 0.5) / PER_METRE;
-      if ((wx - x) ** 2 + (wz - z) ** 2 >= radius * radius) continue;
+      const u=along(wx-x,wz-z);
+      if ((wx-x-u*fx)**2+(wz-z-u*fz)**2>=radius*radius) continue;
       const key = (iz & (SIZE - 1)) * SIZE + (ix & (SIZE - 1)), old = this.cells.get(key);
       if (!old || old.x !== wx || old.z !== wz) {
         this.cells.set(key, { x: wx, z: wz, y, bx: 0, bz: 0, vx: 0, vz: 0, press: 0 });
       }
     }
     for (const [key, c] of this.cells) {
-      const dx = c.x - x, dz = c.z - z, d = Math.hypot(dx, dz);
+      const u=along(c.x-x,c.z-z), dx=c.x-x-u*fx, dz=c.z-z-u*fz, d=Math.sqrt(dx*dx+dz*dz);
       const f = Math.max(0, 1 - d / radius), pressure = f * f * (3 - 2 * f);
       const stiffness = pressure > 0 ? 245 : 72, damping = pressure > 0 ? 21 : 10;
       const radial = 0.93 / Math.max(0.17, d);
@@ -57,7 +64,7 @@ export class BrushField {
       c.press += (pressure - c.press) * (pressure > c.press ? 0.54 : 0.16);
       if (pressure > 0) c.y = y;
       const resting = pressure === 0 && c.press < 0.004 && Math.abs(c.bx) + Math.abs(c.bz) < 0.004 && Math.abs(c.vx) + Math.abs(c.vz) < 0.03;
-      const keep = !resting && Math.max(Math.abs(dx), Math.abs(dz)) < 3.75;
+      const keep = !resting && Math.max(Math.abs(c.x-x), Math.abs(c.z-z)) < 3.75;
       const r = keep ? 128 + Math.round(Math.min(1, Math.max(-1, c.bx)) * 127) : 128;
       const g = keep ? 128 + Math.round(Math.min(1, Math.max(-1, c.bz)) * 127) : 128;
       // Alpha carries support and compression. Premultiply the contact height so

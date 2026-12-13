@@ -82,16 +82,20 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
     const u=(t-start)/(end-start);
     return Math.sin(Math.PI*u)**2;
   }
-  function isStride(g) { return g !== 'Idle' && g !== 'Gallop_Jump'; }
-  function clipFor(g) { return clips[g === 'Swim' || g === 'Scramble' ? 'Walk' : g]; }
-  function advance(dt, distance, running, turning, jumpPhase, swimming, scrambling, stroke, grade = Number(scrambling), diagonal = 0, settle = 0, push = -1) {
+  let surfLoad=0;
+  function isStride(g) { return g !== 'Surf' && g !== 'Idle' && g !== 'Gallop_Jump'; }
+  function clipFor(g) {
+    if (g === 'Surf') return clips.Idle;
+    return clips[g === 'Swim' || g === 'Scramble' ? 'Walk' : g];
+  }
+  function advance(dt, distance, running, turning, jumpPhase, swimming, scrambling, stroke, grade = Number(scrambling), diagonal = 0, settle = 0, push = -1, ride = null) {
     if (dna) { fanTime+=dt; gesture.advance(dt); }
     pawOffset += (diagonal/scale-pawOffset) * -Math.expm1(-24*dt);
     compression = settle * 0.10;
-    const next = swimming ? 'Swim' : jumpPhase >= 0 ? 'Gallop_Jump' : scrambling ? 'Scramble'
+    const next = swimming ? 'Swim' : jumpPhase >= 0 ? 'Gallop_Jump' : ride?.active ? 'Surf' : scrambling ? 'Scramble'
       : Math.abs(distance) / dt < 0.10 ? 'Idle' : running ? 'Gallop' : 'Walk';
     if(dna) {
-      const standing=next==='Idle' && push<0 && settle<.05;
+      const standing=(next==='Idle' || next==='Surf') && push<0 && settle<.05;
       idleSupport+=(Number(standing)-idleSupport)*-Math.expm1(-18*dt);
     }
     if (next !== gait) {
@@ -109,7 +113,7 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
     const stride = (gait === 'Gallop' ? 1.95 : gait === 'Scramble' ? 0.63 : 0.94) * Math.sqrt(contactScale);
     if (swimming) time = ((stroke + swimPhase + 1) % 1) * clip.duration;
     else if (jumpPhase >= 0) time = jumpPhase * clip.duration;
-    else time = (time + (gait === 'Idle' ? dt : distance * clip.duration / stride) + clip.duration) % clip.duration;
+    else time = (time + (gait === 'Idle' || gait === 'Surf' ? dt : distance * clip.duration / stride) + clip.duration) % clip.duration;
     steering += (turning-steering) * -Math.expm1(-18*dt);
     tailLag += (steering-tailLag) * -Math.expm1(-6*dt);
     swim += (Number(swimming)-swim) * -Math.expm1(-9*dt);
@@ -118,7 +122,11 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
     cycle = time / clip.duration * Math.PI*2;
     const moving = isStride(gait) ? Math.min(1,Math.abs(distance)/(dt*1.7)) : 0;
     const earlyFlight = jumpPhase >= 0 ? Math.max(0,1-(jumpPhase-0.24)/0.23) : 0;
-    preload = push >= 0 ? Math.sin(Math.PI*push) : 0;
+    // Load the same joints as a jump gather, retaining the quiet support
+    // pose while planing. Relax into the paddle as the hull takes the load.
+    const pressure = gait === 'Surf' ? .58+.13*Math.abs(steering)+.055*Math.sin(fanTime*5) : 0;
+    surfLoad += (pressure-surfLoad)*-Math.expm1(-16*dt);
+    preload = push >= 0 ? Math.sin(Math.PI*push) : jumpPhase >= 0 ? 0 : surfLoad;
     rearExtension = push >= 0 ? 0.16*push*push : 0.16*earlyFlight**3;
     hindDrive = push >= 0 ? push*push : earlyFlight*earlyFlight;
     const shift = gait === 'Idle' ? 0.032*Math.sin(cycle) : 0;
@@ -127,8 +135,8 @@ export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
     hipFold = -0.58*preload+0.14*hindDrive-0.22*settle;
     const flex = moving*Math.sin(cycle)*(running ? 0.10 : 0.045);
     waistPitch += (flex-0.29*hindDrive+0.07*preload-waistPitch)*-Math.expm1(-32*dt);
-    neckPitch += (-0.48*waistPitch-neckPitch)*-Math.expm1(-14*dt);
-    waistYaw += (0.055*moving*Math.sin(cycle+0.8)-waistYaw)*-Math.expm1(-18*dt);
+    neckPitch += (-0.48*waistPitch+.17*surfLoad-neckPitch)*-Math.expm1(-14*dt);
+    waistYaw += (0.055*moving*Math.sin(cycle+0.8)-.19*steering*surfLoad-waistYaw)*-Math.expm1(-18*dt);
     if (foxRig) {
       const blend=-Math.expm1(-20*dt);
       strideWeight+=(moving-strideWeight)*blend;

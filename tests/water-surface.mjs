@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWaterSurface, waterTexture } from '../demo/water-surface.js';
+import { sprayPool } from '../demo/water-spray.js';
 import { createSwimWake, sampleWaterline, waterlineEdges, waterPart } from '../demo/swim-wake.js';
 import { metres, falls, riverLevel, riverX, waterLevel, terrainHeight } from '../demo/valley-layout.js';
 import { lipZ, landingAt } from '../demo/waterfall.js';
@@ -375,4 +376,38 @@ test('both pool banks and the lower river have a walkable gravel shelf through t
       assert.ok(dryEdge - wetEdge > 1.1);
     }
   }
+});
+
+test('bow spray depends on speed and elapsed time, with finite impact and mist lifetimes', () => {
+  function run(hz,speed) {
+    let seed=1;
+    const pool=sprayPool(()=> (seed=seed*16807%2147483647)/2147483647);
+    for(let i=0;i<hz/2;i++) pool.bow(i/hz,1/hz,4,0,4,0,1,.25,speed,1,true);
+    return pool;
+  }
+  assert.equal(run(60,0).active(.5),0);
+  const pool=run(60,5);
+  assert.ok(pool.active(.5)>run(60,2).active(.5));
+  assert.ok(Math.abs(pool.active(.5)-run(30,5).active(.5))<=1);
+  const sizes=pool.data.filter((_,i)=>i%8===7);
+  assert.ok(sizes.some(s=>s<0) && sizes.some(s=>s>0));
+  assert.equal(pool.active(1.2),0);
+  pool.reset();
+  assert.equal(pool.active(.5),0);
+  pool.impact(2,4,0,4,1);
+  assert.equal(pool.active(2),72);
+  assert.equal(pool.active(3),0);
+});
+
+test('planing paws can split water below a raised chest but never emit above dry ground', () => {
+  const events=[];
+  const wake=createSwimWake(tank(),()=>0,()=>{},(...args)=>events.push(args));
+  const animal={waterline:{...fox,centre:0},waterContacts(...args){args.at(-1).fill(-Infinity);}};
+  const basis=[1,0,0,0,1,0,0,0,1];
+  const ride=(height,t)=>wake.update(animal,[4,height,4],basis,0,4,1/30,t,true,0,false,true);
+  ride(1,.1);
+  assert.equal(events.length,0);
+  ride(.04,.2);
+  assert.equal(events.length,1);
+  assert.ok(events[0][7]>0 && events[0][9]>0);
 });

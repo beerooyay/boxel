@@ -73,7 +73,13 @@ function authoredJump(clips, timings, boundClip, approachTime, chargedClip, char
       if (grounded) {
         stage = 'land';
         pose.time = land;
-      } else pose.time = takeoff + (land - takeoff) * Math.max(0, Math.min(1, flight));
+      } else {
+        // The airborne clip is much shorter than the ballistic arc. Gather
+        // promptly and stretch the float around the apex, preserving contacts.
+        const t=Math.max(0,Math.min(1,flight));
+        const progress=t+.32*t*(1-t)*(1-2*t);
+        pose.time=takeoff+(land-takeoff)*progress;
+      }
     }
     return stage ? pose : null;
   }

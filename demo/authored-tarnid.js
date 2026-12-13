@@ -85,7 +85,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const bones=rig.world, root=node('Root')>=0?node('Root'):node('Pelvis');
   const pelvis=node('Pelvis'), chest=node('Chest'), head=node('Head'), neck=node('Neck');
   const spine=['Spine','spine_01','spine_02','spine_03'].map(node).filter(i=>i>=0);
-  const upperNeck=node('neck_02');
+  const upperNeck=node('neck_02'), nape=node('neck_03'), jaw=node('jaw');
   const scapula=[node('Scapula_L'),node('Scapula_R')];
   // The scanned plume fan lies almost entirely across the rump. Sweep its
   // branches aft at their sockets. The six animated joints still shape each plume.
@@ -192,7 +192,8 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   let gait='Idle', active='Idle', phase=0, fade=1, pace=0, flexCycle=0, turn=0, curve=0, lean=0, skim=0, load=0;
   let outgoing=null, selectedBlend=0;
   let stepAmount=0, bodyLift=0, isSliding=false, submerged=false, grounded=true;
-  let jumpTravel=0;
+  let paddle=0, strokeAngle=0, chestLead=0, hipFollow=0;
+  let jumpTravel=0, ridePitch=0, rideLag=0, landingLag=0;
   let foreLoad=0, rearLoad=0, sideLoad=0, slipLoad=0, surfPosture=0;
   const priorPawDepth=new Float64Array(4), pawVelocity=new Float64Array(4);
   let priorDistance=0, priorDt=0;
@@ -246,7 +247,28 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const previous=aven && live.map(joint=>joint.slice());
   const departure=aven && live.map(joint=>joint.slice());
   const momentumPose=aven && live.map(joint=>joint.slice());
-  const placePaws=aven && loadPawPlacement(node);
+  const placePaws=loadPawPlacement(node,aven);
+  const terrainOffsets=Array.from({length:4},()=>new Float32Array(3));
+  // Solve only the residual under the actual animated sole. The torso has
+  // already followed the slope. Leave the authored swing and takeoff free.
+  function fitTerrain(x,y,z,basis,heightAt,dt){
+    const paws=sampleGroundShadow(x,y,z,basis).paws;
+    let changed=false;
+    for(let i=0;i<4;i++){
+      const offset=terrainOffsets[i], j=i*4;
+      const lift=padCentres[i][1]+bodyLift;
+      const load=1-smooth(clamp((lift-.016)/.066));
+      const gap=load>0 ? heightAt(paws[j],paws[j+1])-paws[j+2] : 0;
+      const target=clamp(gap/(bodyScale*Math.max(.65,basis[4])),-.032,.059)*load;
+      offset[1]=mix(offset[1],target,-Math.expm1(-38*dt));
+      if(Math.abs(offset[1])>.001)changed=true;
+    }
+    if(!changed)return;
+    placePaws(bones,terrainOffsets);
+    rig.updateSkin();
+    probeFeet();
+    meshDirty=true;
+  }
   let poseDt=0, elapsed=0, carryDt=0, carried=false, distanceSinceSwitch=0;
   let contacts=[];
   let launchSupport=null;
@@ -327,20 +349,40 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     const bank=walk ? curve*mix(.16,.30,clamp((pace-walkSpeed)/2.4)) : 0;
     const rearRoll=axial*(-.048*step*lag+.06*lean-.054*skim*swell)+.44*bank;
     const frontRoll=axial*(.073*step*wave+.12*lean+.072*skim*swell)+bank;
+    // The neck yields as the front legs load, then follows their recovery.
+    // Keep a small counterrotation at the skull to steady the eye line.
+    const nod=.095*landingLag+surfPosture*(.12*rideLag-.08*ridePitch);
+    // A stroke rolls the shoulders first. The pelvis follows out of
+    // phase and the nape compensates so the nose clears the water.
+    const reach=paddle*Math.sin(strokeAngle), recover=paddle*Math.cos(strokeAngle);
+    const bow=.044*reach+.058*(chestLead-hipFollow);
+    const neckPitch=.036*recover-.045*paddle;
     const articulate=(i,world)=>{
       const m=world[i];
       applySplay(i,world);
+      if(i===pelvis)tilt(m,2,0,-.46*bow);
+      if(spine.includes(i)){
+        tilt(m,2,0,bow/spine.length);
+        tilt(m,0,1,.046*reach/spine.length);
+      }
+      if(i===neck){
+        tilt(m,1,2,neckPitch);
+        tilt(m,0,1,-.035*reach);
+        tilt(m,2,0,-.35*bow);
+      }
+      if(i===head)tilt(m,1,2,-.66*neckPitch);
       if(aven){
         // Local +X points left. In a right turn the hips trail toward +X
         // while the shoulders and gaze lead toward -X. Each child inherits
         // its parent’s yaw, so distribute only the difference down the chain.
         if(i===pelvis)tilt(m,2,0,hipLag);
         if(spine.includes(i))tilt(m,2,0,(-shoulderTurn-hipLag)/spine.length);
-        if(i===neck || i===upperNeck){
-          tilt(m,2,0,-.40*(gazeTurn-shoulderTurn));
-          tilt(m,1,2,surfPosture*(i===neck ? .19 : .08));
+        if(i===neck || i===upperNeck || i===nape){
+          tilt(m,2,0,-(i===nape ? .19 : .305)*(gazeTurn-shoulderTurn));
+          tilt(m,1,2,surfPosture*(i===neck ? .15 : i===upperNeck ? .085 : .035));
         }
         if(i===head)tilt(m,1,2,-.10*surfPosture);
+        if(i===jaw)tilt(m,1,2,.54*voice.jaw);
         if(i===head)tilt(m,2,0,-.20*(gazeTurn-shoulderTurn));
       }
       if(i===pelvis){tilt(m,0,1,rearRoll);tilt(m,1,2,.025*skim*swell);}
@@ -349,10 +391,12 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         tilt(m,1,2,(.030*step*lag-.041*load)*axial/spine.length);
       }
       if(i===chest){tilt(m,0,1,frontRoll);tilt(m,2,0,aven ? 0 : -.051*axial*turn);}
+      if(i===head)tilt(m,1,2,-.64*nod);
       if(i===neck){
+        tilt(m,1,2,nod);
         tilt(m,0,1,-.44*frontRoll);
         tilt(m,1,2,.047*step*lag+.063*load+voice.nod);
-        tilt(m,2,0,(aven ? 0 : .22*curve)+.065*lean);
+        tilt(m,2,0,aven ? 0 : .22*curve-.12*lean);
       }
       if(load>.001 && braceJoints.has(i)){
         const leg=braceJoints.get(i);
@@ -385,10 +429,21 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       const gaitProfile=profile.clips[active];
       const supportHeight=Math.min(...padCentres.map(p=>p[1]));
       const corrections=surfFeet.map((foot,i)=>{
-        let weight=smooth(fade);
+        let weight=smooth(fade), clearance=0;
         if(onStride){
-          const stance=((phase+gaitProfile.phase[i])%1)/gaitProfile.duty[i];
+          const cycle=(phase+gaitProfile.phase[i])%1, stance=cycle/gaitProfile.duty[i];
           const gap=padCentres[i][1]+bodyLift;
+          // The hind toe on the B mesh skims the ground well before
+          // touchdown. Keep the hock folded through the end of the reach.
+          if(active==='Walk' && i%2===0){
+            const swing=clamp((cycle-.78)/.22);
+            clearance=.049*Math.sin(Math.PI*swing)**2*weight;
+          }else if(active==='Bound'){
+            // At full extension, keep the toes clear until the leading
+            // edge of the pad rolls down into the next contact.
+            const swing=clamp((cycle-.79)/.21);
+            clearance=(i%2===0 ? .021 : .033)*Math.sin(Math.PI*swing)**2*weight;
+          }
           weight*=smooth(clamp(stance/.15))*(1-smooth(clamp((stance-.68)/.25)))
             *(1-smooth(clamp((gap-.024)/.035)));
         }
@@ -398,8 +453,8 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         // corrections are taken up by each knee and hock independently.
         const wobble=2*Math.PI*flexCycle+i*1.81;
         const sway=surfPosture*weight;
-        const lateral=sway*(side*(rear ? .014 : .009)+.014*Math.sin(wobble));
-        const reach=sway*((rear ? -.064 : .009)+.021*Math.sin(wobble-.72));
+        const lateral=sway*(side*(rear ? .014 : .009)+.014*Math.sin(wobble)-.018*lean);
+        const reach=sway*((rear ? -.064 : .009)+.021*Math.sin(wobble-.72)+side*.038*lean);
         const give=isSliding ? sway*(.009+.009*Math.sin(wobble+.48+side*lean)) : 0;
         const rise=clamp(supportHeight-padCentres[i][1],-.055,0)*weight;
         const roll=foot.roll*weight,pitch=foot.pitch*weight;
@@ -410,7 +465,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         };
         const dx=pivot[12]-x,dy=pivot[13]-foot.y,dz=pivot[14]-z;
         const [rx,ry,rz]=rotate(dx,dy,dz);
-        return {rotate,roll,pitch,weight,give,offset:[rx-dx+lateral,ry-dy+rise+give,rz-dz+reach]};
+        return {rotate,roll,pitch,weight,give,offset:[rx-dx+lateral,ry-dy+rise+give+clearance,rz-dz+reach]};
       });
       // Move the ankle through the hinge solve first to keep the shin attached.
       placePaws(bones,corrections.map(c=>c.offset));
@@ -601,14 +656,25 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     isSliding=!!ride?.active;
     submerged=!!ride?.water;
     grounded=jumpPhase<0 && !swimming;
+    if(!grounded || isSliding)for(const offset of terrainOffsets)offset[1]=0;
     jumpTravel=clamp((jumpPhase-.24)/.70);
+    paddle=mix(paddle,swimming ? .38+.62*clamp(pace/1.4) : 0,-Math.expm1(-7*dt));
+    strokeAngle=stroke*2*Math.PI;
+    const helm=isSliding ? ride.lean : swimming ? turning*2 : 0;
+    chestLead=mix(chestLead,helm,-Math.expm1(-12*dt));
+    hipFollow=mix(hipFollow,chestLead,-Math.expm1(-4*dt));
     if(aven){
-      const steering=grounded && !isSliding && !scrambling ? turning : 0;
+      const steering=isSliding ? .32*ride.lean : swimming ? .78*turning : grounded && !scrambling ? turning : 0;
       gazeTurn=mix(gazeTurn,1.13*steering,-Math.expm1(-20*dt));
       shoulderTurn=mix(shoulderTurn,.46*steering,-Math.expm1(-11*dt));
       hipLag=mix(hipLag,.54*steering,-Math.expm1(-8*dt));
     }
-    if(expressions)expressions.advance(dt,pace,isSliding ? ride.lean : aven ? -turn : turn,swimming,isSliding,grounded);
+    if(expressions)expressions.advance(dt,pace,aven ? -turn : turn,swimming,isSliding,grounded,lean,strokeAngle);
+    landingLag=mix(landingLag,settle,-Math.expm1(-13*dt));
+    // Let the nose respond to the slope before the hindquarters. On water
+    // load the outside legs as the rider banks into a carve.
+    ridePitch=mix(ridePitch,isSliding ? clamp(grade*4,-1,1) : 0,-Math.expm1(-19*dt));
+    rideLag=mix(rideLag,ridePitch,-Math.expm1(-7*dt));
     if(absorb) {
       const acceleration=(pace-previousPace)/dt;
       const braking=grounded && !isSliding ? clamp(-acceleration/5.5) : 0;
@@ -618,8 +684,8 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       slipLoad=mix(slipLoad,isSliding?mix(.69,1,ride.dig):0,-Math.expm1(-11*dt));
       const scale=aven ? .86 : 1;
       const wave=2*Math.PI*flexCycle;
-      const foreRide=(aven ? .070 : .046)+.019*Math.sin(wave)+.019*Math.abs(lean)+.013*clamp(-grade,-1,1);
-      const rearRide=(aven ? .055 : .061)+.024*Math.sin(wave-.8)+.024*Math.abs(lean)+.014*clamp(grade,-1,1);
+      const foreRide=(aven ? .070 : .046)+.011*Math.sin(wave)+.019*Math.abs(lean)+.024*ridePitch;
+      const rearRide=(aven ? .055 : .061)+.014*Math.sin(wave-.8)+.024*Math.abs(lean)-.022*rideLag;
       foreLoad=mix(foreLoad,scale*(.057*settle+.028*braking+.020*Math.abs(corner)+foreRide*slipLoad),response);
       rearLoad=mix(rearLoad,scale*(.036*settle+.030*driving+.012*braking+rearRide*slipLoad),response);
       sideLoad=mix(sideLoad,-.055*corner+(.075*slipLoad*lean),response);
@@ -797,7 +863,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     contactSurfaces();
     sampleWaterline(wetEdges,contactScale*bodyScale,origin,basis,height,slopeX,slopeZ,bounds);
   }
-  return {shader,species,seed,bodyScale,eyeHeight:eyeHeight*bodyScale,shoulderHeight:shoulderHeight*bodyScale,silhouette,sampleGroundShadow,draft:draft*bodyScale,
+  return {shader,species,seed,bodyScale,eyeHeight:eyeHeight*bodyScale,shoulderHeight:shoulderHeight*bodyScale,silhouette,sampleGroundShadow,fitTerrain,draft:draft*bodyScale,
     swimPitch:.032,waterline,contactScale:contactScale*bodyScale,emote:action=>voice.trigger(action),advance,draw,contactSurfaces,waterContacts,
     jump, walk, walkSpeed, runSpeed,
     toggleTail:aven?expressions.toggle:undefined,

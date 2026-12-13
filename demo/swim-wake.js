@@ -63,7 +63,7 @@ export function sampleWaterline(mesh, scale, origin, basis, waterHeight, slopeX,
   }
 }
 
-export function createSwimWake(surface, levelAt, emitLight) {
+export function createSwimWake(surface, levelAt, emitLight, emitSpray) {
   const bounds=new Float32Array(PARTS*4);
   const parts=Array.from({length:PARTS}, () => ({wet:false,x:0,z:0,vx:0,vz:0,width:0,force:0}));
   const history=new Float32Array(PARTS*SAMPLES*4);
@@ -95,7 +95,14 @@ export function createSwimWake(surface, levelAt, emitLight) {
       fox.waterContacts(origin,basis,level+wave,slopeX,slopeZ,bounds);
       // At a high float pose the chest clears the water and the two immersed
       // legs facing the flow split it ahead of the body.
-      if (swimming) {
+      if (surfing && centreWet) {
+        // When the chest is out of the water, the front paws still part
+        // the surface together. Keep the bow at the travelling contact patch.
+        const hull=fox.waterline;
+        bounds[0]=bounds[1]=hull.halfWidth;
+        bounds[2]=-hull.centre+hull.halfLength;
+        bounds[3]=hull.centre+hull.halfLength;
+      } else if (swimming) {
         const leadLeg=heading<-.07 ? 12 : 4;
         for (let k=0; k<4; k++) bounds[k]=Math.max(bounds[k],bounds[k+leadLeg],bounds[k+leadLeg+4]);
       }
@@ -141,6 +148,8 @@ export function createSwimWake(surface, levelAt, emitLight) {
           bowX=px; bowZ=pz; bowWidth=width;
           bowForce=part.force*Math.min(1,Math.abs(heading)*3+speed*0.36);
           if (heading<-.07) { forwardX=-fx; forwardZ=-fz; }
+          if(swimming || surfing)emitSpray?.(t,dt,px,level+contact.height,pz,
+            forwardX,forwardZ,width,speed,bowForce,surfing);
         } else if (part.wet && force>0.04) {
           // The fine creases ride on a small, balanced displacement in the
           // wet grid. Keep the independent light signal at actual contact.
@@ -159,6 +168,14 @@ export function createSwimWake(surface, levelAt, emitLight) {
         const immersion=Math.min(1,Math.max(0,(level-y+.10)/.10));
         surface.pressure(x+fx*hull.centre,z+fz*hull.centre,xSpeed,zSpeed,dt,
           hull.halfLength,hull.halfWidth,.40*hull.draft*immersion);
+        // Two trailing seams of aerated water peel off the haunches.
+        // Feed the existing advected foam field so it follows the current.
+        const churn=dt*immersion*Math.max(0,Math.min(1,(speed-1.5)/4))*2.4;
+        if(churn>0){
+          const rear=hull.centre-.7*hull.halfLength, width=1.25*hull.halfWidth;
+          surface.stir(x+fx*rear+fz*width,z+fz*rear-fx*width,churn);
+          surface.stir(x+fx*rear-fz*width,z+fz*rear+fx*width,churn);
+        }
       }else surface.swim(x+fx*hull.centre,z+fz*hull.centre,xSpeed,zSpeed,dt,hull);
     }
     if (t>=next) {
@@ -250,11 +267,14 @@ float wakeCrest(float distance, float width, float pixelMetres) {
   return (k*exp(-0.56*k*k)+0.30*(k+2.9)*exp(-0.74*(k+2.9)*(k+2.9))) * width*width/(filtered*filtered);
 }
 
-vec2 swimmerSlope(vec2 p,vec2 drift,float level,float pixelMetres) {
-  if (any(lessThan(p,uWakeBounds.xy)) || any(greaterThan(p,uWakeBounds.zw))) return vec2(0.);
+// xy is the signed slope. z carries air entrained in breaking crests,
+// using the same historical footprints as the wave, including in a turn.
+vec3 swimmerWake(vec2 p,vec2 drift,float level,float pixelMetres) {
+  if (any(lessThan(p,uWakeBounds.xy)) || any(greaterThan(p,uWakeBounds.zw))) return vec3(0.);
   float sameWater=1.-smoothstep(0.10,0.29,abs(level-uWakeLevel));
-  if (sameWater<=0.) return vec2(0.);
+  if (sameWater<=0.) return vec3(0.);
   vec2 slope=vec2(0.);
+  float air=0.;
   if (uBow.w>0.004) {
     vec2 q=p-uBow.xy, f=uBowDirection, side=vec2(-f.y,f.x);
     float across=dot(q,side), along=dot(q,f);
@@ -267,7 +287,9 @@ vec2 swimmerSlope(vec2 p,vec2 drift,float level,float pixelMetres) {
     if (fade>0. && abs(along-lip)<0.31) {
       vec2 normal=normalize(f+side*1.27*across/curve);
       float wave=wakeCrest(dot(normal,f)*(along-lip),0.043+0.24*uBow.z,pixelMetres);
-      slope+=normal*wave*uBow.w*0.67*fade;
+      float shoulder=dot(normal,f)*(along-lip);
+      air=fade*uBow.w*exp(-pow(abs(shoulder+.018)/(.036+.11*uBow.z),2.));
+      slope+=normal*wave*uBow.w*.78*fade;
     }
   }
   for(int i=0;i<${PARTS};i++){
@@ -294,13 +316,17 @@ vec2 swimmerSlope(vec2 p,vec2 drift,float level,float pixelMetres) {
       feather=max(0.,age)*(i==0 ? 0.82 : 0.44)+size*(i==0 ? 1.27 : 0.69);
       load=mix(a.z,b.z,u)*(1.-smoothstep(0.24,0.51,age));
     }
-    if (best>0.58 || load<0.004) continue;
+    if (best>1.25 || load<0.004) continue;
     float transverse=dot(bestOffset,bestSide);
     float wing=abs(transverse)-feather;
     float taper=(1.-smoothstep(0.012,0.16,extent))*smoothstep(0.,0.043,abs(transverse));
     float wave=wakeCrest(wing,width,pixelMetres);
+    // The second crest is smaller, further inboard, and loses energy first.
+    if(i==0)wave+=.37*wakeCrest(wing+2.65*width,width*.81,pixelMetres);
+    float stripe=(wing+.38*width)/width;
+    air=max(air,load*taper*exp(-.55*stripe*stripe)*(i==0 ? 1. : .66));
     slope+=sign(transverse)*bestSide*(load*wave*taper*(i==0 ? 0.35 : 0.28));
   }
-  return sameWater*slope;
+  return sameWater*vec3(slope,air);
 }
 `;

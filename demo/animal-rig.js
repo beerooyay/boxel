@@ -142,7 +142,7 @@ void main() {
   vUV=aUV;
   vN = uAnimalBasis * mat3(skin) * aNor;
   vWaterLight = vec2(0.);
-  if (uNight > 0. && uMirror > 0. && uAnimalWet > 0.) {
+  if (uMirror > 0. && uAnimalWet > 0.) {
     float depth = swimmerWaterline(vWP.xz,uAnimalWaterLevel) - vWP.y;
     vWaterLight.x = depth;
     if (depth > -0.30) {
@@ -191,7 +191,20 @@ void main() {
     float peak=max(albedo.r,max(albedo.g,albedo.b));
     vec3 coat=albedo*mix(uCoatBalance,vec3(1.),smoothstep(.35,.85,peak));
     float sun=directLight(vWP);
-    vec3 rgb=pbr(coat*mix(1.,.72,uAnimalWet),mix(.74,.54,uAnimalWet),0.,N,V,vWP,sun,0.);
+    // A fresh waterline wets the tips first. Higher fibres keep their dry
+    // sheen and pick up a cool reflection from the lake under the muzzle.
+    float waterFilm=smoothstep(-.23,.01,vWaterLight.x)*uAnimalWet;
+    float damp=.55*uAnimalWet+.45*waterFilm;
+    vec3 rgb=pbr(coat*mix(1.,.59,damp),mix(.74,.36,damp),0.,N,V,vWP,sun,0.);
+    float bounce=(1.-smoothstep(.02,.65,abs(vWaterLight.x)))*uAnimalWet;
+    rgb+=vec3(.009,.031,.036)*bounce*(1.-uNight)*(.35+.65*max(0.,-N.y));
+    // Broad fibre scattering follows the silhouette, with fine variation
+    // from the groom normal. Wet fur clumps and loses its soft edge.
+    float edge=1.-clamp(abs(dot(normalize(vN),V)),0.,1.);
+    float backlight=smoothstep(.12,.88,-dot(V,uSunDir));
+    float rim=edge*edge*mix(edge,1.,backlight)*(1.-.82*damp);
+    rgb+=rim*(vec3(.029,.044,.065)*(1.-uNight)*max(0.,N.y)
+        +(.054+.13*backlight)*uSunCol*sun*smoothstep(-.57,.48,dot(N,uSunDir)));
     // The UV pigment picks out individual fibres or exposed cores within
     // the region bound to the relevant tail bones. Eyes and bibs stay unlit.
     float fibre=vFur.r*smoothstep(.016,.10,min(albedo.g,albedo.b)-albedo.r);

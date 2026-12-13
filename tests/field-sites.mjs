@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { amberStones, fieldActivities } from '../demo/field-sites.js';
+import { amberStones, fieldActivities, drumcapColonies, drumcapBeds, fieldSpecimens } from '../demo/field-sites.js';
 
 test('an amber pulse reaches a grounded player and passes under a jumping player', () => {
   for (const [height,score] of [[0,0],[.7,1]]) {
@@ -39,4 +39,22 @@ test('one touch lights nearby drumcaps in sequence and settles while the player 
   assert.ok([...onsets.values()].some(t=>t>onsets.get(0)+5));
   assert.ok(field.light.every(v=>v===0));
   assert.ok([3,4,5].every(i=>!onsets.has(i)));
+});
+
+test('satellite drumcaps take their own ground elevation and share stable pulse IDs',()=>{
+  const height=(x,z)=>x*.1-z*.2;
+  const {items}=fieldActivities(height,0,()=>{});
+  const shoots=drumcapColonies(items,height);
+  assert.ok(shoots.length>drumcapBeds.length*2);
+  assert.deepEqual(shoots,drumcapColonies(items,height));
+  for(const s of shoots){
+    assert.equal(s.y,height(s.x,s.z));
+    assert.equal(items[s.index].bed,s.bed);
+    assert.ok(amberStones.every(([x,z])=>Math.hypot(x-s.x,z-s.z)>=.95+.38*s.scale));
+  }
+  const mesh=fieldSpecimens(items,height);
+  assert.equal(mesh.batches.reduce((n,b)=>n+b.count,0),mesh.indices.length);
+  assert.ok(mesh.indices.every(i=>i<mesh.pos.length/3));
+  assert.ok(mesh.pos.every(Number.isFinite));
+  assert.equal(mesh.roots.length,mesh.pos.length/3*4);
 });

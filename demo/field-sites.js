@@ -22,12 +22,18 @@ export function clearingAt(x,z,padding=0) {
 // Keep the centre of the meadow open. Spores settle in two arcs around it.
 export const drumcapBeds=[];
 for(const [cx,cz,phase] of [[rings.point[0]-3,rings.point[1],.4],[metres(29),metres(55),1.7]]) {
-  for(let i=0;i<32;i++) {
-    const angle=i*2.39996+phase, r=.97*Math.sqrt(i);
+  // Older groups sit outside the short colony in broken crescents.
+  // Leave paths through the arcs instead of enclosing the clearing.
+  for(let i=0;i<46;i++) {
+    const outer=i>=32;
+    const angle=outer ? phase+.31*(i-32)+.12*Math.sin(i*7) : i*2.39996+phase;
+    const r=outer ? 7.6+1.25*Math.cos(i*3.4) : .97*Math.sqrt(i);
     const x=cx+1.32*r*Math.cos(angle), z=cz+r*Math.sin(angle);
-    const scale=i===0?5.4+phase : i%9===0?1.5+.25*phase : .16+.62*(.5+.5*Math.sin(i*7.21+phase));
+    const scale=outer ? 1.12+1.5*(.5+.5*Math.cos(i*5.06+phase)) : i===0?5.4+phase : i%9===0?1.5+.25*phase : .16+.62*(.5+.5*Math.sin(i*7.21+phase));
     if(trailDistance(x,z)<.75+.48*scale || amberStones.some(([a,b])=>Math.hypot(x-a,z-b)<.95+.38*scale)) continue;
-    drumcapBeds.push({x,z,scale});
+    if(outer && (clearingAt(x,z,.36*scale) ||
+      drumcapBeds.some(b=>(x-b.x)**2+(z-b.z)**2<(.49*(b.scale+scale))**2))) continue;
+    drumcapBeds.push({x,z,scale,bed:cx});
   }
 }
 // Small shelves flank the cave floor. The deepest caps stay short as the vault narrows.
@@ -140,19 +146,46 @@ export function fieldActivities(heightAt, gathered, save) {
 }
 
 // Practice drumcaps have a broad rust-coloured dome above a fluted stalk.
-export function fieldSpecimens(items) {
-  const pos=[], material=[], pattern=[], normals=[];
+// Satellites share the parent's pulse and never become extra throw targets.
+export function drumcapColonies(items,heightAt) {
+  const occupied=items.filter(i=>i.bed!=null);
+  const shoots=[];
+  for(const parent of occupied.slice()){
+    const {x,z,scale,index}=parent;
+    const large=scale>1;
+    if(!large && scale<.37) continue;
+    const count=large ? (scale>3 ? 22 : 10) : 5;
+    for(let j=0;j<count;j++){
+      const angle=index*3.81+j*2.39996;
+      const size=(large ? .41 : .19)+(.5+.5*Math.sin(index*5.39+j*4.21))*(large ? .56 : .33);
+      const radius=.36*scale+.48*size+Math.sqrt(j)*(large?.53:.31);
+      const px=x+radius*Math.cos(angle), pz=z+radius*Math.sin(angle);
+      if(trailDistance(px,pz)<.75+.48*size ||
+         amberStones.some(([a,b])=>Math.hypot(px-a,pz-b)<.95+.38*size) ||
+         occupied.some(b=>(b.x-px)**2+(b.z-pz)**2<(.39*(size+b.scale))**2)) continue;
+      const shoot={x:px,z:pz,y:heightAt(px,pz),scale:size,index,bed:parent.bed};
+      shoots.push(shoot);
+      occupied.push(shoot);
+    }
+  }
+  return shoots;
+}
+
+export function fieldSpecimens(items,heightAt) {
+  const pos=[], material=[], pattern=[], normals=[], roots=[], indices=[], batches=[];
+  const shoots=drumcapColonies(items,heightAt);
   function stack(item,offsetX,offsetZ,steps,profile,angle) {
-    const shared=new Map(), corners=[];
+    const first=pos.length/3;
     const heading=item.index*2.39996+offsetX*13+offsetZ*7;
     const dx=Math.cos(heading), dz=Math.sin(heading);
     const tilt=.055+.10*(.5+.5*Math.sin(heading*1.73));
     const scale=item.scale??1, height=profile.at(-1)[0];
-    let previous, previousTissue;
+
     for(const [h,r,lean,tissue] of profile) {
       const tip=Math.max(0,h/height);
       const bend=.5*tilt*height*tip*tip+lean*.55;
-      const ring=Array.from({length:steps},(_,i)=>{
+      const ring=pos.length/3;
+      for(let i=0;i<steps;i++){
         const a=i*2*Math.PI/steps+angle;
         const w=r*(1+.09*Math.sin(3*a+item.index));
         const lip=item.cap?0:Math.min(1,r/scale)*Math.max(0,Math.min(1,(h/scale-.9)*6));
@@ -160,39 +193,19 @@ export function fieldSpecimens(items) {
         const x=Math.cos(a)*w, z=Math.sin(a)*w*.82;
         const y=h+scale*scallop;
         // Tip each ring with its stem. Keep pigment coordinates in the unbent tissue.
-        return [item.x+offsetX+x+dx*bend,item.y+y-tilt*tip*(x*dx+z*dz),item.z+offsetZ+z+dz*bend,
-          (x+lean)/scale,z/scale,y/scale];
-      });
-      if(previous) for(let i=0;i<steps;i++){
-        const next=(i+1)%steps;
-        for(const [vertex,value] of [[previous[i],previousTissue],[ring[i],tissue],[previous[next],previousTissue],
-          [previous[next],previousTissue],[ring[i],tissue],[ring[next],tissue]]){
-          pattern.push(vertex[3],vertex[4],vertex[5]);
-          corners.push(vertex);
-          pos.push(vertex[0],vertex[1],vertex[2]);material.push(item.index,value);
-        }
+        pos.push(item.x+offsetX+x+dx*bend,item.y+y-tilt*tip*(x*dx+z*dz),item.z+offsetZ+z+dz*bend);
+        roots.push(item.x+offsetX,item.y,item.z+offsetZ,scale);
+        pattern.push((x+lean)/scale,z/scale,y/scale);
+        material.push(item.index,tissue);
+        normals.push(0,0,0);
       }
-      previous=ring; previousTissue=tissue;
-    }
-    // Share area-weighted normals across each ring and its wraparound seam.
-    for(let j=0;j<corners.length;j+=3) {
-      const [a,b,c]=corners.slice(j,j+3);
-      const x=b[0]-a[0], y=b[1]-a[1], z=b[2]-a[2];
-      const u=c[0]-a[0], v=c[1]-a[1], w=c[2]-a[2];
-      for(const corner of [a,b,c]) {
-        const sum=shared.get(corner)??[0,0,0];
-        sum[0]+=y*w-z*v; sum[1]+=z*u-x*w; sum[2]+=x*v-y*u;
-        shared.set(corner,sum);
+      if(ring>first) for(let i=0;i<steps;i++){
+        const a=ring+i,b=ring+(i+1)%steps;
+        indices.push(a-steps,a,b-steps,b-steps,a,b);
       }
-    }
-    for(const corner of corners) {
-      const [x,y,z]=shared.get(corner), k=127/(Math.hypot(x,y,z)||1);
-      normals.push(Math.round(x*k),Math.round(y*k),Math.round(z*k));
     }
   }
-  let caveFirst=0;
-  for(const item of items){
-    if(item.index===specimenCount-caveDrumcaps.length) caveFirst=pos.length/3;
+  function grow(item){
     if(item.cap){
       for(const [ox,oz,k] of [[0,0,1],[-.32,.16,.7],[.28,.19,.54]]){
         const form=[[-.14,.11,0,0],[.15,.055,.025,0],[.51,.064,.08,.2],[.50,.12,.08,.66],
@@ -200,11 +213,49 @@ export function fieldSpecimens(items) {
         stack(item,ox,oz,14,form.map(([h,r,l,c])=>[h*k,r*k,l*k,c]),.24*item.index);
       }
     }else{
-      const scale=item.scale??1, breadth=item.index<6?1:.87+.28*Math.sin(item.index*2.4);
-      stack(item,0,0,scale>3?48:scale<.21?12:24,[[-.18,.42,0,.12],[.13,.35,.01,.24],[.73,.20,.04,.32],
-        [1.09,.24,.06,.24],[1.02,.54,.08,.45],[1.12,.68,.08,.58],[1.28,.62,.08,.92],
+      const scale=item.scale??1, breadth=item.index<6?1:.94+.23*Math.sin(item.index*2.4+scale);
+      const juvenile=scale<.55;
+      const lip=juvenile?.50:.68;
+      stack(item,0,0,scale>3?56:scale>1?28:juvenile?10:16,[[-.18,.42,0,.12],[.13,.35,.01,.24],[.73,.20,.04,.32],
+        [1.09,.24,.06,.24],[.99,lip*.79,.08,.45],[1.07,lip*.98,.08,.63],[1.14,lip,.08,.75],[1.28,lip*.91,.08,.92],
         [1.42,.42,.08,1],[1.47,.20,.08,.88],[1.48,0,.08,.8]].map(([h,r,l,t])=>[h*scale,r*breadth*scale,l*scale,t]),item.index*.81);
     }
   }
-  return {caveFirst,normals:new Int8Array(normals),pattern:new Float32Array(pattern),pos:new Float32Array(pos),material:new Float32Array(material)};
+  // One indexed draw per visible colony. A shared ring vertex carries
+  // one normal and one wind/contact lookup across all six incident faces.
+  function batch(group,reach){
+    const first=indices.length,start=pos.length;
+    if(!group.length)return;
+    for(const item of group) grow(item);
+    let x0=Infinity,z0=Infinity,y0=Infinity,x1=-Infinity,z1=-Infinity,y1=-Infinity;
+    for(let i=start;i<pos.length;i+=3){
+      x0=Math.min(x0,pos[i]); x1=Math.max(x1,pos[i]);
+      y0=Math.min(y0,pos[i+1]); y1=Math.max(y1,pos[i+1]);
+      z0=Math.min(z0,pos[i+2]); z1=Math.max(z1,pos[i+2]);
+    }
+    batches.push({first,count:indices.length-first,x:(x0+x1)/2,z:(z0+z1)/2,reach,
+      x0,z0,y0:y0-1,y1:y1+1,width:x1-x0,depth:z1-z0,pad:1});
+  }
+  batch(items.slice(0,3),50);
+  batch(items.slice(3,6),50);
+  for(const bed of new Set(drumcapBeds.map(b=>b.bed))){
+    batch(items.filter(i=>i.bed===bed),80);
+    batch(shoots.filter(i=>i.bed===bed),43);
+  }
+  batch(items.slice(-caveDrumcaps.length),47);
+  for(let j=0;j<indices.length;j+=3){
+    const a=3*indices[j], b=3*indices[j+1], c=3*indices[j+2];
+    const x=pos[b]-pos[a], y=pos[b+1]-pos[a+1], z=pos[b+2]-pos[a+2];
+    const u=pos[c]-pos[a], v=pos[c+1]-pos[a+1], w=pos[c+2]-pos[a+2];
+    for(let k=j;k<j+3;k++){
+      const i=indices[k]*3;
+      normals[i]+=y*w-z*v; normals[i+1]+=z*u-x*w; normals[i+2]+=x*v-y*u;
+    }
+  }
+  for(let i=0;i<normals.length;i+=3){
+    const k=127/(Math.hypot(normals[i],normals[i+1],normals[i+2])||1);
+    for(let j=i;j<i+3;j++)normals[j]=Math.round(normals[j]*k);
+  }
+  return {batches,indices:new Uint32Array(indices),roots:new Float32Array(roots),normals:new Int8Array(normals),
+    pattern:new Float32Array(pattern),pos:new Float32Array(pos),material:new Float32Array(material)};
 }

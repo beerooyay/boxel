@@ -18,7 +18,8 @@ export function pivotSteps(rest, scale) {
     const {x,z,yaw}=frame,dx=x-last.x,dz=z-last.z;
     const angle=wrap(yaw-last.yaw),rate=Math.abs(angle)/dt;
     const speed=Math.hypot(dx,dz)/dt;
-    const turning=rate>(feet ? .45 : .85) && speed<Math.min(2.8,.80+rate*.70);
+    // Once travelling, the stride owns the contact sequence even in a tight turn.
+    const turning=rate>(feet ? .45 : .85) && speed<(feet ? .90 : .65);
     if(!turning && !feet)return null;
     if(!feet){
       phase=0;
@@ -52,10 +53,12 @@ export function pivotSteps(rest, scale) {
 // and let it travel with the clip again as it peels off.
 export function movingTurnSteps(scale) {
   const plants=Array(4).fill(null);
+  const tracks=Array.from({length:4},()=>({x:0,z:0,valid:false}));
   let previous=null, grip=0;
   return function step(dt,frame,pads,bodyLift){
     const last=previous;previous=frame;
-    if(!last || !frame){
+    if(!last || !frame || Math.hypot(frame.x-last.x,frame.z-last.z)>.75){
+      for(const t of tracks)t.valid=false;
       plants.fill(null);grip=0;
       return null;
     }
@@ -63,23 +66,28 @@ export function movingTurnSteps(scale) {
     const rate=Math.abs(Math.atan2(Math.sin(delta),Math.cos(delta)))/dt;
     const demand=Math.max(0,Math.min(1,(rate-.08)/.65));
     grip+=(demand-grip)*-Math.expm1(-(demand>grip?20:7)*dt);
-    if(grip<.015){plants.fill(null);return null;}
+
     const {x,z,yaw}=frame,c=Math.cos(yaw),s=Math.sin(yaw);
-    // At a walk, preserve the clip’s forward toe roll and correct lateral
-    // drift. At running speed, hold the foot in both ground axes.
-    const forwardLock=Math.max(0,Math.min(1,(Math.hypot(x-last.x,z-last.z)/dt-1.4)/1.4));
+    // A galloping pad can still be rolling off its toes at walking speed.
+    const pace=Math.hypot(x-last.x,z-last.z)/dt;
+    const captureSpeed=Math.max(1.25,.65*pace);
     const targets=pads.map((p,i)=>{
       const height=p[1]+bodyLift;
-      if(height>.058){plants[i]=null;return null;}
-      if(!plants[i] && height<.024){
-        plants[i]={x:x+scale*(-c*p[0]+s*p[2]),z:z+scale*(-s*p[0]-c*p[2]),yaw};
-      }
+      // Measure the uncorrected sole in world space. At late swing a low
+      // toe can still be travelling several metres per second.
+      const wx=x+scale*(-c*p[0]+s*p[2]), wz=z+scale*(-s*p[0]-c*p[2]);
+      const t=tracks[i], speed=t.valid ? Math.hypot(wx-t.x,wz-t.z)/dt : Infinity;
+      t.x=wx;t.z=wz;t.valid=true;
+      if(grip<.015 || height>.058){plants[i]=null;return null;}
+      if(!plants[i] && height<.024 && speed<captureSpeed)plants[i]={x:wx,z:wz,yaw};
       const plant=plants[i];
       if(!plant)return null;
       const dx=(plant.x-x)/scale,dz=(plant.z-z)/scale;
-      const px=-c*dx-s*dz,pz=p[2]+forwardLock*(s*dx-c*dz-p[2]);
+      const px=-c*dx-s*dz,pz=s*dx-c*dz;
       const reach=Math.hypot(px-p[0],pz-p[2]);
       const unload=Math.max(0,Math.min(1,(.058-height)/.038));
+      // Retire a spent anchor so the next step can acquire its own.
+      if(reach>=.24){plants[i]=null;return null;}
       const reachFade=Math.max(0,Math.min(1,(.24-reach)/.15));
       const yawChange=yaw-plant.yaw;
       return {x:px,z:pz,lift:height,twist:Math.max(-.24,Math.min(.24,Math.atan2(Math.sin(yawChange),Math.cos(yawChange)))),

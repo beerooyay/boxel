@@ -45,8 +45,8 @@ vec4 airAt(vec3 wp){
   float density = 1. - 0.44 * smoothstep(0., 125., meanHeight);
   // Through the far foothills, suspended dust picks out successive ridges.
   // Shape this by sight distance so the animal and its stretch of trail stay clear.
-  float ridgeAir = 0.00095 * smoothstep(40., 215., dist) * clear;
-  float extinction = mix(0.00215, 0.0017, uNight) * (1. - 0.41 * clear) + ridgeAir;
+  float ridgeAir = 0.00122 * smoothstep(130., 380., dist) * clear;
+  float extinction = mix(0.00215, 0.0017, uNight) * (1. - 0.57 * clear) + ridgeAir;
   float f = 1. - exp(-dist * density * extinction);
   // rain thickens the air: the far ridges go first
   if (uStorm > 0.) f = 1. - (1. - f) * exp(-dist * 0.0055 * uStorm);
@@ -59,7 +59,7 @@ vec4 airAt(vec3 wp){
   float eyeY = max(wp.y - d.y * (farAir / max(dist,.001)), 0.);
   float dy = (endY - eyeY) * 0.12;
   float column = abs(dy) < 0.01 ? exp(-0.06 * (eyeY + endY)) : (exp(-0.12 * eyeY) - exp(-0.12 * endY)) / dy;
-  float mist = (1. - exp(-farAir * column * 0.017)) * mix(0.145, 0.30, uNight) * (1. + 1.3 * uStorm - 0.71 * clear);
+  float mist = (1. - exp(-farAir * column * 0.017)) * mix(0.145, 0.30, uNight) * (1. + 1.3 * uStorm - 0.56 * clear);
   vec3 vd = normalize(vec3(d.x, max(d.y, 0.02 * dist), d.z));
   vec3 fc = skyBase(vd) * 0.75;
   // the haze glows where it lies between you and the star

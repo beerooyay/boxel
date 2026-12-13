@@ -49,7 +49,7 @@ export function groundAtlas(size, extent, groundAt, waterAt, addOccluders) {
   return { data, heightRange: [min, span] };
 }
 
-export function bakeGroundLight(gl, extent, groundAt, waterAt, sc, forest, pl, oaks = []) {
+export function bakeGroundLight(gl, extent, groundAt, waterAt, sc, forest, pl, oaks = [], drumcaps = []) {
   const size = 2 * extent;
   const atlas = groundAtlas(size, extent, groundAt, waterAt, stamp => {
     for (let g = 0; g < sc.rv.length; g++) {
@@ -62,6 +62,8 @@ export function bakeGroundLight(gl, extent, groundAt, waterAt, sc, forest, pl, o
       const h = forest.sites[i+3], r = Math.max(0.26, 0.085 * h * forest.styles[i+2]);
       stamp(forest.sites[i], forest.sites[i+1], forest.sites[i+2], r, h * 0.44, r, 0);
     }
+    for(const {x,z,scale} of drumcaps) if(scale>.65)
+      stamp(x,groundAt(x,z),z,.31*scale,.59*scale,.29*scale,0);
     for(const {x,y,z,height} of oaks) stamp(x,y,z,0.044*height,0.48*height,0.044*height,0);
     // The scatter emits each root's petals and crossed strips consecutively.
     // Their concentric occluders nest, so their union is the tallest one.
@@ -154,8 +156,11 @@ void main(){
     float drift=vnoise(wp.xz*.29+vec2(-.095,.037)*uTime+above*.16);
     float density=lowMist*footprint*mix(densityRange.x,densityRange.y,wet)*(.3+drift)*exp(-max(0.,above)*1.35);
     float shelter=canopyCover(wp);
-    float dust=footprint*shelter*(.009+.012*drift)*exp(-max(0.,above)*.12);
-    density+=dust;
+    float dust=footprint*shelter*(.013+.021*drift)*exp(-max(0.,above)*.12);
+    // Thin sunlit haze gathers in damp clearings beside the treeline.
+    // Leave the foreground clear and preserve silhouettes in the shade.
+    float glade=footprint*fair*wet*smoothstep(.09,.47,shelter)*(1.-shelter);
+    density+=dust+.016*glade*drift*exp(-max(0.,above)*.33);
     float scatter=1.-exp(-density*stepLength);
     if(scatter<.00008) continue;
     vec3 incident=vec3(.021,.040,.068);

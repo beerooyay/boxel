@@ -36,3 +36,13 @@ test('a moving footprint and its recovery agree at 24, 60 and 120 Hz across the 
   assert.deepEqual(replay(24), replay(60));
   assert.deepEqual(replay(60), replay(120));
 });
+
+test('a long torso parts the leaves along its heading and releases them when turning',()=>{
+  const field=new BrushField();
+  for(let i=0;i<30;i++)field.advance(0,3,0,1/30,0,.65,.54);
+  assert.ok(sample(field,0,.7)[3]>200);
+  assert.equal(sample(field,.7,0)[3],0);
+  for(let i=0;i<60;i++)field.advance(0,3,0,1/30,Math.PI/2,.65,.54);
+  assert.ok(sample(field,.7,0)[3]>200);
+  assert.equal(sample(field,0,.7)[3],0);
+});

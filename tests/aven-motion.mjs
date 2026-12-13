@@ -425,3 +425,43 @@ test('both hind paws alternate ground support through a left or right pivot',asy
     assert.ok(frames.some(p=>p[10]>.06 && p[2]<.018));
   }
 });
+
+test('a curved walk keeps the hind toes clear through the forward swing',async t=>{
+  const a=await actor(t), dt=1/60;
+  let yaw=0,x=0,z=0,speed=0;
+  const step=rate=>{
+    yaw+=rate*dt;
+    const c=Math.cos(yaw),s=Math.sin(yaw);
+    speed=a.walk.speed(dt,a.walkSpeed,true,speed);
+    x+=s*speed*dt;z-=c*speed*dt;
+    a.advance(dt,speed*dt,false,rate*.1,-1,false,false,0,0,0,0,-1,null,speed,{x,z,yaw});
+    return Array.from(a.sampleGroundShadow(x,0,z,[-c,0,-s,0,1,0,s,0,-c]).paws);
+  };
+  for(let i=0;i<90;i++)step(0);
+  for(const sign of [-1,1]){
+    const frames=Array.from({length:120},(_,i)=>step(sign*(i%4===0?.95:.62)));
+    for(const j of [0,8]){
+      const travel=[];
+      for(let i=1;i<frames.length;i++){
+        const p=frames[i],q=frames[i-1];
+        if(Math.max(p[j+2],q[j+2])<.024)travel.push(Math.hypot(p[j]-q[j],p[j+1]-q[j+1]));
+      }
+      assert.ok(travel.length>50,'hind paw bears weight for at least half a stride');
+      assert.ok(Math.max(...travel)<.055,'low hind toe swept '+Math.max(...travel)+' metres in one frame');
+    }
+  }
+});
+
+test('uneven support raises the loaded paw independently and releases into swimming',async t=>{
+  const a=await actor(t),dt=1/60;
+  for(let i=0;i<45;i++)a.advance(dt,0,false,0,-1,false,false,0);
+  const pads=()=>a.sampleGroundShadow(0,0,0,basis).paws.slice();
+  const start=pads();
+  a.fitTerrain(0,0,0,basis,(x,z)=>Math.hypot(x-start[4],z-start[5])<.04?.045:0,dt);
+  const after=pads();
+  assert.ok(after[6]>start[6]+.006);
+  assert.ok(Math.abs(after[14]-start[14])<.003);
+  for(let i=0;i<30;i++)a.advance(dt,.02,false,0,-1,true,false,i/30);
+  assert.ok(pads().every(Number.isFinite));
+  assert.equal(a.gait,'Swim');
+});

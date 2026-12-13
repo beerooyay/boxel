@@ -3,6 +3,7 @@ import { createWaterfall, crestGLSL, fallsBounds, landingAt, lipZ, plungeGLSL, s
 import { basinGrid, createWaterSurface, waterTexture, waterSurfaceGLSL } from './water-surface.js';
 import { createPawContacts, createPawTracks, pawImpulse } from './paw-tracks.js';
 import { pawToeCount } from './tarnid-limbs.js';
+import { createWaterSpray } from './water-spray.js';
 import { createSwimWake, swimmerWakeGLSL } from './swim-wake.js';
 import { advanceFlight, followFlightHeight, jumpDuration, requestJump, steerFox } from './fox-motion.js';
 import { tarnidSlide } from './tarnid-slide.js';
@@ -354,6 +355,18 @@ const WAVES = waterSurfaceGLSL + crestGLSL + `
 float planktonLight(float charge){
   return (charge/(0.045+charge)) * (charge/(0.65+charge));
 }
+// Shared by surface geometry, the wet line on the animal and the waterfall.
+// The fourth component is the steepening shoulder of a storm crest.
+uniform float uWaveStorm;
+vec4 windSwell(vec2 p,float t){
+  vec2 k=vec2(1.34,.61), side=vec2(-.37,.83);
+  float crossPhase=dot(p,side)+1.3*t;
+  float a=dot(p,k)-3.73*t+1.26*sin(crossPhase);
+  float h=sin(a), slope=cos(a);
+  vec2 grad=k+1.26*cos(crossPhase)*side;
+  float amplitude=.105*uWaveStorm;
+  return vec4(amplitude*(h+.21*(h*h-.5)),amplitude*(1.+.42*h)*slope*grad,h);
+}
 vec3 waterWave(vec2 p, float t){
   vec2 k1 = vec2(0.21, 0.13), k2 = vec2(-0.27, 0.46), k3 = vec2(1.38, -0.8);
   vec2 curlK=vec2(-0.23,0.29);
@@ -362,7 +375,9 @@ vec3 waterWave(vec2 p, float t){
   float crossPhase=dot(p,vec2(0.41,0.26))+0.45*t;
   float a3=dot(p,k3)+t*1.9+1.17*sin(crossPhase);
   k1+=0.57*cos(curl)*curlK; k2+=0.83*sin(curl)*curlK; k3+=1.17*cos(crossPhase)*vec2(0.41,0.26);
-  return vec3(0.035 * sin(a1) + 0.02 * sin(a2) + 0.008 * sin(a3), 0.035 * cos(a1) * k1 + 0.02 * cos(a2) * k2 + 0.008 * cos(a3) * k3);
+  vec3 wave=vec3(0.035 * sin(a1) + 0.02 * sin(a2) + 0.008 * sin(a3), 0.035 * cos(a1) * k1 + 0.02 * cos(a2) * k2 + 0.008 * cos(a3) * k3);
+  if(uWaveStorm>.001)wave+=windSwell(p,t).xyz;
+  return wave;
 }
 
 `;
@@ -684,9 +699,15 @@ const RIDGE_TREES = program(WORLD_VS + valleyAir + `
 in vec3 aCrown; in vec4 aSite;
 out vec4 vAir; out float vLight;
 void main(){
-  vec3 wp=aSite.xyz+aCrown*aSite.w;
+  // Each cohort shares its silhouette. Turn the boughs around the trunk
+  // so the same lit face does not repeat in rows along a ridge.
+  float azimuth=fract(dot(aSite.xz,vec2(.713,.392)))*6.283185;
+  vec2 axis=vec2(cos(azimuth),sin(azimuth));
+  vec3 crown=aCrown;
+  crown.xz=mat2(axis,vec2(-axis.y,axis.x))*aCrown.xz;
+  vec3 wp=aSite.xyz+crown*aSite.w;
   vAir=airAt(wp);
-  vLight=0.32+0.46*aCrown.y+0.19*aCrown.x;
+  vLight=.15+.59*crown.y+.58*dot(crown.xz,uStarDir.xz);
   gl_Position=project(wp);
 }`, `in vec4 vAir; in float vLight; out vec4 o;
 void main(){
@@ -804,7 +825,11 @@ void main(){
     } else if(vHue>=0.95) pigment=mix(pigment,mix(APRICOT,GOLD,newLeaf),0.52);
     else if(vHue>=0.91) pigment=mix(pigment,mix(PETAL_PINK,BLOSSOM_TIP,newLeaf),0.39);
     else if(vHue<0.78) pigment=mix(pigment,NEW_GROWTH,0.21*newLeaf*newLeaf);
-    float lightness=0.47+0.42*vCrown+0.18*vTissue;
+    // Group sun-facing sprays into crowns. Leaves inside a branch are
+    // cooler and darker than fresh growth at its outer edge.
+    float crownEdge=smoothstep(.13,.94,vCrown+.21*(tone-.5));
+    float lightness=.31+.60*crownEdge+.18*vTissue;
+    pigment*=mix(vec3(.68,.86,.85),vec3(1.12,1.04,.83),crownEdge);
     vec3 leaf=mix(pigment*(0.48+0.64*tone)*lightness,vec3(0.14,0.095,0.058),wood)*(1.-0.16*vField.y);
     vec3 sun=uSunCol*directLight(vWP);
     float facing=dot(n,uSunDir);
@@ -812,7 +837,7 @@ void main(){
     colour=leaf*(sky*2.25+floraSpill(vWP)+sun*(0.10+0.78*mix(max(0.,facing),max(0.,-facing),underside)));
     // The thinner outside leaves transmit warm sunlight when the viewer faces the star.
     float transmission=mix(max(-facing,0.),max(facing,0.),underside)*(0.40+0.29*newLeaf)+
-      0.25*pow(max(0.,-dot(view,uSunDir)),4.)*newLeaf;
+      0.52*pow(max(0.,-dot(view,uSunDir)),4.)*newLeaf;
     colour+=leaf*sun*vec3(1.42,1.14,0.72)*transmission*(1.-wood);
     colour+=sun*pow(max(0.,dot(n,normalize(view+uSunDir))),18.)*(0.045+0.09*vField.y)*(1.-wood);
     float veins=smoothstep(0.78,0.98,tone);
@@ -921,7 +946,7 @@ vec4 mountainSurface(vec3 dx, vec3 dy, float crag, float seam, float chute, inou
   vec2 scanUV = vec2(dot(vWP,strike),dot(vWP,dip)) + vec2(0.16*seam,0.27*crag);
   vec3 scan = textureGrad(uRockSurface,scanUV,vec2(dot(dx,strike),dot(dx,dip)),vec2(dot(dy,strike),dot(dy,dip))).rgb;
   vec3 bedding = (scan.r-0.5)*normalize(strike) + (scan.g-0.5)*normalize(dip);
-  vec3 face = normalize(normal + 0.60 * (bedding - normal * dot(bedding,normal)));
+  vec3 face = normalize(normal + 1.04 * (bedding - normal * dot(bedding,normal)));
   float bowl = vGround.z, altitude = vWP.y;
   // Long-lived snow tongues follow the hollows below a cirque. Convex ribs
   // stay exposed well above the first snow in a neighbouring gully.
@@ -931,7 +956,7 @@ vec4 mountainSurface(vec3 dx, vec3 dy, float crag, float seam, float chute, inou
   float shelter = 0.28*(0.5-crag)+0.18*(0.5-seam)+0.08*(0.5-chute)+0.14*catchment;
   float mantle = mix(geom.y,normal.y,0.26)-0.63+clamp((altitude-72.)*0.0016,-0.045,0.085)+shelter;
   float footprint = max(length(dx),length(dy));
-  float snowLine = smoothstep(50.,74.,snowHeight);
+  float snowLine = smoothstep(44.,70.,snowHeight);
   snow = snowLine*smoothstep(-0.040,0.040+min(0.040,0.018*footprint),mantle);
 
   float bedPhase = dot(vWP,vec3(0.026,0.098,-0.038)) + 0.49*seam + 0.78*crag;
@@ -942,7 +967,7 @@ vec4 mountainSurface(vec3 dx, vec3 dy, float crag, float seam, float chute, inou
   schist *= (0.60+0.71*fracture)*(0.57+0.94*spall);
   // Broken bedding planes run across the face. Scree and snow bury them at
   // the toe of the wall; fine seams disappear with the projected footprint.
-  schist *= 1.-0.32*smoothstep(0.66,0.96,bands)*fracture;
+  schist *= 1.-0.48*smoothstep(0.66,0.96,bands)*fracture;
   float apron = smoothstep(0.48,0.83,geom.y)*smoothstep(-0.13,0.37,0.30*bowl+0.63*chute-0.21);
   vec2 fanUV = vWP.xz*0.010 + vec2(0.18*crag,0.13*seam);
   vec4 blocks = textureGrad(uTrailMaterial,fanUV,0.010*dx.xz,0.010*dy.xz);
@@ -1205,7 +1230,9 @@ void main(){
       relief+=transpose(bed)*(2.*scan.rg-1.)*dn*(.87-.32*compact);
     }
     alb=mix(alb,floorCol,soilWeight);
-    float surfaceRelief = mix(1.05,0.55,compact*(1.-grit));
+    // Dark pore edges anchor the small mineral inclusions in the tread.
+    alb*=1.-.35*dn*soilWeight*(1.-crumb)*(1.-grit);
+    float surfaceRelief = mix(1.25,0.79,compact*(1.-grit));
     vec3 soilSlope=vec3(relief.x,0.,relief.y);
     N=normalize(N+(soilSlope-N*dot(N,soilSlope))*soilWeight*surfaceRelief);
     rough=mix(rough,0.93-0.14*compact-0.16*grit,soilWeight);
@@ -1241,6 +1268,22 @@ void main(){
     alb=mix(alb,grass,apron);
     N=normalize(mix(N,grassNormal,apron));
   }
+  // Preserve clustered colour, relief and undergrowth shadows after
+  // discrete shoots retire. Project both layers in metres, across tile edges.
+  float sward=smoothstep(9.,39.,dist)*(1.-shore)*(1.-pathMask)*(1.-alpine)
+             *(1.-cliff)*(1.-rk)*smoothstep(.58,.90,vN.y);
+  if(sward>.001){
+    vec3 bankTuft=noiseSlope(mat2(.68,.32,-.32,.68)*p+.83*seam);
+    vec3 bedTuft=noiseSlope(p*.17+2.3*crag);
+    float resolve=1.-smoothstep(.44,1.85,max(length(terrainDx),length(terrainDy)));
+    float tufts=mix(.5,bankTuft.x,resolve);
+    vec3 growth=stand*mix(vec3(.22,.32,.31),vec3(.93,.78,.51),
+        smoothstep(.23,.84,.55*bedTuft.x+.45*tufts));
+    growth*=1.-.52*vCover;
+    alb=mix(alb,growth,sward*.76);
+    vec2 rug=.15*bedTuft.yz+.23*resolve*bankTuft.yz;
+    N=normalize(N-sward*vec3(rug.x,0.,rug.y));
+  }
   // Sand sorts into pockets of shingle. Loose cobbles here are actual settled meshes.
   float cobZ = smoothstep(0.34, 0.72, normalize(vN).y) * (1. - smoothstep(0.30, 0.83, bank)) * smoothstep(-1.6, -0.9, bank) * (1. - smoothstep(14., 32., dist)) * (1. - 0.6 * rk);
   // Only exposed faces need surface light. Caustics also tint indirect light
@@ -1263,8 +1306,10 @@ void main(){
     pore=mix(pore,0.23+0.69*(1.-grit.a)*(1.-chip),wcob);
     // Soft moving caustic patches break across the sand and gravel in sunlit shallows.
     float drift = dot(p, vec2(1.6, 1.0)) + uTime * 0.70 + 4.0 * n1;
-    float focus = 0.5 + 0.5 * sin(drift * 2.6 + sin(p.y * 1.7 - uTime * 0.43) * 2.8);
-    alb *= 1. + 0.48 * under * (1. - uNight) * sun * wcob * focus * focus * n2 * (1. - 0.85*uStorm);
+    float fold=sin(drift*2.6+sin(p.y*1.7-uTime*.43)*2.8);
+    float lattice=cos(dot(p,vec2(-3.4,7.2))+uTime*1.23+4.*n2+fold);
+    float focus=1.-smoothstep(.02,.34,abs(fold+.66*lattice));
+    alb *= 1. + 1.4 * under * (1. - uNight) * sun * wcob * focus * (1. - 0.85*uStorm);
   }
   // Fresh pressure darkens the loose grains even where an old path is fully packed.
   float printWear = smoothstep(0.03,0.59,wear)*(1.-under)*(1.-rk);
@@ -1531,7 +1576,7 @@ uniform int uGrassFields;
 ${grassPulseGLSL}
 #endif
 centroid out vec3 vWP; centroid out vec4 vGA; centroid out float vGlow; centroid out float vWet; centroid out vec3 vN; centroid out float vPatch;
-flat out vec4 vGrassColour; centroid out vec4 vAir; centroid out float vDry;
+flat out vec4 vGrassColour; centroid out vec4 vAir; centroid out float vDry, vHusk;
 void main(){
   vec4 aG = vec4((aRoot.xy - 0.5) * uExtent, uGrassHeight.x + aRoot.z * uGrassHeight.y, aDetail.w);
   int packed = int(aRoot.w*65535. + 0.5), cell = packed & 15;
@@ -1598,6 +1643,10 @@ void main(){
   float slender = step(shape, 0.43), broad = step(0.91, shape);
   float H = 0.52 * (0.62 + 0.76 * aR.y) * aR.w * (1. - 0.28 * trample) * mix(1., 1.14, slender) * mix(1., 0.78, broad)
           * mix(0.8, 1.2, tuft) * (1. - 0.28 * smoothstep(0.22, 0.68, tuftDist)) * (1. - 0.1 * edge);
+  // Long, narrow seed heads rise in colonies among shorter folded blades.
+  // The solver and the renderer use the same root hash and stem length.
+  float seedHead=step(.72,tuft)*step(.77,shape)*(1.-reed)*(1.-edge*.67);
+  H*=1.+seedHead*.47;
   // Sisters keep their arc length as detail retires. Only their screen
   // coverage fades, so a change in frame rate cannot push tips underground.
   if (sister) H *= sibling==2 ? 0.64+0.26*shape : 0.80+0.21*shape;
@@ -1607,13 +1656,15 @@ void main(){
            * mix(1.,0.68,slender)*mix(1.,1.19,broad)
            * mix(0.61,1.,smoothstep(0.42,1.,aR.w));
   float wd = W0 * (0.43 + 0.57*smoothstep(0.,0.27,by)) * pow(1.-by,0.75);
+  float husk=smoothstep(.64,.79,by);
+  wd=mix(wd,W0*(.12+.72*husk)*smoothstep(.0,.14,1.-by),seedHead);
   wd *= coverage*(sister ? 0.80 : 1.);
   // Each blade answers the same moving front with its own spring angle and
   // phase. Short shoots inside a tuft shelter behind its taller outer blades.
   float soak = smoothstep(0.05, 0.75, wet) * (1. - trample);
   vec2 away = toTuft / max(tuftDist, 0.04) * -1.;
   float crowded = 1. - smoothstep(0.12, 0.52, tuftDist);
-  float flexibility = mix(0.63, 1.27, shape) * (sister ? 0.79 : 1.);
+  float flexibility = (1.-.36*seedHead)*mix(0.63, 1.27, shape) * (sister ? 0.79 : 1.);
   float shelter = mix(0.68, 1., smoothstep(0.08, 0.66, H));
   float wake = 0.11 + 0.35 * shape + 0.15 * float(sister);
   float sweep=0., flutter=0.;
@@ -1705,7 +1756,9 @@ void main(){
   float young = smoothstep(0.83,0.98,tuft)*smoothstep(0.05,0.50,tip.r-tip.g);
   tip = mix(tip,mix(LEAF,NEW_GROWTH,0.63),young);
   tip = mix(tip, mix(NEW_GROWTH * vec3(0.98,0.78,0.67), tip*0.5+vec3(0.2,0.16,0.11),0.38), vDry);
+  tip*=mix(vec3(.68,.85,.83),vec3(1.18,1.11,.88),tuft);
   vGrassColour = vec4(tip,0.76*stand.a+0.24*tuft);
+  vHusk=seedHead*husk;
   vAir = airAt(p);
   gl_Position = project(p);
 #endif
@@ -1717,7 +1770,7 @@ const GRASS = program(grassHeader + meadowLodGLSL + valleyAir + floraPalette + b
 in float vContact;
 #endif
 centroid in vec3 vWP; centroid in vec4 vGA; centroid in float vGlow; centroid in float vWet; centroid in vec3 vN; centroid in float vPatch;
-centroid in float vDry; flat in vec4 vGrassColour; centroid in vec4 vAir; out vec4 o;
+centroid in float vDry, vHusk; flat in vec4 vGrassColour; centroid in vec4 vAir; out vec4 o;
 void main(){
   // Grass is drawn only in the main opaque pass. Keeping this shader opaque
   // lets tiled GPUs reject overlapping blades before evaluating their light.
@@ -1731,15 +1784,19 @@ void main(){
   float pn = vGrassColour.a;
   gc *= mix(0.8, 1.2, pn);
   gc = mix(gc, tip, smoothstep(0.55, 0.95, pn) * 0.2 * y);
-  float rootShade = mix(0.72, 1., smoothstep(0.,0.48,y));
+  float rootShade = mix(0.40, 1., smoothstep(0.,0.68,y));
   gc *= (0.89 + 0.22*vGA.y) * rootShade * (1.-0.37*vWet);
   // The central fold stays visible up close and blends out across subpixel blades.
   float footprint = max(fwidth(vGA.z), 0.012);
   float rib = (1. - smoothstep(0.035, 0.12 + footprint, abs(vGA.z))) * (1. - smoothstep(0.17, 0.72, footprint));
   float margin = smoothstep(0.62, 1., abs(vGA.z))*(1.-smoothstep(0.30,0.90,footprint));
   gc *= 1. + (0.24*rib + 0.11*margin) * smoothstep(0.05, 0.36, y);
+  gc=mix(gc,mix(vec3(.76,.49,.18),vec3(.95,.62,.54),rose),vHusk);
   vec3 sunlight=uSunCol*directLight(vWP)*animalVisibility(vWP);
   vec3 lit = floraLight(gc,vWP,normalize(vN),normalize(uCam-vWP),y,0.12*(1.-vDry),sunlight);
+  float againstSun=max(0.,dot(normalize(vWP-uCam),uSunDir));
+  float scatter=pow(againstSun,5.)*smoothstep(.20,.95,y);
+  lit+=sunlight*vec3(1.12,.91,.56)*(.32*gc+.08*vHusk)*scatter;
   if (vGlow > 0. && uNight > 0.) {
     // The root samples the field once for the bent shoot. Its sheath stays dark
     // while the soft blade and folded midrib briefly show their colony's pigment.
@@ -1967,18 +2024,38 @@ vec2 waveGrad(vec2 p, float pixelMetres, float clearLake){
   // Sheltered water seen at a grazing angle resolves broad swells. Let the
   // shorter creases soften with their projected footprint between gusts.
   float gusts = smoothstep(0.17, 1.3, vGust);
-  float shortWave = 1.-0.84*clearLake*(1.-gusts)*smoothstep(0.012,0.12,pixelMetres);
+  float shortWave = 1.-0.48*clearLake*(1.-gusts)*smoothstep(0.012,0.12,pixelMetres);
   g += vec2(0.8, 0.6) * cos(dot(p, vec2(0.8, 0.6)) * 1.3 + uTime * 1.1 + shear*2.6) * (0.016*shortWave);
   g += vec2(-0.5, 0.86) * cos(dot(p, vec2(-0.5, 0.86)) * 2.1 + uTime * 1.6 - shear*2.1) * (0.010*shortWave);
   g += vec2(0.2, -0.98) * cos(dot(p, vec2(0.2, -0.98)) * 3.7 + uTime * 2.2 + shear*3.3) * (0.006*shortWave);
   g += vec2(-0.9, -0.3) * cos(dot(p, vec2(-0.9, -0.3)) * 6.3 + uTime * 3.1 - shear*4.2) * (0.004*shortWave);
   // wind gust patches ("cat's paws"): the same rolling waves that move the grass roughen the water as they pass
   float capillary = 1. - smoothstep(0.15, 0.49, pixelMetres);
+  // Even in still weather a light breeze combs streaks across the basin.
+  // Filter the smallest train before it starts flickering on distant water.
+  float breeze=(.28+.65*smoothstep(-.29,.30,shear))*(1.-gusts);
+  gusts+=breeze;
+  g+=vec2(.89,-.46)*cos(dot(p,vec2(22.,-11.))-uTime*8.2+shear*9.)
+      *.034*breeze*(1.-smoothstep(.028,.105,pixelMetres));
   if (gusts * capillary > 0.) {
     g += WIND_DIR * cos(dot(p, WIND_DIR) * 9. - uTime * 5.3 + vnoise(p * 0.8) * 3.) * 0.048 * gusts * capillary;
     g += vec2(-WIND_DIR.y, WIND_DIR.x) * cos(dot(p, vec2(-WIND_DIR.y, WIND_DIR.x)) * 13. + uTime * 6.1) * 0.012 * gusts * capillary;
   }
-  return g;
+  // Short wind waves travel across the swell. Warp their phase by a
+  // slower crossing train, so crests split and reform rather than repeating.
+  float crossSea=sin(dot(p,vec2(1.84,-2.2))+2.7*uTime+4.*shear);
+  float windSea=cos(dot(p,vec2(3.6,1.85))-3.6*uTime+5.*shear+crossSea);
+  vec2 chop=vec2(.89,.46)*windSea+vec2(-.38,.33)*crossSea;
+  float band=1.-smoothstep(.045,.23,pixelMetres);
+  float broken=sin(dot(p,vec2(15.6,-4.3))-7.15*uTime+2.8*crossSea+windSea);
+  chop+=band*(vec2(.88,-.28)*broken+vec2(.36,.59)*
+    sin(dot(p,vec2(9.,18.))-8.4*uTime+2.*windSea+broken));
+  // Capillary ripples are only resolved close to the eye. Their projected
+  // footprint also widens the specular response as they become subpixel.
+  float fine=1.-smoothstep(.019,.086,pixelMetres);
+  vec2 ripple=vec2(.98,.20)*sin(dot(p,vec2(47.,9.6))-12.1*uTime+3.*broken)
+             +vec2(-.51,.67)*cos(dot(p,vec2(-29.,38.))+12.3*uTime+2.7*windSea);
+  return g+(chop*(.054+.061*breeze)+.047*fine*ripple)*max(clearLake,1.35*uStorm);
 }
 void main(){
   float depth = vDepth + vWave;
@@ -2005,11 +2082,15 @@ void main(){
     currentCap=0.065*stream*smoothstep(0.84,1.,sin(flow));
   }
   vec2 fineWake=vec2(0.);
+  float aeration=0.;
 #ifdef SWIM_WAKE
-  fineWake=swimmerSlope(p,
+  vec3 wake=swimmerWake(p,
     downstream*stream*(.24+.64*smoothstep(.02,.57,depth))+WIND_DIR*.085*clamp(vGust,0.,1.7),level,pixelMetres);
-  fineWake*=smoothstep(.012,.075,depth);
+  fineWake=wake.xy*smoothstep(.012,.075,depth);
+  aeration=wake.z*smoothstep(.015,.11,depth);
 #endif
+  // A thin film on sand cannot support the same waves as open water.
+  g*=mix(.23,1.,smoothstep(.0,.36,depth));
   g+=fineWake;
   vec3 N = normalize(vec3(-g.x, 1., -g.y));
   vec3 V = normalize(uCam - vWP); float NdV = clamp(dot(N, V), 0., 1.);
@@ -2019,7 +2100,7 @@ void main(){
   // the waves bend the mirrored picture less toward the frame's edges, so nothing is ever read from outside it
   vec2 suv = gl_FragCoord.xy / uRes;
   float frame = smoothstep(0., 0.06, min(min(suv.x, suv.y), min(1. - suv.x, 1. - suv.y)));
-  vec2 warped = suv + distortion * mix(0.065, 0.16, NdV) * frame;
+  vec2 warped = suv + distortion * mix(0.095, 0.22, NdV) * frame;
   float planar = 1. - smoothstep(0.08, 0.85, abs(level - uMirrorLevel));
   vec3 refl = texture(uRefl, clamp(warped, 0., 1.)).rgb;
   if (planar < 1.) {
@@ -2033,16 +2114,16 @@ void main(){
   float cosWater = sqrt(0.4375 + 0.5625 * NdV * NdV);
   float rayDown = 0.75 * V.y + (cosWater - 0.75 * NdV) * N.y;
   float path = max(0., depth) / max(0.25, rayDown);
-  float through = exp(-path * (mix(0.43, 0.54, stream) - 0.14*clearLake));
+  float through = exp(-path * (mix(0.55, 0.59, stream) + 0.40*clearLake));
   float absorb = 1. - through;
   // Red light dies out fastest. T*(1-loss*(1-T)) blends one and two absorption
   // lengths per channel using one exponential. Scattering takes the complementary share.
-  vec3 loss = vec3(0.78, 0., 0.16) + clearLake*vec3(0.21,0.,-0.15);
+  vec3 loss = vec3(0.78, 0., 0.16) + clearLake*vec3(.2,.32,.32);
   float scatter = (1. - F) * absorb;
   // The shoal returns more blue-green light from suspended minerals. The
   // shallower it gets, the more of the actual sand and stones show through.
-  vec3 shoal = vec3(0.046, 0.255, 0.184) + clearLake*vec3(-0.008,0.072,0.138);
-  vec3 basin = vec3(0.008, 0.077, 0.117) + clearLake*vec3(-0.001,0.024,0.029);
+  vec3 shoal = vec3(0.046, 0.255, 0.184) + clearLake*vec3(-0.035,-0.127,-0.074);
+  vec3 basin = vec3(0.008, 0.054, 0.079) + clearLake*vec3(-0.006,-0.031,-0.047);
   vec3 body = mix(shoal, basin, absorb) * (1. + loss * through);
   float sun = directLight(vWP);
   body *= ambient(N) * 2.8 + uSunCol * sun * (0.12 + 0.14 * max(uSunDir.y, 0.));
@@ -2055,14 +2136,29 @@ void main(){
     float scatterLight = planktonLight(charge) * (disturbance.a/(0.025+disturbance.a));
     body += vec3(0.067,0.39,0.29)*scatterLight*uNight*uNight;
   }
+  // The reflection is already lit. Keep its moving facets distinct from
+  // the attenuated light returning from the lake bed.
+  refl*=mix(vec3(1.),vec3(.42,.55,.62),clearLake);
+  // Storm troughs pick up the dark water column between bright sky facets.
+  refl*=mix(vec3(1.),vec3(.38,.52,.64),uStorm*(1.-uNight));
+  body*=mix(vec3(1.),vec3(.11,.19,.26),uStorm*(1.-uNight));
   float alpha = F + scatter;
   vec3 col = (F * refl + scatter * tonemap(fogged(body, vWP))) / max(alpha, 0.022);
   vec3 Hh = normalize(uSunDir + V);
   // Unresolved ripples spread the same reflected sunlight across a wider lobe.
   float roughWater = clamp(vGust*0.38 + uStorm*0.46 + pixelMetres*2.4, 0., 1.);
-  float gloss = mix(610., 185., roughWater);
-  float sunGlint = pow(clamp(dot(N, Hh), 0., 1.), gloss) * (gloss * 0.0069);
-  col += tonemap(uSunCol * sun * sunGlint * F) * (1. - 0.85 * uNight);
+  // Integrate the solar disc over the unresolved normal distribution.
+  // A narrow core sits inside the broader glint from wind-ruffled facets.
+  float nh=clamp(dot(N,Hh),0.,1.);
+  float width=mix(.00024,.0075,roughWater*roughWater);
+  float lobe=1.-nh*nh;
+  float core=width/(PI*(width+lobe)*(width+lobe));
+  float veil=.026/(PI*(.026+lobe)*(.026+lobe));
+  float fresnel=.022+.978*pow(1.-max(0.,dot(V,Hh)),5.);
+  float sparkle=(.42*core+.055*veil)*fresnel/(4.*max(.15,NdV));
+  // Keep the reflected disc from bleaching an unbroken stripe to the far bank.
+  float masking=smoothstep(.0,.17,NdV)*smoothstep(.0,.22,uSunDir.y);
+  vec3 glitter=tonemap(uSunCol*sun*masking*sparkle)*(1.-.9*uNight)*(1.-.9*uStorm);
 
   // A tilted crest reflects a brighter or darker part of the overcast sky.
   if (uStorm > 0.005) {
@@ -2079,12 +2175,21 @@ void main(){
   col*=1.-0.29*skylight*smoothstep(0.,0.20,-tilt);
   col+=(0.19*refl+0.23*col+vec3(0.037,0.054,0.057))*(face/(face+0.15))*skylight;
   float splashCap=smoothstep(0.015,0.073,disturbance.x)*smoothstep(0.067,0.30,steepness);
-  float cap=min(1.,front.w+0.58*splashCap);
+  float cap=min(1.,front.w+.93*splashCap);
+  if(uStorm>.001){
+    float crest=windSwell(p,uTime).w;
+    float breaking=smoothstep(.68,.97,crest)*smoothstep(.14,.68,depth);
+    cap=min(1.,cap+breaking*uStorm*smoothstep(.16,.72,vGust+.84*vnoise(.82*p-.39*uTime)));
+  }
+  // A high wave rolls over only when the face also steepens. This
+  // keeps low ripples and the smooth centre of an impact free of foam.
+  float spill=smoothstep(.035,.112,vWave)*smoothstep(.13,.32,length(g));
+  cap=max(cap,spill*smoothstep(.04,.30,depth));
   float swash=(1.-smoothstep(0.024,0.16,abs(depth-0.041)))*(0.045+0.61*front.w);
   float whitewater=plungeFoam(p,uTime)*smoothstep(0.,0.23,depth);
   // Residual bubbles follow the same advected contact field as the plankton.
   // They break up along wave faces and lose their white tips as the water settles.
-  float churn=(1.-uNight)*smoothstep(0.05,0.57,disturbance.a)*(0.24+0.76*smoothstep(0.010,0.107,steepness));
+  float churn=(1.-uNight)*smoothstep(0.028,0.38,disturbance.a)*(0.24+0.76*smoothstep(0.010,0.107,steepness));
   // Deep, undisturbed water has no foam. Only evaluate the noise bands
   // whose amplitude can contribute to this fragment.
   float breaker=0., foam=0., wash=0.;
@@ -2093,21 +2198,32 @@ void main(){
     if (cap>0.) breaker=cap*smoothstep(0.19,0.80,wash+0.23*(vnoise(15.*p-0.45*uTime)-0.5));
     if (churn>0.001) {
       float flecks=smoothstep(0.51,0.77,vnoise(p*21.+wash*1.6-downstream*uTime*(0.22+stream)));
-      foam=churn*(0.10+0.50*flecks);
+      foam=churn*(0.13+0.61*flecks+0.16*smoothstep(.09,.24,steepness));
     }
+  }
+  // Air pockets catch skylight even when no facet reflects the sun.
+  // Break the two wake arms into lacy streaks, fading out at subpixel scale.
+  if(aeration>.008){
+    vec2 field=p-downstream*stream*uTime*.36;
+    float cells=vnoise(field*12.+disturbance.yz*1.8+.32*uTime);
+    float fleck=mix(vnoise(field*53.+cells*2.3),.5,smoothstep(.01,.06,pixelMetres));
+    float lace=smoothstep(.42,.78,cells*.57+fleck*.43+.075*aeration);
+    foam+=min(1.,aeration)*(.12+1.12*lace);
   }
   float bankFoam=swash+currentCap*smoothstep(0.44,0.74,wash);
   if (bankFoam>0.) foam+=bankFoam*shoreFroth(p);
   foam=min(1.,foam+breaker+whitewater);
-  col = mix(col, tonemap(vec3(0.75, 0.82, 0.82) * (ambient(N) * 2.4 + uSunCol * sun * 0.16)), min(1.,foam*0.58+whitewater*0.38+breaker*0.20));
-  alpha = min(1., alpha + foam * 0.2);
+  col = mix(col, tonemap(vec3(0.75, 0.82, 0.82) * (ambient(N) * 2.4 + uSunCol * sun * 0.16)), min(1.,foam*0.63+whitewater*0.38+breaker*0.31));
+  alpha = min(1., alpha + foam * (0.2+.34*min(1.,aeration)));
   // the bed and whatever stands in the water, seen through the surface: bent by the same waves, more as it deepens,
   // and tinted by the water it passes through. At the very edge the true bed shows, unbent.
   vec2 bend = suv - distortion * clamp(depth * 0.25, 0., 0.09) * frame;
-  vec3 transmission = 1. - loss * absorb;
+  vec3 transmission = (1. - loss * absorb)*exp(-clearLake*path*vec3(2.2,.46,.78));
   if (uHDR < 0.5) transmission = pow(transmission,vec3(1./2.2));
   vec3 under = texture(uUnder, clamp(bend, 0.002, 0.998)).rgb * transmission;
-  vec3 surface = mix(under,col,alpha);
+  // Specular radiance reflects at the interface, independent of how
+  // much light makes it back through the water column.
+  vec3 surface = mix(under,col,alpha)+glitter*(1.-foam*.84)*smoothstep(0.,.09,depth);
   if (uNight > 0. && disturbance.a > 0.) {
     // Lit plankton remain visible in a trough. Their wave's signed height
     // (metres) and moon-facing slope change the colour and intensity smoothly.
@@ -2129,13 +2245,20 @@ void main(){
 const WATERP = program(waterVertex, waterFragment);
 const WAKE_WATER = program(waterVertex, '#define SWIM_WAKE\n' + swimmerWakeGLSL + waterFragment);
 
-const SPECIMEN = GRASS_LAB || TEST ? null : program(WORLD_VS + `
-in vec3 aPos; in vec2 aMaterial; in vec3 aPattern, aFleshNormal; out vec3 vFleshNormal; out vec3 vPattern; flat out vec4 vFront; uniform vec4 uFront[${specimenCount}]; uniform int uPicked;
+const SPECIMEN = GRASS_LAB || TEST ? null : program(WORLD_VS + BRUSH_VS + `
+in vec4 aRoot; in vec3 aPos; in vec2 aMaterial; in vec3 aPattern, aFleshNormal; out vec3 vFleshNormal; out vec3 vPattern; flat out vec4 vFront; uniform vec4 uFront[${specimenCount}]; uniform int uPicked;
 out vec3 vWP; out float vTissue; flat out int vItem;
 void main(){
   vWP=aPos; vFleshNormal=aFleshNormal; vPattern=aPattern; vItem=int(aMaterial.x); vFront=uFront[vItem]; vTissue=aMaterial.y;
   bool picked=vItem>=3 && vItem<6 && (uPicked & (1<<max(0,vItem-3)))!=0;
-  gl_Position=picked ? vec4(2.,2.,2.,1.) : project(aPos);
+  if(vItem>=6 && aRoot.w<2.){
+    float h=clamp(aPattern.z/1.48,0.,1.);
+    vec3 bend=brushBend(aRoot.xyz+vec3(0.,.61*aRoot.w,0.))*.29;
+    bend.xz+=WIND_DIR*windWave(aRoot.xz)*uWind*.047;
+    vWP+=bend*h*h*aRoot.w;
+    vFleshNormal.y-=dot(bend.xz,vFleshNormal.xz)*1.35*h;
+  }
+  gl_Position=picked ? vec4(2.,2.,2.,1.) : project(vWP);
 }`, `in vec3 vWP; in float vTissue; flat in int vItem; in vec3 vPattern, vFleshNormal; flat in vec4 vFront; uniform int uHits; uniform float uClip; out vec4 o;
 void main(){
   if(vWP.y<uClip) discard;
@@ -2148,6 +2271,7 @@ void main(){
     n=normalize(mix(n,soft,.85));
   }
   vec3 pigment=cap ? vec3(.13,.71,.78) : vec3(.46,.22,.085);
+  if(vItem>=6) pigment=mix(vec3(.35,.088,.035),vec3(.78,.405,.095),.5+.5*sin(3.17*float(vItem)));
   if(spent) pigment=vec3(.19,.14,.095);
   vec2 grainUV=vec2(dot(vWP.xz,vec2(.78,.63)),vWP.y);
   float grain=vnoise(grainUV*8.)+.38*vnoise(grainUV*27.);
@@ -2155,7 +2279,8 @@ void main(){
   float colour=clamp(vTissue+.21*(grain-.69),0.,1.);
   vec3 albedo=mix(vec3(.16,.145,.13),pigment,colour)*(.72+.30*grain);
   albedo*=1.-(cap?.11:.28)*veins;
-  vec3 c=albedo*(ambient(n)*1.8+uSunCol*directLight(vWP)*max(dot(n,uSunDir),0.));
+  float sunlit=directLight(vWP);
+  vec3 c=albedo*(ambient(n)*1.8+uSunCol*sunlit*max(dot(n,uSunDir),0.));
   if(cap && !spent) c+=pigment*colour*(.12+.56*uNight)*(.60+.40*veins);
   if(!cap){
     vec2 q=vPattern.xy-vec2(.08,0.);
@@ -2167,6 +2292,12 @@ void main(){
     float fibrePhase=15.*atan(q.y,q.x+.00001)+2.*grain+1.5*vPattern.z;
     float fibre=sin(fibrePhase)*(1.-smoothstep(.5,2.,fwidth(fibrePhase)));
     c*=1.+mix(.075,.025,capSkin)*fibre+capSkin*(.12*grainBand+.20*(fleck-.5));
+    if(vItem>=6){
+      float edge=smoothstep(.29,.57,radius)*capSkin;
+      float scales=smoothstep(.71,.90,fleck+.12*grainBand);
+      c+=vec3(.86,.55,.28)*(.34*scales*capSkin+.17*edge)*(ambient(n)+.4*uSunCol*max(0.,dot(n,uSunDir)));
+      c+=vec3(.36,.125,.024)*edge*(.12+max(0.,dot(-n,uSunDir)))*uSunCol*sunlit;
+    }
     if(capSkin>.01){
       // Folds on the underside catch diffuse light even after the pulse fades.
       float fold=sin(32.*atan(q.y,q.x)+.7*sin(12.*radius+seed));
@@ -3319,25 +3450,30 @@ function uploadRidgeTrees(mesh) {
   const random=rng(40119), sites=[];
   const sectors=mesh.sectors, stride=sectors+1;
   for(let id=0;id+stride+1<mesh.pos.length/3;id++) {
-    if(id%stride===sectors || random()>0.22) continue;
+    if(id%stride===sectors || random()>(lightMode?.29:.58)) continue;
     const k=3*id, x=mesh.pos[k], y=mesh.pos[k+1], z=mesh.pos[k+2];
     if(Math.max(Math.abs(x),Math.abs(z))<NEAR.half+8 || Math.hypot(x,z)>metres(520) ||
        y<8 || y>80 || mesh.packedNormals[id*4+1]<21500) continue;
     const grove=vnoise(x*0.044,z*0.044);
-    if(grove<0.46 || y>32+42*grove) continue;
+    const pocket=.70*grove+.30*vnoise(.13*x+7,.13*z-2);
+    if(pocket<.44 || y>31+39*pocket) continue;
     // Barycentric placement on the rendered ring triangle keeps every root grounded.
     let a=random(), b=random();
     if(a+b>1) { a=1-a; b=1-b; }
     for(let j=k;j<k+3;j++) sites.push(mesh.pos[j]+a*(mesh.pos[j+3]-mesh.pos[j])+b*(mesh.pos[j+3*stride]-mesh.pos[j]));
     sites[sites.length-2]-=0.24;
-    sites.push(2.4+3.1*random());
+    sites.push((2.8+4.8*random())*(1.17-.35*sm(30,70,y)));
   }
-  // Two interlocking whorls, each crossed in world space for oblique views.
+  // Tapered overlapping whorls retain a solid volume at oblique angles.
   const crown=[];
-  for(const [base,tip,radius] of [[0,0.76,0.31],[0.33,1,0.23]]) {
-    crown.push(-radius,base,0, 0,tip,0, radius,base,0, 0,base,-radius, 0,tip,0, 0,base,radius);
+  for(const [base,tip,radius,phase] of [[0,.68,.31,0],[.27,.88,.245,.57],[.56,1,.153,1.1]]){
+    for(let i=0;i<5;i++){
+      const a=phase+2*Math.PI*i/5,b=phase+2*Math.PI*(i+1)/5;
+      crown.push(radius*Math.cos(a),base,radius*Math.sin(a),0,tip,0,
+                 radius*Math.cos(b),base,radius*Math.sin(b));
+    }
   }
-  return {count:sites.length/4,vao:vao([
+  return {count:sites.length/4,vertices:crown.length/3,vao:vao([
     {loc:loc(RIDGE_TREES,'aCrown'),size:3,data:Float32Array.from(crown)},
     {loc:loc(RIDGE_TREES,'aSite'),size:4,data:Float32Array.from(sites),div:1}])};
 }
@@ -3473,7 +3609,11 @@ function buildValley() {
         petal=.81*bedGrass*sm(.04,.86,band);
         pollen=.72*bedGrass*sm(.1,.84,-band);
       }
-      writeMeadowColour(colours,k,0.60*stand+0.40*tuftBed,shade,Math.max(damp,0.76*landing),heath*(1-Math.max(hill,arch)),Math.max(petal,blush,rose*(1-hill)),pollen);
+      // Drift bands connect blade height and pigmentation to the very
+      // same stand sampled by the hillside once the blades thin out.
+      const driftBand=sm(.24,.76,vnoise(.17*x+.075*z+stand,.105*z-.052*x+.42*tuftBed));
+      const straw=.63*sm(.58,.96,driftBand)*(1-damp)*(1-shade);
+      writeMeadowColour(colours,k,.46*stand+.22*tuftBed+.32*driftBand,shade,Math.max(damp,.76*landing,.53*(1-driftBand)),Math.max(straw,heath*(1-Math.max(hill,arch))),Math.max(petal,blush,rose*(1-hill)),pollen);
       if (GRASS_LAB) {
         data[i] = 1;
         data[i+1] = 0.68 + 0.48*(1-sm(PLOT.z-2,PLOT.z+4,z)) + 0.17*tuftBed;
@@ -3508,8 +3648,8 @@ function buildValley() {
       const distance = trailDistance(x,z);
       data[i + 2] = 1 - sm(0.9,2.7,distance);
       const opening = (1-0.77*shade)*sm(1.1,3.8,distance)*sm(0.58,0.88,grade);
-      const short = 0.72 + 0.16*tuftBed;
-      const tall = 1.18 + 0.22*tuftBed + 0.11*stand;
+      const short = .48+.26*tuftBed+.33*driftBand;
+      const tall = .88+.24*tuftBed+.58*driftBand+.15*stand;
       const meadow = Math.max(rose*0.95,opening*(0.46+0.54*stand));
       const openGrass=.55+.45*sm(.82,1.16,meadowDistance(x,z));
       data[i+1] = bedGrass*(.95+.87*tuftBed) + openGrass*(clearingAt(x,z) ? .45 : 1)*(short+(tall-short)*meadow)*(1-0.17*tread)*(1-0.20*heath)*(1-0.58*landing+0.12*pockets);
@@ -3518,7 +3658,7 @@ function buildValley() {
   const pl = plantScatter(sc, near, shelterAt);
   const plants = GRASS_LAB ? null : new Tiled(PLANT, { aP: pl.P, aF: pl.F, aS2: pl.S2 },
     pl.P, i => 0.2 + 1.8 * pl.P[i * 4 + 3] * pl.F[i * 4 + 1], 25, 24, 0.06);
-  const heightRange = bakeGroundLight(gl, EXTENT, (x, z) => nearH(near, x, z), waterLevel, sc, stands, pl);
+  const heightRange = bakeGroundLight(gl, EXTENT, (x, z) => nearH(near, x, z), waterLevel, sc, stands, pl, [], SPECIMEN ? drumcapBeds : []);
   bakeFloraSpill(pl);
   const wildlife = lightMode || TEST || GRASS_LAB ? null : createWildlife(gl, ANIMAL, (x,z) => nearH(near,x,z), outsideView, touch);
   const sailwings = createSailwings({ gl, program, vao, worldVertex: WORLD_VS, groundAt: (x, z) => nearH(near, x, z), waterLevel, riverX, sc, stands, random: rng(971), windAt: (x,z) => wind.sample(x,z)*windStrength(), outsideView });
@@ -3789,6 +3929,27 @@ void main(){
 const P_TEMPORAL = program(FSQ, temporalFragment), P_MIST = program(FSQ, mistFragment);
 const P_FINAL = program(FSQ, viewRay + historyColor + `uniform sampler2D tScene, tBloom, tMist; uniform float uBloom; in vec2 vUv; out vec4 o;
 vec3 acesF(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0., 1.); }
+// Opposite horizon samples cancel the slope of a flat surface. Reject
+// distant silhouettes in pairs to avoid dark outlines against sky or water.
+float contactShade(){
+  float z=viewDepth(texture(tDepth,vUv).r);
+  if(z>=32.)return 1.;
+  vec2 pixel=1./vec2(textureSize(tDepth,0));
+  float metres=2.*length(uRayUp)*pixel.y*z;
+  float occlusion=0.;
+  vec2 axis=vec2(1.,0.);
+  for(int i=0;i<4;i++){
+    float radius=clamp((i%2==0 ? .048 : .146)/metres,1.5,18.);
+    vec2 offset=pixel*round(axis*radius);
+    vec2 h=z-vec2(viewDepth(texture(tDepth,vUv+offset).r),viewDepth(texture(tDepth,vUv-offset).r));
+    float r=metres*length(offset/pixel);
+    vec2 slope=h*inversesqrt(h*h+r*r);
+    float falloff=1.-smoothstep(.19,.55,max(abs(h.x),abs(h.y)));
+    occlusion+=max(0.,slope.x+slope.y-.08)*falloff;
+    axis=mat2(.707107,.707107,-.707107,.707107)*axis;
+  }
+  return 1.-min(.36,.125*occlusion)*(1.-smoothstep(15.,32.,z));
+}
 // Bilateral upsampling keeps air behind a nearby leaf or bank on its own side of the edge.
 vec4 valleyMist(){
   vec4 local=texture(tMist,vUv);
@@ -3810,22 +3971,24 @@ vec4 valleyMist(){
 }
 void main(){
   vec3 c = unpackLight(texture(tScene, vUv).rgb), b = texture(tBloom, vUv).rgb;
+  c *= mix(0.48,1.,uHDR)*(contactShade()-1.)+1.;
   vec4 fog = valleyMist();
   if (uHDR > 0.5) c = pow(acesF((c + b * uBloom) * fog.a + fog.rgb), vec3(1. / 2.2));
   else c = pow(clamp(pow(clamp(c + b * uBloom * 0.7, 0., 1.), vec3(2.2)) * fog.a + fog.rgb, 0., 1.), vec3(1./2.2));
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   float clear = (1.-uNight)*(1.-uStorm);
+  c*=mix(vec3(1.),vec3(.74,.86,.98),uStorm*(1.-uNight)*(1.-smoothstep(.48,.99,l)));
   // Keep the quiet coat colours legible among much stronger leaf pigments.
   float chroma = max(c.r,max(c.g,c.b)) - min(c.r,min(c.g,c.b));
-  float vibrance = (0.075 + 0.04*clear) * (1.-smoothstep(0.17,0.65,chroma)) * (1.-smoothstep(0.64,0.96,l))
-                 - 0.09*clear*smoothstep(0.25,0.58,chroma);
+  float vibrance = (0.055 + 0.015*clear) * (1.-smoothstep(0.17,0.65,chroma)) * (1.-smoothstep(0.64,0.96,l))
+                 - 0.19*clear*smoothstep(0.21,0.55,chroma);
   c += (c - l) * vibrance;
-  c *= 1. + 0.29*clear*(l-0.35)*(1.-l);
+  c *= 1. + 0.72*clear*(l-0.40)*(1.-l);
   // Retain cool skylight in open shadows and a straw-coloured shoulder on
   // sunlit fur and earth. White snow and the star stay neutral.
   float shadow = (1.-smoothstep(0.16,0.48,l))*smoothstep(0.015,0.14,l);
   float sunlit = smoothstep(0.40,0.73,l)*(1.-smoothstep(0.76,0.97,l));
-  c += clear*(vec3(0.001,0.008,0.012)*shadow + vec3(0.011,0.003,-0.009)*sunlit);
+  c += clear*(vec3(0.001,0.008,0.012)*shadow + vec3(0.019,0.005,-0.013)*sunlit);
   vec2 q = vUv - 0.5; c *= 1. - dot(q, q) * 0.32;
   c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.;
   o = vec4(c, 1.); }`);
@@ -3973,8 +4136,9 @@ function postProcess(VP, eye, b, w, h, t, tanX, tanY, jitter) {
   gl.uniform1i(P_FINAL.u('tDepth'), 15); gl.uniform2fv(P_FINAL.u('uDepthRange'), depthRange);
   gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, history.t); gl.uniform1i(P_FINAL.u('tScene'), 4);
   gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, post.mips[0].t); gl.uniform1i(P_FINAL.u('tBloom'), 5);
+  gl.uniform3f(P_FINAL.u('uRayUp'), b.u[0]*tanY, b.u[1]*tanY, b.u[2]*tanY);
   gl.uniform1f(P_FINAL.u('uNight'),night); gl.uniform1f(P_FINAL.u('uStorm'),storm);
-  gl.uniform1f(P_FINAL.u('uBloom'), 0.085); gl.uniform1f(P_FINAL.u('uHDR'), HDR ? 1 : 0);
+  gl.uniform1f(P_FINAL.u('uBloom'), 0.15); gl.uniform1f(P_FINAL.u('uHDR'), HDR ? 1 : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   if (reconstruct) {
     pass(P_RECONSTRUCT, null, canvas.width, canvas.height, post.display.t);
@@ -4000,6 +4164,7 @@ let simT = 0, denseUpload = null;
 const grassPulses = new GrassPulses(WORLD_HALF);
 const pawTracks = !TEST && createPawTracks(gl,program,terrainFloor);
 let pawRipples = 0, lastPawRipple = null;
+const spray=createWaterSpray(gl,program,WORLD_VS,vao,rng(2407));
 const pawContacts = createPawContacts(terrainFloor,
   (x,z,ground)=>stoneTop(x,z,player.y+.18,ground), waterLevel,
   (x,z,depth,radius,leg)=>{
@@ -4019,14 +4184,15 @@ const pawContacts = createPawContacts(terrainFloor,
     if(surface.touchShore(x,z,level,load,.52)){
       terrainState.glow.contact(x,z,.29); pawRipples++;
       lastPawRipple={x,z,depth};
+      spray.impact(simT,x,level,z,load*sm(.025,.14,depth));
     }
   });
-const swimmerWake=createSwimWake(surface,waterLevel,(x,z,energy) => terrainState.glow.contact(x,z,energy));
+const swimmerWake=createSwimWake(surface,waterLevel,(x,z,energy) => terrainState.glow.contact(x,z,energy),spray.bow);
 
 function setMode(m) {
   // Dense rows overwrite the whole image. All three layers can reuse the same staging buffer.
   denseUpload = m === DENSE ? (denseUpload ?? new Uint8Array(N * N)) : null;
-  mode = m; sailwings.reset(); surface.reset(); swimmerWake.reset(); grassPulses.reset(); post.previous = null;
+  mode = m; sailwings.reset(); surface.reset(); swimmerWake.reset(); spray.reset(); grassPulses.reset(); post.previous = null;
   if (pawTracks) pawTracks.reset();
   pawContacts.reset(); pawRipples = 0; lastPawRipple = null;
   acc = { frames: 0, t: 0, ms: 0, up: 0 }; wall = 0;
@@ -4044,7 +4210,10 @@ function footstep(x, z, inWater, wetFeet, run, depth = 0.35) {
   }
 }
 function wetContact(x,z,strength,energy) {
-  if (surface.touch(x,z,strength,energy)) terrainState.glow.contact(x,z,0.55*energy);
+  if(surface.touch(x,z,strength,energy)){
+    terrainState.glow.contact(x,z,0.55*energy);
+    if(strength>.5) spray.impact(simT,x,waterLevel(x,z),z,strength);
+  }
 }
 function splash(x, z, water, strength = 1.4, at = simT) {
   sailwings.startle(x, water ? waterLevel(x,z) : H(x,z), z, at, strength);
@@ -4270,13 +4439,19 @@ function climbingSupport(x, z, terrain = H(x,z)) {
   return support;
 }
 
-function updateFox(dt, ground, distance, alongBody, running) {
+const rideContact={};
+function updateFox(dt, ground, distance, alongBody, running, groundRise) {
   const ease = -Math.expm1(-15*dt);
   const x = player.x, z = player.z, size = Math.sqrt((fox?.contactScale ?? 1)*(fox?.bodyScale ?? 1));
   const f = Math.sin(foxPose.yaw), g = -Math.cos(foxPose.yaw);
   const span = 0.44 * size, width = 0.20 * size;
   // Sample the paws' reach, including the lip before the body reaches a stone.
   const skimming=slide.ride.active && slide.ride.water;
+  // Feed the local wave slopes back into the damped support plane. Keep
+  // the collision body on the mean surface so steering is unaffected.
+  const afloat=(skimming || player.swimming) && surface.contactAt(x,z,rideContact);
+  const waterPitch=afloat ? Math.atan(f*rideContact.slopeX+g*rideContact.slopeZ) : 0;
+  const waterRoll=afloat ? Math.atan(g*rideContact.slopeX-f*rideContact.slopeZ) : 0;
   const pawHeight = (ahead, side) => player.grounded && !skimming
     ? climbingSupport(x + ahead*f + side*g, z + ahead*g - side*f) : ground;
   const fl = pawHeight(span,width), fr = pawHeight(span,-width);
@@ -4287,17 +4462,24 @@ function updateFox(dt, ground, distance, alongBody, running) {
   // paw leaves a diagonal residual that the individual legs can take up.
   const diagonal = Math.max(-0.09*size,Math.min(0.09*size,(fl-fr-hl+hr)*0.25));
   const flying = !player.swimming && !player.grounded;
-  const pitch = flying ? 0.21*Math.tanh(player.vy/3) : player.swimming ? (fox?.swimPitch ?? .065) : Math.atan(Math.max(-3.4,Math.min(3.4,(front-rear)/(2*span))));
+  // Authored leaps already pitch through the shoulders and hips. Add only
+  // a small trajectory correction instead of tipping the entire rig twice.
+  const pitch = flying ? (fox?.jump ? .062 : .21)*Math.tanh(player.vy/3) : player.swimming ? (fox?.swimPitch ?? .065) : Math.atan(Math.max(-3.4,Math.min(3.4,(front-rear)/(2*span))));
   const roll = flying ? 0 : player.swimming ? 0.026*Math.sin(2*Math.PI*player.stroke)
     : Math.atan(Math.max(-0.80,Math.min(0.80,(right-left)/(2*width))));
-  foxPose.pitch += (pitch - foxPose.pitch) * ease;
-  foxPose.roll += (roll - foxPose.roll) * ease;
+  const response=afloat ? -Math.expm1(-8*dt) : flying ? ease :
+    -Math.expm1(-(15+13*sm(.04,.44,Math.abs(pitch-foxPose.pitch)))*dt);
+  foxPose.pitch += (pitch + .064*Math.tanh(waterPitch*3) - foxPose.pitch) * response;
+  foxPose.roll += (roll + .09*Math.tanh(waterRoll*3) - foxPose.roll) * response;
   foxPose.landingTime += dt;
   const settle = player.grounded ? foxPose.impact * sm(0,0.055,foxPose.landingTime) * (1-sm(0.055,0.23,foxPose.landingTime)) : 0;
   const rideHeight=slide.ride.active?Math.max(0,player.y-ground):0;
   const padClearance = fox?.jump && !player.swimming && (!slide.ride.active || fox.species.rigId==='Rivergale') ? 0 : .02;
   const sole = ground + rideHeight + Math.min(0.10*size,Math.max(-0.05,0.225*(front+rear-2*ground))) + padClearance;
-  foxPose.height = player.grounded ? Math.max(ground - 0.05, foxPose.height + (sole-foxPose.height)*ease) : player.y + padClearance;
+  // Carry the previous support plane up the grade before damping suspension.
+  // Limit the carry at a vertical ledge so a stone cannot snap the entire rig.
+  const carried=foxPose.height+Math.max(-.55*distance,Math.min(.70*distance,groundRise));
+  foxPose.height = player.grounded ? Math.max(ground - 0.05, carried + (sole-carried)*ease) : player.y + padClearance;
   if (flying && fox?.jump) {
     chase.height = followFlightHeight(chase.height, player.y, player.vy, dt);
   } else {
@@ -4307,7 +4489,7 @@ function updateFox(dt, ground, distance, alongBody, running) {
   const reverse = Math.abs(alongBody) > 0.0001 ? alongBody < 0 : foxPose.backing;
   const stride = Math.max(distance, Math.abs(foxPose.turn)*0.33) * (reverse ? -1 : 1);
   const phase = player.grounded || player.swimming ? -1 : Math.min(0.94, 0.24 + 0.70*player.flight/(player.flightDuration ?? jumpDuration));
-  const grade = player.grounded ? Math.max(-1, Math.min(1, (front-rear)/(2*span))) * sm(0.1,0.6,distance/dt) : 0;
+  const grade = skimming ? .38*waterPitch : player.grounded ? Math.max(-1, Math.min(1, (front-rear)/(2*span))) * sm(0.1,0.6,distance/dt) : 0;
   const travelSpeed = flying ? Math.hypot(player.vx,player.vz) : distance/dt;
   fox?.advance(dt,stride,running && (!!fox?.jump || distance/dt>2),foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride,travelSpeed,fox.species.id==='Aven' ? {x,z,yaw:foxPose.yaw} : null);
 }
@@ -4403,7 +4585,7 @@ async function chooseAnimal(species, seed=individualSeed(species,readPreference)
     portrait.hidden = false;
     document.getElementById('morphAffinity').textContent = species.affinity;
     slide.reset(); swimFromSlide=0;
-    document.getElementById('bSlide').disabled=!species.authored;
+    document.getElementById('bSlide').disabled=!species.tarnid;
     document.getElementById('bJump').title=next.jump?'Tap to jump · hold and release to charge':'Jump';
     document.getElementById('animalGestures').hidden=!species.tarnid;
     const tail=document.getElementById('bTail');
@@ -4411,7 +4593,7 @@ async function chooseAnimal(species, seed=individualSeed(species,readPreference)
     tail.setAttribute('aria-pressed','false');
     previous?.dispose();
     bladeContact?.reset();
-    swimmerWake.reset(); pawContacts.reset();
+    swimmerWake.reset(); spray.reset(); pawContacts.reset();
     post.previous = null;
     if (remember) savePreference('animal', species.id);
     if (species.tarnid) savePreference('individual.'+species.id,seed);
@@ -4430,13 +4612,14 @@ const menu = document.getElementById("fieldMenu"), gallery = document.getElement
 let rain = false, hudOn = false, started = false;
 const stones = [];
 const activities = SPECIMEN && fieldActivities(H,readPreference('lantern-caps'),mask=>savePreference('lantern-caps',mask));
-const specimens = activities && fieldSpecimens(activities.items);
+const specimens = activities && fieldSpecimens(activities.items,H);
 const specimenVao = specimens && vao([
+  {loc:loc(SPECIMEN,'aRoot'),size:4,data:specimens.roots},
   {loc:loc(SPECIMEN,'aPos'),size:3,data:specimens.pos},
   {loc:loc(SPECIMEN,'aFleshNormal'),size:3,data:specimens.normals,type:gl.BYTE,normalized:true},
   {loc:loc(SPECIMEN,'aPattern'),size:3,data:specimens.pattern},
   {loc:loc(SPECIMEN,'aMaterial'),size:2,data:specimens.material},
-]);
+],specimens.indices);
 let stick = { x: 0, y: 0, id: null }, lookId = null, lookLast = null;
 
 function camBasis(yaw, pitch) {
@@ -4538,7 +4721,7 @@ function stepPlayer(dt) {
   const slideHeld=!!(keys.KeyC || controller.input.slide || touchSlide);
   const ride=slide.ride, wasSliding=ride.active;
   let slideExit='';
-  if((slideHeld || wasSliding) && fox?.species.authored){
+  if((slideHeld || wasSliding) && fox?.species.tarnid){
     slideExit=slide.step(player,{dt,held:slideHeld,enabled:pushTime===0 && !fox?.jump?.pending,
       forward:mz,steer:Math.max(-1,Math.min(1,mx)),yaw:foxPose.yaw,runSpeed:fox.runSpeed ?? 4.2,
       depth:level-climbingSupport(player.x,player.z,ground)});
@@ -4638,17 +4821,20 @@ function stepPlayer(dt) {
   }
   const speed = distance / dt, strideLen = 0.48 + 0.49 * sm(1.9, 4.2, speed);
   const alongBody = (player.x-oldX)*Math.sin(foxPose.yaw) - (player.z-oldZ)*Math.cos(foxPose.yaw);
-  updateFox(dt,skimming?newLevel:target,skimming?travel:distance,alongBody,run);
+  updateFox(dt,skimming?newLevel:target,skimming?travel:distance,alongBody,run,
+    wasGrounded && player.grounded && !wasSliding && !ride.active ? rise : 0);
   if (fox) {
     const basis=foxBasis();
     const grounded=player.grounded && !player.swimming && !skimming;
+    if(grounded && !ride.active && fox.fitTerrain)
+      fox.fitTerrain(player.x,foxPose.height,player.z,basis,climbingSupport,dt);
     const pads=grounded || ride.active ? fox.sampleGroundShadow(player.x,foxPose.height,player.z,basis).paws : null;
     pawContacts.update(pads,grounded && !ride.active,
       travel>.0001 || Math.abs(foxPose.turn)>.0001 || !wasGrounded);
     if(ride.active) traceSkid(pads,dt);
     else for(const spot of skidSites) spot.active=false;
     swimmerWake.update(fox,[player.x,foxPose.height,player.z],basis,
-      (player.x-oldX)/dt,(player.z-oldZ)/dt,dt,simT,player.swimming||skimming,night,grounded && !ride.active,ride.active);
+      (player.x-oldX)/dt,(player.z-oldZ)/dt,dt,simT,player.swimming||skimming,night,grounded && !ride.active,skimming);
   }
   const phase = player.grounded ? player.stride + distance / strideLen : 0;
   if (phase >= 1 && !fox) {
@@ -4665,8 +4851,13 @@ function stepPlayer(dt) {
   player.stride = phase % 1;
   const bob = (0.014 + 0.014 * sm(2, 4.2, speed)) * Math.min(1, speed) * Math.sin(player.stride * Math.PI) ** 2;
   player.bob += (bob - player.bob) * -Math.expm1(-24 * dt);
-  player.wet = submerged>0.035 ? 1 : Math.max(0,player.wet-dt/9);
-  if (!GRASS_LAB) brush.advance(player.x, player.y, player.z, dt);
+  player.wet = submerged>0.035 ? 1 : Math.max(skimming ? .46 : 0,player.wet-dt/9);
+  if (!GRASS_LAB) {
+    const hull=fox?.waterline;
+    brush.advance(player.x, player.y, player.z, dt,foxPose.yaw,
+      hull ? Math.min(.72,.84*hull.halfLength) : 0,
+      hull ? Math.min(.86,.37+.97*hull.halfWidth+(ride.active?.10:0)) : .69);
+  }
 }
 
 function toggleAvenTail() {
@@ -4722,7 +4913,7 @@ function stepStones(dt) {
 }
 
 // ---------------------------------------------------------------- render
-const SUN = norm([-0.86, 0.40, -0.33]), SUNCOL = [3.95, 3.03, 2.02], PLANET = skyBodies.amber, MOONCOL = [0.19, 0.29, 0.55];
+const SUN = norm([-0.96, 0.316, -0.045]), SUNCOL = [5.85, 4.22, 2.55], PLANET = skyBodies.amber, MOONCOL = [0.19, 0.29, 0.55];
 let night = 0, nightTarget = 0, sheet = 0, grassDrawn = 0;
 function norm(v) { const l = Math.hypot(...v); return v.map((x) => x / l); }
 function bakeFloraSpill(plants) {
@@ -4770,6 +4961,12 @@ function bakeFloraSpill(plants) {
 const valleyShadows = createShadows(gl, lightMode ? 512 : touch ? 1536 : 2560, WORLD_HALF, 3, [
   { source: TERRAIN, draw() { gl.bindVertexArray(near.vao); gl.drawElements(gl.TRIANGLES, near.count, gl.UNSIGNED_INT, 0); } },
   { source: ROCK, draw: () => drawRocks() },
+  // Keep collectible lanterns out of the static depth atlas.
+  ...(specimens ? [{source:SPECIMEN,setup:p=>gl.uniform1i(gl.getUniformLocation(p,'uPicked'),7),
+    draw(){
+      gl.bindVertexArray(specimenVao);
+      gl.drawElements(gl.TRIANGLES,specimens.indices.length,gl.UNSIGNED_INT,0);
+    }}] : []),
   { source: CANOPY, slices: 3, fragmentSource: `#version 300 es
 precision highp float;
 centroid in vec2 vBlade; flat in float vTissue;
@@ -4916,7 +5113,7 @@ let frameNumber = 0, lightDirection = SUN, lightColor = SUNCOL, exposure = 0.95;
 // First-order diffuse sky lighting. Compute its three RGB coefficients once
 // for both the scene and the reflection, including dusk, overcast and flashes.
 const ambientLight = new Float32Array(9);
-const skyIrradiance = [0.094, 0.132, 0.181], soilBounce = [0.047, 0.038, 0.029];
+const skyIrradiance = [0.049, 0.087, 0.133], soilBounce = [0.023, 0.021, 0.018];
 const moonSky = [0.019, 0.032, 0.067], moonGround = [0.006, 0.009, 0.015];
 const duskLoss = [0.22, 0.37, 0.30], sunwardFill = [0.016, 0.010, 0.002];
 const overcastSky = [0.093, 0.105, 0.121], overcastGround = [0.035, 0.038, 0.044];
@@ -4973,14 +5170,15 @@ function common(p, eye, VP, mirror, t) {
       const echo=activities?.wave;
       gl.uniform4f(p.u('uPracticeWave'),echo?.x??0,echo?.z??0,echo?.radius??0,echo ? Math.min(1,echo.age*3) : 0);
     }
-    if (p === ANIMAL && night > 0. && player.wet > 0.) {
+    if (p === ANIMAL && player.wet > 0.) {
       gl.uniform1f(p.u('uAnimalWaterLevel'), waterLevel(player.x,player.z));
     }
     gl.uniform1f(p.u('uExposure'), exposure); gl.uniform1f(p.u('uTime'), t);
+    gl.uniform1f(p.u('uWaveStorm'),storm);
     gl.uniform1f(p.u('uStorm'), storm); gl.uniform1f(p.u('uFlash'), flash * storm * (0.3 + 0.7 * night));
     gl.uniform1f(p.u('uSheet'), sheet); gl.uniformMatrix3fv(p.u('uSky'), false, skyTurn);
     gl.uniform1f(p.u('uWind'), windStrength());
-    if (p === GRASS || p === CANOPY || p === JLEAF || p === PLANT) {
+    if (p === GRASS || p === CANOPY || p === JLEAF || p === PLANT || p === SPECIMEN) {
       gl.uniform3f(p.u('uBrush'), player.x, player.z, brush.cells.size ? 1 : 0);
     }
     gl.uniform1f(p.u('uSurfaceMix'),surface.textureMix);
@@ -5061,23 +5259,24 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   if (!outsideView(planes,fallsBounds,metres(7.8),metres(4.2))) {
     common(cascade.curtain,eye,VP,mirror,t); cascade.sheet();
   }
-  const nearCaveCaps=activities && Math.hypot(eye[0]-caveCenter[0],eye[2]-caveCenter[1]-5)<45;
-  const nearMeadowCaps=activities && activities.items.some(item=>item.index<specimenCount-caveDrumcaps.length && Math.hypot(item.x-eye[0],item.z-eye[2])<42);
-  if (nearCaveCaps || nearMeadowCaps) {
-    common(SPECIMEN,eye,VP,mirror,t);
-    gl.uniform4fv(SPECIMEN.u('uFront[0]'),activities.fronts);
-    gl.uniform1i(SPECIMEN.u('uPicked'),activities.picked);
-    gl.uniform1i(SPECIMEN.u('uHits'),activities.hits);
-    gl.bindVertexArray(specimenVao);
-    const first=nearMeadowCaps ? 0 : specimens.caveFirst;
-    const end=nearCaveCaps ? specimens.pos.length/3 : specimens.caveFirst;
-    gl.drawArrays(gl.TRIANGLES,first,end-first);
+  let boundCaps=false;
+  if(specimens) for(const bed of specimens.batches){
+    if((eye[0]-bed.x)**2+(eye[2]-bed.z)**2>bed.reach**2 || outsideView(planes,bed,bed.width,bed.depth))continue;
+    if(!boundCaps){
+      boundCaps=true;
+      common(SPECIMEN,eye,VP,mirror,t);
+      gl.uniform4fv(SPECIMEN.u('uFront[0]'),activities.fronts);
+      gl.uniform1i(SPECIMEN.u('uPicked'),activities.picked);
+      gl.uniform1i(SPECIMEN.u('uHits'),activities.hits);
+      gl.bindVertexArray(specimenVao);
+    }
+    gl.drawElements(gl.TRIANGLES,bed.count,gl.UNSIGNED_INT,bed.first*4);
   }
   if (opts.avatar) drawFox(eye, VP, mirror, t);
   wildlife?.draw(planes, eye, t, p => common(p, eye, VP, mirror, t));
   common(RIDGE_TREES,eye,VP,mirror,t);
   gl.bindVertexArray(far.trees.vao);
-  gl.drawArraysInstanced(gl.TRIANGLES,0,12,far.trees.count);
+  gl.drawArraysInstanced(gl.TRIANGLES,0,far.trees.vertices,far.trees.count);
   const coverage = mirror > 0 && Boolean(post.ms) && !opts.crop;
   if (coverage) { gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true,true,true,false); }
   common(CANOPY, eye, VP, mirror, t);
@@ -5186,7 +5385,7 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   // The eye opens a little while the sun slips behind the rim. Full night has
   // its own moonlit exposure, so the stars and vascular light keep their colour.
   const twilight = 1 - sm(0.01, 0.27, starDirection[1]);
-  exposure = 0.95 + 0.3 * night + 0.3 * storm + 0.36 * twilight * (1 - night);
+  exposure = 0.78 + 0.47 * night + storm * (0.03 + 0.27 * night) + 0.36 * twilight * (1 - night);
   turnSky(t);
   uploadSurfaceWaves();
   wildlife?.update(t, cam.eye, fox?.species.id);
@@ -5261,6 +5460,11 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   if (waterInView && !outsideView(waterPlanes,fallsBounds,metres(7.8),metres(4.2))) {
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE_MINUS_SRC_ALPHA);
     common(cascade.spray,cam.eye,VP,1,t); cascade.drops(h*0.91);
+  }
+  if(waterInView && spray.active(t)){
+    gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE_MINUS_SRC_ALPHA);
+    common(spray.shader,cam.eye,VP,1,t);
+    spray.draw(t,h);
   }
   drawWingGlass(cam.eye, VP, 1, t);
   // Stars have already consumed sky transmission. Only particle colour is additive here.
@@ -5842,7 +6046,7 @@ function scripted(m, frames = 900, view = 'shore') {
       jumpBuffer = pushTime = 0; fox?.jump?.reset(); fox?.walk?.reset(); touchJump=false; slide.reset(); swimFromSlide=0;
       foxPose.impact = 0; foxPose.landingTime = 1;
       foxPose.height = chase.height = player.swimming ? player.y : terrain;
-      chase.arm = 3.55; chase.bankTilt = 0; swimmerWake.reset(); pawContacts.reset(); post.previous = null;
+      chase.arm = 3.55; chase.bankTilt = 0; swimmerWake.reset(); spray.reset(); pawContacts.reset(); post.previous = null;
     }, soak: (amount) => { terrainState.moisture.rain(amount); sheet = terrainState.moisture.sheet; }, strike: (x, z) => { strike(rng(7), [x, z]); flash = 1; boltLight = 1; }, hdr: HDR, get samples() { return sceneSamples; }, scripted, setMode, H, ready: true, engine: engine.kind, state: () => ({ player: { ...player }, pose: { ...foxPose }, camera: playerCamera(0), thirdPerson: Boolean(fox && thirdPerson), animal: fox?.species.id, gait: fox?.gait, clip: fox?.clip, started, pawTracks: pawTracks && {...pawTracks.state(),ripples:pawRipples,lastRipple:lastPawRipple}, wildlife: wildlife?.state() ?? [],
     slide: {...slide.ride},
     ...(GRASS_LAB && { grassLab: { occupied: contactOn ? contactGrid.occupied : 0, contactMs: bladeContact.stats.cpuMs, activeRoots: bladeContact.stats.roots, uploadBytes: bladeContact.stats.uploadBytes, coupled, markContacts, stillGrass, contactOn, view: labView } }),
