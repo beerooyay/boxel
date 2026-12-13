@@ -1981,7 +1981,7 @@ in vec3 vWP; in float vDepth, vWave, vGust; in vec2 vCurrent; in vec2 vBedSlope;
 // A cell schedules impacts. A new event can land anywhere in it, and its wave
 // crosses the boundary. The largest wave travels less than half a cell, so only
 // the current cell and the three neighbours in the nearest quadrant can reach p.
-vec2 rainSlope(vec2 p, float pixelMetres){
+vec2 rainSlope(vec2 p, float pixelMetres, vec2 chop){
   const float spacing = 0.44;
   vec2 q = p / spacing, cell = floor(q), f = fract(q);
   vec2 neighbour = step(vec2(0.5), f) * 2. - 1.;
@@ -1998,6 +1998,9 @@ vec2 rainSlope(vec2 p, float pixelMetres){
     float life = 0.31 + 0.13 * roll.y;
     if (age <= 0. || age >= life) continue;
     vec2 delta = (f - offset - hash22(event + 0.351)) * spacing;
+    // Young rings expand evenly. Older ones drift downwind and shear
+    // across the local wave face, losing coherence as the surface roughens.
+    delta -= age * (WIND_DIR * (.034*uStorm) + .094*chop);
     float radius = length(delta);
     float crest = age * (0.26 + 0.12 * roll.y);
     float width = 0.006 + 0.018 * age;
@@ -2011,7 +2014,8 @@ vec2 rainSlope(vec2 p, float pixelMetres){
     float tail = d + 2.75;
     pulse += 0.36 * tail * exp(-0.75 * tail*tail);
     float fade = smoothstep(0., 0.035, age) * (1. - smoothstep(0.25, 1., age/life));
-    float strength = (0.20 + 0.16 * roll.y) * fade * width * width / (filtered * filtered);
+    float shelter=clamp(.68-1.9*dot(chop,delta/max(.002,radius)),.20,1.);
+    float strength = (0.16 + 0.14 * roll.y) * mix(1.,shelter,smoothstep(.03,.19,age)) * fade * width * width / (filtered * filtered);
     float envelope = smoothstep(-6., -4., fromCrest/width) * (1. - smoothstep(2.,3.,fromCrest/width));
     slope += delta / max(radius, 0.002) * (pulse * envelope * strength);
   }
@@ -2066,13 +2070,14 @@ void main(){
       && level > ${(riverLevel(falls.lip+falls.reach)+0.03).toFixed(3)} && level < ${(riverLevel(falls.lip)-0.035).toFixed(3)}) discard;
   float stream = length(vCurrent);
   float pixelMetres = max(length(dFdx(p)), length(dFdy(p)));
+  float clearLake = (1.-uNight)*(1.-uStorm)*(1.-stream);
+  vec2 chop = waveGrad(p, pixelMetres, clearLake);
   vec2 rain = vec2(0.);
   if (uStorm > 0.005 && pixelMetres < 0.065)
-    rain = rainSlope(p, pixelMetres) * (1. - smoothstep(0.025, 0.065, pixelMetres));
+    rain = rainSlope(p, pixelMetres, chop) * (1. - smoothstep(0.025, 0.065, pixelMetres));
   vec4 disturbance = surfaceAt(p);
   vec4 front=waterCrests(p,vDepth,vBedSlope,uTime,vGust);
-  float clearLake = (1.-uNight)*(1.-uStorm)*(1.-stream);
-  vec2 g = waveGrad(p, pixelMetres, clearLake) + rain + disturbance.yz + front.yz;
+  vec2 g = chop + rain + disturbance.yz + front.yz;
   vec2 downstream = stream>0.0001 ? vCurrent/stream : vec2(0.,1.);
   float currentCap=0.;
   if (stream>0.) {
@@ -2170,10 +2175,16 @@ void main(){
   // The two faces of a short ripple catch different parts of the sky. This
   // still reads at a steep chase-camera angle looking into dark water.
   vec2 skySlope=normalize(uSunDir.xz-0.56*V.xz+vec2(0.001,0.));
-  float tilt=dot(disturbance.yz+fineWake,skySlope);
+  // Reflections already respond to the combined normal. Add contrast
+  // only where the incoming wave reinforces the displaced surface.
+  // A uniform boost on the pressure field painted a halo around swimmers.
+  float alignment=dot(chop,disturbance.yz)/max(.012,steepness);
+  float reinforcement=smoothstep(-.035,.16,alignment);
+  float contrast=mix(.42,.12,uStorm)+.34*reinforcement;
+  float tilt=dot(contrast*disturbance.yz+fineWake,skySlope);
   float skylight=1.-0.91*uNight, face=max(0.,tilt);
   col*=1.-0.29*skylight*smoothstep(0.,0.20,-tilt);
-  col+=(0.19*refl+0.23*col+vec3(0.037,0.054,0.057))*(face/(face+0.15))*skylight;
+  col+=(0.19*refl+0.23*col+vec3(0.037,0.054,0.057))*(face/(face+0.21))*skylight;
   float splashCap=smoothstep(0.015,0.073,disturbance.x)*smoothstep(0.067,0.30,steepness);
   float cap=min(1.,front.w+.93*splashCap);
   if(uStorm>.001){
