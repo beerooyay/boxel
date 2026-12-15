@@ -5,10 +5,10 @@ import { locationOf } from './valley-layout.js';
 // Survey coordinates locate each clearing in the valley. Loop radii remain in
 // physical metres so an individual covers the same distance in each gait cycle.
 const homes = [
-  ['Lirren',  16,    32.5, 2.30, 1.40], // meadow at the treeline
-  ['Sivik',  -30,    48,   2.70, 1.80], // woodland clearing
-  ['Orrum',   77.5, -32,   2.65, 1.75], // eastern rock shelf
-  ['Rime',   -32,   -78,   2.15, 1.70], // northern uplands
+  ['Bracken',  16,    32.5, 2.30, 1.40], // meadow at the treeline
+  ['Aven',  -30,    48,   2.70, 1.80], // woodland clearing
+  ['Basko',   77.5, -32,   2.65, 1.75], // eastern rock shelf
+  ['Selka',   -32,   -78,   2.15, 1.70], // northern uplands
 ];
 const TAU = Math.PI * 2, SAMPLES = 48;
 const smooth = x => { const u = Math.max(0, Math.min(1, x)); return u*u*(3-2*u); };

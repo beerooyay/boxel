@@ -321,7 +321,10 @@ test('Aven braces on the forepaws and leaves the hind toes down through the spri
       const grounded=frames.slice(0,-1), push=grounded.slice(-5);
       assert.ok(grounded.slice(-30,-5).some(({paws})=>paws[6]<.04 && paws[14]<.04),
         'both front soles brace during the approach');
-      assert.ok(push.every(({paws})=>paws[6]>.07 && paws[14]>.07),
+      // The previous .90-scale rig cleared 7 cm. Preserve the same
+      // angular separation while checking rear contact in world metres.
+      const clearance=.07*a.bodyScale/.90;
+      assert.ok(push.every(({paws})=>paws[6]>clearance && paws[14]>clearance),
         'the front paws lift before the rear release');
       for(const paw of [0,2]){
         const heights=push.map(({paws})=>paws[4*paw+2]);

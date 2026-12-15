@@ -29,11 +29,13 @@ export function sprayPool(random,capacity=512){
       remainder--;
       const side=random()<.5?-1:1, lateral=side*width*(.68+.79*random());
       const back=speed*dt*random()+width*random();
-      const spread=side*(.32+1.83*random())*Math.sqrt(intensity);
+      // A rolling crest ejects sheets in short bursts, then smaller beads.
+      const fan=.79+.21*Math.sin(18*t+side*2.4+1.8*Math.sin(7*t));
+      const spread=side*(.32+1.83*random())*Math.sqrt(intensity)*fan;
       const mist=random()<.24, drift=speed*(.05+.32*random());
-      const up=(.35+1.72*random())*Math.sqrt(intensity);
+      const up=(.42+1.78*random())*Math.sqrt(intensity)*fan;
       launch(t,x-fz*lateral-fx*back,y+.035,z+fx*lateral-fz*back,
-        fx*drift-fz*spread,up,fz*drift+fx*spread,mist?-.075-.13*random():.006+.017*random());
+        fx*drift-fz*spread,up,fz*drift+fx*spread,mist?-.075-.13*random():.004+.019*random()**2);
     }
   }
   function reset(){next=count=remainder=0;until=-Infinity;}
@@ -59,6 +61,7 @@ export function createWaterSpray(gl,program,header,vao,random){
       }else{
         p+=aFlight.xyz*age;
         p.y-=4.905*age*age;
+        p.xz+=WIND_DIR*age*age*uWind*.43;
       }
       vec4 clip=project(p);
       float size=abs(aFlight.w)*uPixels/max(.1,clip.w)*(mist?.68+u:1.);
@@ -72,7 +75,7 @@ export function createWaterSpray(gl,program,header,vao,random){
       float r=dot(q,q);
       float bead=1.-smoothstep(.08,.96,r);
       float veil=exp(-4.7*r)*(1.-smoothstep(.6,1.,r));
-      float opacity=mix(.63*bead,.057*veil,vSpray.y)*vSpray.x;
+      float opacity=mix(.57*bead,.048*veil,vSpray.y)*vSpray.x;
       vec3 light=ambient(vec3(0.,1.,0.))*4.2+uSunCol*mix(.25,.09,uStorm);
       o=vec4(tonemap(light*vec3(.72,.95,1.16)),opacity);
     }`);

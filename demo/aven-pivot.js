@@ -51,7 +51,7 @@ export function pivotSteps(rest, scale) {
 
 // Keep the authored footfall clock at speed. Capture each sole as it loads
 // and let it travel with the clip again as it peels off.
-export function movingTurnSteps(scale) {
+export function movingTurnSteps(scale,minimumGrip=0) {
   const plants=Array(4).fill(null);
   const tracks=Array.from({length:4},()=>({x:0,z:0,valid:false}));
   let previous=null, grip=0;
@@ -64,7 +64,7 @@ export function movingTurnSteps(scale) {
     }
     const delta=frame.yaw-last.yaw;
     const rate=Math.abs(Math.atan2(Math.sin(delta),Math.cos(delta)))/dt;
-    const demand=Math.max(0,Math.min(1,(rate-.08)/.65));
+    const demand=Math.max(minimumGrip,Math.min(1,(rate-.08)/.65));
     grip+=(demand-grip)*-Math.expm1(-(demand>grip?20:7)*dt);
 
     const {x,z,yaw}=frame,c=Math.cos(yaw),s=Math.sin(yaw);

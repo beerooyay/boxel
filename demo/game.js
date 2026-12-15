@@ -15,7 +15,7 @@ import { contactVolume, contactGLSL } from './fox-contact.js';
 import { createWildlife } from './wildlife.js';
 import { animalProgram } from './animal-rig.js';
 import { loadPlayerAnimal } from './fox.js';
-import { playableAnimals, playableById, primaryAnimal, individualSeed } from './animal-catalog.js';
+import { explorer, playableAnimals, playableById, primaryAnimal, individualSeed } from './animal-catalog.js';
 import { DAY_RATE, TIMELAPSE_SECONDS, timelapseTravel } from './sky-clock.js';
 import { bindCapture } from './capture.js';
 import { floraPalette, understoryPigment, writeMeadowColour } from './flora-palette.js';
@@ -2119,7 +2119,7 @@ void main(){
   float cosWater = sqrt(0.4375 + 0.5625 * NdV * NdV);
   float rayDown = 0.75 * V.y + (cosWater - 0.75 * NdV) * N.y;
   float path = max(0., depth) / max(0.25, rayDown);
-  float through = exp(-path * (mix(0.55, 0.59, stream) + 0.40*clearLake));
+  float through = exp(-path * (mix(0.46, 0.55, stream) + 0.34*clearLake));
   float absorb = 1. - through;
   // Red light dies out fastest. T*(1-loss*(1-T)) blends one and two absorption
   // lengths per channel using one exponential. Scattering takes the complementary share.
@@ -2127,8 +2127,8 @@ void main(){
   float scatter = (1. - F) * absorb;
   // The shoal returns more blue-green light from suspended minerals. The
   // shallower it gets, the more of the actual sand and stones show through.
-  vec3 shoal = vec3(0.046, 0.255, 0.184) + clearLake*vec3(-0.035,-0.127,-0.074);
-  vec3 basin = vec3(0.008, 0.054, 0.079) + clearLake*vec3(-0.006,-0.031,-0.047);
+  vec3 shoal = vec3(0.051, 0.281, 0.210) + clearLake*vec3(-0.035,-0.127,-0.074);
+  vec3 basin = vec3(0.010, 0.068, 0.093) + clearLake*vec3(-0.006,-0.031,-0.047);
   vec3 body = mix(shoal, basin, absorb) * (1. + loss * through);
   float sun = directLight(vWP);
   body *= ambient(N) * 2.8 + uSunCol * sun * (0.12 + 0.14 * max(uSunDir.y, 0.));
@@ -2189,12 +2189,16 @@ void main(){
   float cap=min(1.,front.w+.93*splashCap);
   if(uStorm>.001){
     float crest=windSwell(p,uTime).w;
-    float breaking=smoothstep(.68,.97,crest)*smoothstep(.14,.68,depth);
+    // Cross chop frays a crest along its length. Only the advancing
+    // shoulder folds over, leaving gaps on the sheltered face.
+    float edge=dot(chop,WIND_DIR);
+    float breaking=smoothstep(.66,.98,crest+.09*edge)*smoothstep(.14,.68,depth)
+      *mix(.32,1.,smoothstep(-.12,.055,edge));
     cap=min(1.,cap+breaking*uStorm*smoothstep(.16,.72,vGust+.84*vnoise(.82*p-.39*uTime)));
   }
   // A high wave rolls over only when the face also steepens. This
   // keeps low ripples and the smooth centre of an impact free of foam.
-  float spill=smoothstep(.035,.112,vWave)*smoothstep(.13,.32,length(g));
+  float spill=smoothstep(.04,.125,vWave)*smoothstep(.13,.33,length(g))*(.62+.38*smoothstep(-.08,.06,dot(g,WIND_DIR)));
   cap=max(cap,spill*smoothstep(.04,.30,depth));
   float swash=(1.-smoothstep(0.024,0.16,abs(depth-0.041)))*(0.045+0.61*front.w);
   float whitewater=plungeFoam(p,uTime)*smoothstep(0.,0.23,depth);
@@ -2229,7 +2233,7 @@ void main(){
   // the bed and whatever stands in the water, seen through the surface: bent by the same waves, more as it deepens,
   // and tinted by the water it passes through. At the very edge the true bed shows, unbent.
   vec2 bend = suv - distortion * clamp(depth * 0.25, 0., 0.09) * frame;
-  vec3 transmission = (1. - loss * absorb)*exp(-clearLake*path*vec3(2.2,.46,.78));
+  vec3 transmission = (1. - loss * absorb)*exp(-clearLake*path*vec3(1.88,.365,.66));
   if (uHDR < 0.5) transmission = pow(transmission,vec3(1./2.2));
   vec3 under = texture(uUnder, clamp(bend, 0.002, 0.998)).rgb * transmission;
   // Specular radiance reflects at the interface, independent of how
@@ -4187,7 +4191,7 @@ const pawContacts = createPawContacts(terrainFloor,
       terrainFloor(x,z+.10)-terrainFloor(x,z-.10))/.20;
     const dirt = !sand && (trailCover(x,z)>.06 || bank<7 && outcrop(x,z)<.29);
     if ((sand || dirt) && slope<.69) pawTracks.add(x,z,foxPose.yaw,radius,
-      pawToeCount(fox.species),sand?.93:.73,sand?'wet sand':'loose dirt',fox.species.form==='plume' ? (leg%2===0 ? 1 : -1) : 0);
+      fox.species.human ? 6 : pawToeCount(fox.species),sand?.93:.73,sand?'wet sand':'loose dirt',fox.species.form==='plume' ? (leg%2===0 ? 1 : -1) : 0,fox.species.human ? .157 : radius);
   },
   (x,z,depth,radius)=>{
     const level=waterLevel(x,z);
@@ -4478,14 +4482,15 @@ function updateFox(dt, ground, distance, alongBody, running, groundRise) {
   const pitch = flying ? (fox?.jump ? .062 : .21)*Math.tanh(player.vy/3) : player.swimming ? (fox?.swimPitch ?? .065) : Math.atan(Math.max(-3.4,Math.min(3.4,(front-rear)/(2*span))));
   const roll = flying ? 0 : player.swimming ? 0.026*Math.sin(2*Math.PI*player.stroke)
     : Math.atan(Math.max(-0.80,Math.min(0.80,(right-left)/(2*width))));
+  const upright=fox?.species.human && !afloat ? .22 : 1;
   const response=afloat ? -Math.expm1(-8*dt) : flying ? ease :
     -Math.expm1(-(15+13*sm(.04,.44,Math.abs(pitch-foxPose.pitch)))*dt);
-  foxPose.pitch += (pitch + .064*Math.tanh(waterPitch*3) - foxPose.pitch) * response;
-  foxPose.roll += (roll + .09*Math.tanh(waterRoll*3) - foxPose.roll) * response;
+  foxPose.pitch += (upright*pitch + .064*Math.tanh(waterPitch*3) - foxPose.pitch) * response;
+  foxPose.roll += (upright*roll + .09*Math.tanh(waterRoll*3) - foxPose.roll) * response;
   foxPose.landingTime += dt;
   const settle = player.grounded ? foxPose.impact * sm(0,0.055,foxPose.landingTime) * (1-sm(0.055,0.23,foxPose.landingTime)) : 0;
   const rideHeight=slide.ride.active?Math.max(0,player.y-ground):0;
-  const padClearance = fox?.jump && !player.swimming && (!slide.ride.active || fox.species.rigId==='Rivergale') ? 0 : .02;
+  const padClearance = fox?.species.human ? 0 : fox?.jump && !player.swimming && (!slide.ride.active || fox.species.rigId==='Rivergale') ? 0 : .02;
   const sole = ground + rideHeight + Math.min(0.10*size,Math.max(-0.05,0.225*(front+rear-2*ground))) + padClearance;
   // Carry the previous support plane up the grade before damping suspension.
   // Limit the carry at a vertical ledge so a stone cannot snap the entire rig.
@@ -4502,14 +4507,14 @@ function updateFox(dt, ground, distance, alongBody, running, groundRise) {
   const phase = player.grounded || player.swimming ? -1 : Math.min(0.94, 0.24 + 0.70*player.flight/(player.flightDuration ?? jumpDuration));
   const grade = skimming ? .38*waterPitch : player.grounded ? Math.max(-1, Math.min(1, (front-rear)/(2*span))) * sm(0.1,0.6,distance/dt) : 0;
   const travelSpeed = flying ? Math.hypot(player.vx,player.vz) : distance/dt;
-  fox?.advance(dt,stride,running && (!!fox?.jump || distance/dt>2),foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride,travelSpeed,fox.species.id==='Aven' ? {x,z,yaw:foxPose.yaw} : null);
+  fox?.advance(dt,stride,running && (!!fox?.jump || distance/dt>2),foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride,travelSpeed,{x,z,yaw:foxPose.yaw});
 }
 
 const CHASE_FOV = 1.04;
 function foxCamera(dt = 0) {
   const yaw = player.yaw, pitch = Math.max(-1.15, Math.min(1.1, player.pitch - 0.23));
   const x = player.x, z = player.z, ground = H(x, z);
-  const lift = Math.max(1.14, (fox?.eyeHeight ?? 0) + 0.26);
+  const lift = fox?.species.human ? 1.34 : Math.max(1.14, (fox?.eyeHeight ?? 0) + 0.26);
   const pivot = Math.max(chase.height + lift, ground + lift - 0.14, waterLevel(x, z) + 0.68);
   // Let the trail occupy the open side of the frame. In portrait the tail needs
   // that width, so bring the lens back behind the animal as the screen narrows.
@@ -4592,11 +4597,11 @@ async function chooseAnimal(species, seed=individualSeed(species,readPreference)
     fox = next;
     const portrait = document.getElementById('morphPortrait');
     portrait.src = new URL('./portraits/' + (species.id==='Aven' ? 'aven-b' : species.id.toLowerCase()) + '.webp', import.meta.url);
-    portrait.alt = species.id==='Aven' ? 'Aven in the valley' : species.label + ' in the Tarn class codex';
+    portrait.alt = species.human ? 'Sojourn, valley explorer' : species.id==='Aven' ? 'Aven in the valley' : species.label + ' in the Tarn class codex';
     portrait.hidden = false;
     document.getElementById('morphAffinity').textContent = species.affinity;
     slide.reset(); swimFromSlide=0;
-    document.getElementById('bSlide').disabled=!species.tarnid;
+    document.getElementById('bSlide').disabled=!(species.tarnid || species.human);
     document.getElementById('bJump').title=next.jump?'Tap to jump · hold and release to charge':'Jump';
     document.getElementById('animalGestures').hidden=!species.tarnid;
     const tail=document.getElementById('bTail');
@@ -4687,6 +4692,7 @@ function traceSkid(paws,dt){
   if(speed<.04)return;
   for(let i=0;i<4;i++){
     const j=4*i, x=paws[j], z=paws[j+1], sole=paws[j+2], width=paws[j+3];
+    if(width<=0)continue;
     const bed=terrainFloor(x,z),level=waterLevel(x,z),depth=level-bed;
     const loaded=1-sm(.015,.09,sole-bed);
     const spot=skidSites[i], fills=sm(.005,.09,depth)* (1-sm(.01,.085,sole-level));
@@ -4713,7 +4719,7 @@ function stepPlayer(dt) {
   }
   if (pushTime > 0) {
     pushTime = player.grounded ? Math.max(0,pushTime-dt) : 0;
-    if (pushTime === 0 && player.grounded) requestJump(player);
+    if (pushTime === 0 && player.grounded) requestJump(player,fox?.species.human ? .31 : 1);
   }
   if (fox?.jump) {
     if (player.swimming || slide.ride.active) fox.jump.reset();
@@ -4732,7 +4738,7 @@ function stepPlayer(dt) {
   const slideHeld=!!(keys.KeyC || controller.input.slide || touchSlide);
   const ride=slide.ride, wasSliding=ride.active;
   let slideExit='';
-  if((slideHeld || wasSliding) && fox?.species.tarnid){
+  if((slideHeld || wasSliding) && (fox?.species.tarnid || fox?.species.human)){
     slideExit=slide.step(player,{dt,held:slideHeld,enabled:pushTime===0 && !fox?.jump?.pending,
       forward:mz,steer:Math.max(-1,Math.min(1,mx)),yaw:foxPose.yaw,runSpeed:fox.runSpeed ?? 4.2,
       depth:level-climbingSupport(player.x,player.z,ground)});
@@ -4747,7 +4753,7 @@ function stepPlayer(dt) {
     foxPose.turn=delta*-Math.expm1(-8*dt);foxPose.yaw+=foxPose.turn;
     foxPose.bend=ride.lean*.24;foxPose.backing=false;foxPose.reverseYaw=null;
   }
-  let speedLimit = usingSlide ? 0 : steerFox(foxPose,mx,mz,moveYaw,run,dt,!player.grounded&&!player.swimming,fox?.species.id==='Aven');
+  let speedLimit = usingSlide ? 0 : steerFox(foxPose,mx,mz,moveYaw,run,dt,!player.grounded&&!player.swimming,fox?.species.id==='Aven'||fox?.species.human);
   if (!run && fox?.walkSpeed && !player.swimming) speedLimit *= fox.walkSpeed/1.9;
   if (run && fox?.runSpeed && !player.swimming) speedLimit *= fox.runSpeed/4.2;
   const wasStarting=fox?.walk?.ramp.clip==='Walk_Start';
@@ -5699,8 +5705,8 @@ function bindInput() {
     keys[e.code] = true;
     if (!started || e.repeat) return;
     if (e.code === 'Space') { e.preventDefault(); jump(); }
-    if (e.code === 'KeyY') fox?.emote('talk');
-    if (e.code === 'KeyU') fox?.emote('wag');
+    if (e.code === 'KeyY') fox?.emote?.('talk');
+    if (e.code === 'KeyU') fox?.emote?.('wag');
     if (e.code === 'KeyJ' && fox?.toggleTail) toggleAvenTail();
     if (e.code === 'KeyF') throwStone();
     if (e.code === 'KeyR') toggleRain();
@@ -6003,14 +6009,14 @@ function scripted(m, frames = 900, view = 'shore') {
 // ---------------------------------------------------------------- boot
 (async () => {
   const picker = document.getElementById('animalChoice');
-  for (const species of playableAnimals) picker.add(new Option(species.label, species.id));
+  for (const species of [...playableAnimals,explorer]) picker.add(new Option(species.label, species.id));
   document.getElementById('playerSettings').hidden = TEST;
   const requested = playableById(qs.get('animal'));
   const saved = requested ?? playableById(readPreference('animal')) ?? primaryAnimal;
   const avatarReady = TEST ? null : chooseAnimal(saved,undefined,false).then(async () => {
     if (!fox && requested) throw Error('Could not load the selected animal (' + requested.label + '). Reload to try again.');
     if (!fox && saved !== primaryAnimal) await chooseAnimal(primaryAnimal,undefined,false);
-    const fallback = playableById('Lirren');
+    const fallback = explorer;
     if (!fox && saved !== fallback) await chooseAnimal(fallback,undefined,false);
   });
   bootStatus('Loading the animal, field engine and forest textures…');

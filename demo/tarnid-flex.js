@@ -28,10 +28,20 @@ function legChains(node, aven) {
   return (aven?['l','r']:['L','R']).flatMap(side=>chains.map(names=>names.map(name=>node(name+'_'+side))));
 }
 
-function aimLeg(world,[upper,lower,ankle,...digits],oldU,oldL,desired) {
+// Scale only along the segment so the skin follows the new joint spacing
+// without thinning the limbs or changing the size of the paws.
+function scaleAlong(matrix,segment,ratio){
+  const axis=unit(segment);
+  for(let i=0;i<12;i+=4){
+    const delta=(ratio-1)*(matrix[i]*axis[0]+matrix[i+1]*axis[1]+matrix[i+2]*axis[2]);
+    for(let j=0;j<3;j++)matrix[i+j]+=delta*axis[j];
+  }
+}
+
+function aimLeg(world,[upper,lower,ankle,...digits],oldU,oldL,desired,ratio=1) {
   const u=world[upper], l=world[lower], foot=world[ankle], oldA=point(foot);
   const oldUpper=sub(oldL,oldU), oldLower=sub(oldA,oldL);
-  const a=Math.hypot(...oldUpper), b=Math.hypot(...oldLower);
+  const a=ratio*Math.hypot(...oldUpper), b=ratio*Math.hypot(...oldLower);
   const hip=point(u), direction=sub(desired,hip), axis=unit(direction);
   const reach=Math.max(Math.abs(a-b)+.0002,Math.min(a+b-.0002,Math.hypot(...direction)));
   const along=(a*a-b*b+reach*reach)/(2*reach), radius=Math.sqrt(Math.max(0,a*a-along*along));
@@ -41,6 +51,10 @@ function aimLeg(world,[upper,lower,ankle,...digits],oldU,oldL,desired) {
   const goal=hip.map((x,j)=>x+axis[j]*reach);
   reaim(u,oldUpper,sub(knee,hip));
   reaim(l,oldLower,sub(goal,knee));
+  if(ratio!==1){
+    scaleAlong(u,sub(knee,hip),ratio);
+    scaleAlong(l,sub(goal,knee),ratio);
+  }
   if(digits.length>1)reaim(world[digits[1]],oldLower,sub(goal,knee),.5);
   for(let j=0;j<3;j++){
     l[12+j]=knee[j];
@@ -61,21 +75,30 @@ export function loadPawPlacement(node,aven=true) {
   };
 }
 
-export function loadFlex(node, aven=false) {
+export function loadFlex(node, aven=false, {hind=1,front=1}={}) {
   const hips=node('Pelvis'), chest=node('Chest');
   const legs=legChains(node,aven);
   const anchored=new Set(legs.flatMap(leg=>leg.slice(2)));
   const lock=new Set([node('Root'),node('Bracken'),...anchored]);
 
+  const resize=hind!==1 || front!==1;
+  const foreBody=new Set(['Chest','Neck','UpperNeck','Head','Ear_L','Ear_R','Scapula_L','Scapula_R','UpperFore_L','UpperFore_R'].map(node));
+  const spine=node('Spine');
   return (world,fore,rear,bank) => {
-    if(fore+rear<.001)return;
+    if(!resize && fore+rear<.001)return;
     const start=legs.map(([a,b])=>[point(world[a]),point(world[b])]);
-    const back=world[hips][14], front=world[chest][14];
+    // Share the change in vertical reach across each pair of sockets.
+    // Keep the tail with the pelvis even when it curls over the shoulders.
+    const span=i=>start[i][0][1]-world[legs[i][2]][13];
+    const rump=hind===1?0:(hind-1)*.5*(span(0)+span(2));
+    const shoulder=front===1?0:(front-1)*.5*(span(1)+span(3));
+    const back=world[hips][14], forward=world[chest][14];
     for(const [i,m] of world.entries()) {
       if(lock.has(i))continue;
-      const reach=Math.max(0,Math.min(1,(m[14]-back)/Math.max(.23,front-back)));
+      const reach=Math.max(0,Math.min(1,(m[14]-back)/Math.max(.23,forward-back)));
+      if(resize)m[13]+=i===spine?(rump+shoulder)*.5:foreBody.has(i)?shoulder:rump;
       m[13]-=rear+(fore-rear)*reach+bank*m[12];
     }
-    legs.forEach((leg,i)=>aimLeg(world,leg,...start[i],point(world[leg[2]])));
+    legs.forEach((leg,i)=>aimLeg(world,leg,...start[i],point(world[leg[2]]),i%2?front:hind));
   };
 }

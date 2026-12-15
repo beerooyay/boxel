@@ -4,11 +4,12 @@ export const playableAnimals = tarnids;
 export const primaryAnimal = tarnids[0];
 
 const previousNames = {
-  Aven:['Rivergale','Aven1','Aven 1','Aven2'], Basko:['Pandan'], Lirren:['Pikelark'], Sivik:['Flicker'],
-  Rime:['Snowcap'], Orrum:['Tumbra'], Selka:['Ajax','Reedwake']
+  Aven:['Rivergale','Aven1','Aven 1','Aven2'], Basko:['Pandan'],
+  Selka:['Ajax','Reedwake']
 };
 
-const choices = new Map();
+export const explorer={id:'Sojourn',label:'Sojourn',human:true,affinity:'Valley explorer'};
+const choices = new Map([['sojourn',explorer],['human',explorer],['explorer',explorer]]);
 for (const animal of playableAnimals) {
   for (const name of [animal.id, ...(previousNames[animal.id] ?? [])]) {
     choices.set(name.toLowerCase(), animal);

@@ -51,7 +51,10 @@ export function createPawTracks(gl, program, heightAt) {
     void main(){
       if(vHeight<uClip) discard;
       vec2 p=vPad; float d;
-      if(vToes<-.5){
+      if(vToes>5.5){
+        d=min(oval(p-vec2(0.,.35),vec2(.65,.58)),oval(p+vec2(0.,.55),vec2(.55,.36)));
+        d+=.10*sin(32.*p.y+3.*abs(p.x));
+      }else if(vToes<-.5){
         float grain=sin(dot(vXZ,vec2(41.,23.)))+.5*sin(dot(vXZ,vec2(-57.,31.)));
         d=oval(p,vec2(.76,.95))+.078*grain;
       }else if(vToes<.5){

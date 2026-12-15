@@ -1,0 +1,22 @@
+TARN  /  MOTION CAPTURE
+
+Animal motion
+Lei Han, Qingxu Zhu, Jiapeng Sheng, Chong Zhang, Tingguang Li, Yizheng Zhang,
+He Zhang, Yuzhen Liu, Cheng Zhou, Rui Zhao, Jie Li, Yufeng Zhang, Rui Wang,
+Wanchao Chi, Xiong Li, Yonghui Zhu, Lingzhu Xiang, Xiao Teng and Zhengyou Zhang.
+Lifelike Agility and Play in Quadrupedal Robots using Reinforcement Learning
+and Generative Pre-trained Models. Figshare, version 1.
+https://doi.org/10.6084/m9.figshare.24968946.v1
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+We extracted selected stride and leap intervals, normalized them in the
+animal's local frame, and resampled the paw paths and trunk rotations.
+Tarn blends these tracks with the four characters' authored movement.
+
+Sojourn
+The data used in this project was obtained from mocap.cs.cmu.edu.
+The database was created with funding from NSF EIA-0196217.
+MotionBuilder BVH conversion by Bruce Hahne, 2010.
+https://github.com/una-dinosauria/cmu-mocap
+We retargeted recordings 02_01, 02_03, 09_01 and 49_05 to the explorer suit.

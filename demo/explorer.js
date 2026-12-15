@@ -1,0 +1,371 @@
+import { motionClips, inertialChannels } from './explorer-motion.js';
+import { proceduralSkin } from './animal-rig.js';
+import { explorerMesh } from './explorer-mesh.js';
+import { sampleWaterline,waterlineEdges } from './swim-wake.js';
+
+const {sin,cos,PI,hypot}=Math, tau=2*PI;
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(v,b));
+const mix=(a,b,t)=>a+(b-a)*t;
+const smooth=v=>clamp(v)**2*(3-2*clamp(v));
+const unit=v=>{const k=1/(hypot(...v)||1);return v.map(x=>x*k);};
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const at=(m,x=0,y=0,z=0)=>[0,1,2].map(i=>m[12+i]+x*m[i]+y*m[i+4]+z*m[i+8]);
+function frame(m,p,y,x,flex=1){
+  const z=unit(cross(x,y)),right=cross(y,z);
+  for(let i=0;i<3;i++){
+    m[i]=right[i]*flex;m[i+4]=y[i];m[i+8]=z[i];m[i+12]=p[i];
+  }
+  m[15]=1;
+}
+function torso(m,p,yaw,pitch,bank=0){
+  frame(m,p,unit([-sin(yaw)*sin(pitch)-bank,cos(pitch),cos(yaw)*sin(pitch)]),[cos(yaw),0,sin(yaw)]);
+}
+function segment(m,a,b,yaw,flex){
+  frame(m,a,unit(b.map((v,i)=>v-a[i])),[cos(yaw),0,sin(yaw)],flex);
+}
+
+// Intersect the two spheres of reach in the knee's bending plane.
+// Shortening the hip-to-boot distance bends the knee without scaling the bones.
+function leg(m,j,hip,target,yaw,kneeYaw){
+  const diff=target.map((v,i)=>v-hip[i]),axis=unit(diff),reach=clamp(hypot(...diff),.09,.856);
+  const pole=unit(cross(axis,[cos(kneeYaw),0,sin(kneeYaw)]));
+  const bend=Math.sqrt(.43**2-.25*reach**2);
+  const knee=hip.map((h,i)=>h+axis[i]*reach*.5+pole[i]*bend);
+  const ankle=hip.map((h,i)=>h+axis[i]*reach);
+  segment(m[j],hip,knee,yaw,1+.21*bend);
+  segment(m[j+1],knee,ankle,yaw,1+.10*bend);
+  return ankle;
+}
+
+// Local elbow and wrist directions through entry, catch, pull, exit and
+// low recovery. Smooth cyclic tangents avoid a pause at the stroke seam.
+const strokeGuides=[
+  [.10,-.14,.99, -.14,-.15,.99],
+  [.38,-.29,.82, -.22,-.83,.43],
+  [.62,-.46,.13, -.31,-.83,-.42],
+  [.42,-.40,-.84, -.22,-.50,-.84],
+  [.24,-.13,-.96, -.04,-.14,-.98],
+  [.61,.21,-.75, .36,-.48,-.37],
+  [.95,.35,-.22, -.08,-.48,.86],
+  [.54,.14,.83, -.31,-.15,.94]
+];
+function strokeGuide(phase){
+  const u=phase*8,i=Math.floor(u),t=u-i;
+  const a=strokeGuides[(i+7)%8],b=strokeGuides[i%8],c=strokeGuides[(i+1)%8],d=strokeGuides[(i+2)%8];
+  return b.map((v,k)=>v+.5*t*(c[k]-a[k]+t*(2*a[k]-5*v+4*c[k]-d[k]+t*(3*(v-c[k])+d[k]-a[k]))));
+}
+
+// The neck and clavicles share the jacket bind space, so rotate each
+// about its own socket while retaining the parent chest translation.
+function socket(m,parent,x,y,yaw,pitch,roll){
+  const anchor=at(parent,x,y);
+  torso(m,anchor,yaw,pitch,roll);
+  for(let i=0;i<3;i++)m[12+i]-=x*m[i]+y*m[i+4];
+}
+
+export function explorerMotion(){
+  const matrices=new Float32Array(20*16);
+  const m=Array.from({length:20},(_,i)=>matrices.subarray(i*16,i*16+16));
+  const feet=[{},{}],clips=motionClips(),follow=inertialChannels();
+  const {pose,leap}=clips;
+  let paddle=0,look=0,time=0,cycle=0,moving=0,run=0,turn=0,bank=0,load=0,surf=0,swim=0,air=0,speed=0,accel=0;
+  let ribTurn=0,paceBlend=0;
+  let gait='Idle',lastYaw=null,lead=1;
+  function advance(dt,distance,running,steering,jump,swimming,scramble,stroke,grade=0,diagonal=0,
+                   impact=0,push=-1,ride=null,pace=Math.abs(distance)/dt,world=null){
+    const ease=(a,b,rate)=>mix(a,b,-Math.expm1(-rate*dt));
+    const sliding=!!ride?.active, flying=jump>=0;
+    const yaw=world?.yaw??0,dyaw=lastYaw===null?0:Math.atan2(sin(yaw-lastYaw),cos(yaw-lastYaw));
+    lastYaw=yaw;
+    const travel=world ? Math.sign(distance||1)*Math.max(Math.abs(distance),.20*Math.abs(dyaw)) : distance;
+    // Carry the forward knee into flight, including during leg recovery.
+    const launch=flying && gait!=='Leap';
+    if(launch)lead=m[4][14]>=m[10][14]?1:-1;
+    const landing=!flying && gait==='Leap';
+    if(landing && pace>.3)cycle=lead>0?0:.5;
+    time+=dt;
+    const previous=speed;
+    speed=ease(speed,pace,14);
+    accel=ease(accel,clamp((speed-previous)/dt,-6,6),9);
+    turn=ease(turn,steering,16);
+    bank=ease(bank,sliding?ride.lean:turn*clamp(speed/3),8);
+    surf=ease(surf,Number(sliding),12);
+    swim=ease(swim,Number(swimming),7);
+    air=ease(air,Number(flying),flying?16:20);
+    if(swimming || swim>.01)paddle=(paddle+dt*(.34+.31*clamp(speed/1.45)))%1;
+    const beat=paddle*tau, roll=sin(beat-2.72), breath=smooth((cos(beat-4.36)+.32)/1.32);
+    look=ease(look,steering,23);
+    const blend=smooth((speed-1.68)/1.21)+smooth((speed-2.89)/1.56);
+    paceBlend=ease(paceBlend,blend,16);
+    run=paceBlend*.5;
+    const drive=smooth(Math.abs(travel)/(dt*.85));
+    if(!flying)moving=ease(moving,sliding||swimming?0:drive,16);
+    const gather=push<0?0:sin(PI*push);
+    load=ease(load,Math.max(gather,impact),26);
+    // Interpolate the distance on the ground directly. Blending duty
+    // and stride independently overextends both legs at jogging speed.
+    // The jog capture has a shorter reach at contact than either
+    // neighbour. Interpolate strike and stance together.
+    const jog=1-Math.abs(1-paceBlend);
+    const stride=mix(1.48,2.62,run),stance=mix(.722,.875,run)-.112*jog;
+    const duty=stance/stride,strike=mix(.277,.31,run)-.061*jog;
+    if(!landing && !flying && !sliding && !swimming)cycle=(cycle+travel/stride+1)%1;
+
+    const flight=clamp((jump-.24)/.7);
+    const land=smooth((flight-.58)/.42);
+    gait=swimming?'Swim':sliding?'Slide':flying?'Leap':push>=0?'Crouch':moving<.07?'Idle':paceBlend>1.5?'Sprint':paceBlend>.5?'Run':'Walk';
+    const ground=moving*(1-air);
+    const airborne=air*(flying?1:0);
+    const jumpWeight=airborne*(1-.55*land);
+    clips.update(cycle,paceBlend,flight,lead,jumpWeight);
+    const body=ground+jumpWeight;
+    const stanceY=mix(.907,.866,run)+pose[0]*(1.25-.46*run)-.012*jog;
+    const hipY=mix(.893,stanceY,ground)-.26*surf-(.19-.079*ground*run)*load
+      +.022*surf*sin(time*5)+.003*sin(time*2.7);
+    const hip=[1.6*ground*pose[1]-.066*bank,mix(hipY,.905+.012*sin(2*beat-.78),swim),-.065*(load+surf)];
+    const pitch=.045+body*(pose[5]+.14-.07*run)+.26*load+.27*surf+.012*accel+.12*grade;
+    for(let k=0;k<2;k++){
+      const sign=k?-1:1,foot=feet[k],phase=(cycle+.5*k)%1;
+      const swing=clamp((phase-duty)/(1-duty)),track=8+12*k;
+      const lift=smooth(swing/.22)*(1-smooth((swing-.74)/.26));
+      const support=phase<duty && moving>.12 && !sliding && !flying && !swimming && push<0;
+      // Match ground speed on both sides of the stance boundary.
+      const recovery=stance*smooth(swing)-(stride-stance)*swing*(1-swing)*(1-2*swing);
+      let z=(strike+(phase<duty ? -stride*phase : recovery-stance))*moving;
+      // Preserve the measured forward reach through swing. At both
+      // ends the contact trajectory wins to match ground velocity.
+      z=mix(z,pose[track+2]*moving,lift*.82);
+      // Roll around the front of the sole through terminal stance.
+      // After toe-off the shin folds, then the boot reaches for contact.
+      const rollOff=smooth((phase/duty-.61)/.39);
+      const release=1-smooth((swing-.12)/.74);
+      const toePitch=moving*(.31+.41*run)*rollOff*release;
+      const sole=Math.max(0,stanceY+pose[track+1]-.091);
+      let x=sign*mix(.106,clamp(sign*pose[track],.067,.14),.72*moving);
+      let y=.091+moving*lift*(.021+.86*sole);
+      // Reach the measured apex, then keep clearance until the actual
+      // strike instead of letting an overlong target lift the knee again.
+      const arc=4*swing*(1-swing);
+      y=Math.max(y,.091+moving*arc*(.085+.082*run));
+      foot.pole=clamp((pose[track+4]-sign*.085)*3,-.18,.18)*body;
+      // A planted sole retains its world position while the hips turn.
+      if(world && support){
+        const s=sin(yaw),c=cos(yaw);
+        if(!foot.lock){
+          foot.wx=world.x-c*x+s*z;foot.wz=world.z-s*x-c*z;
+        }
+        const dx=foot.wx-world.x,dz=foot.wz-world.z;
+        x=sign*clamp(sign*(-dx*c-dz*s),.064,.255);
+        z=clamp(dx*s-dz*c,-.57,.43);
+      }
+      foot.support=support;
+      foot.lock=support&&!!world;
+      const pivot=toePitch*(1-surf)*(1-swim)*(1-air);
+      const bootPitch=mix(pivot,clamp(pose[track+3]-.31,0,1.55),lift*moving*(1-surf)*(1-air));
+      const toeHeight=.19*sin(bootPitch)+.091*cos(bootPitch);
+      y=Math.max(y,toeHeight+.052*arc*moving);
+      foot.toe=smooth(pivot/.045);
+
+      z+=.19*(1-cos(pivot))+.091*sin(pivot);
+      // Project the next ankle plant back through terminal swing,
+      // allowing the pelvis to settle before the leg reaches its limit.
+      foot.approach=smooth((swing-.72)/.28)*(1-smooth(paceBlend-1))*ground;
+      x=mix(x,sign*.165-.045*bank,surf);
+      z=mix(z,sign*.286,surf);
+      y=mix(y,.091-.025*Number(!!ride?.water),surf);
+      const leadFoot=sign===lead;
+      const landingZ=moving*(leadFoot ? strike : mix(-.33,-.44,run));
+      const landingY=leadFoot ? .091 : .091+.31*run;
+      const jumpY=mix(.89+leap[track+1],landingY,land);
+      const jumpZ=mix(leap[track+2]*(.48+.52*moving),landingZ,land);
+      const channel=16+k*4;
+      const jumpPitch=mix(clamp(leap[track+3]-.32,-.22,1.55),leadFoot?0:1.2*run,land);
+      const kick=sign*sin(beat*3);
+      foot.target=[x,follow(channel,mix(mix(y,jumpY,airborne),.64+.12*kick,swim),dt,launch||landing),
+        follow(channel+1,mix(mix(z,jumpZ,airborne),-.76,swim),dt,launch||landing)];
+      foot.yaw=mix(0,.88-.22*sign,surf)+turn*.48;
+      foot.pitch=follow(channel+2,mix(bootPitch,jumpPitch,airborne)+1.13*swim,dt,launch||landing);
+      if(flying||swimming||sliding)foot.height=foot.slope=0;
+    }
+    const split=Math.tanh(1.46*(feet[0].target[2]-feet[1].target[2]))*1.21;
+    const driveTwist=-split*ground*(1-surf)*(1-swim);
+    const hipTurn=.87*surf+.31*turn+.76*body*pose[2]-.16*driveTwist;
+    // Limit extension against the final rotated hip sockets.
+    for(let k=0;k<2;k++){
+      if(!feet[k].support && !feet[k].approach)continue;
+      const [x,y,z]=feet[k].target,side=k ? -.097 : .097;
+      const dx=x-hip[0]-side*cos(hipTurn),dz=z-hip[2]-side*sin(hipTurn);
+      const limit=y+Math.sqrt(Math.max(.49,.854**2-dx*dx-dz*dz));
+      const weight=feet[k].support ? 1 : feet[k].approach;
+      hip[1]=Math.min(hip[1],mix(hip[1],limit,weight));
+    }
+    ribTurn=ease(ribTurn,driveTwist,23);
+    const shoulderTurn=.85*body*pose[3]+.089*driveTwist+.06*ribTurn;
+    const chestYaw=shoulderTurn+.46*surf+.78*turn+.135*swim*roll;
+    const lean=mix(pitch,1.135-.093*breath+.032*sin(2*beat),swim);
+    const tilt=bank*.18+.32*swim*roll-.62*body*pose[6];
+    const weightShift=.82*body*pose[4];
+    torso(m[0],hip,hipTurn,.08+swim);
+    // Jacket bind coordinates share the pelvis origin. Fade the extra
+    // twist out for the existing swim, flight and surf poses.
+    const spine=ground*(1-surf)*(1-swim);
+    torso(m[15],hip,mix(chestYaw,hipTurn,spine),lean,tilt-weightShift);
+    torso(m[16],hip,mix(chestYaw,turn*.54-.06*ribTurn,spine),lean,tilt);
+    torso(m[1],hip,chestYaw,lean,tilt+weightShift);
+    // Roll onto the recovering side to breathe, then look into the
+    // water as the leading hand extends. The neck trails chest roll.
+    const scan=.058*sin(1.47*time)*(.85-.5*moving);
+    const gaze=1.46*look+.04*driveTwist+.11*surf+scan;
+    socket(m[17],m[1],0,.461,mix(chestYaw,gaze,.44),lean+body*pose[7]*.32,tilt*.64);
+    torso(m[2],at(m[17],0,.514),gaze+swim*(-.48*breath+.07*roll),
+      mix(.026*sin(time*2.6)+pitch*.27+body*pose[7]*.33,.30-.33*breath+.054*sin(2*beat-.47),swim),
+      bank*.06+swim*(.13*sin(beat-2.95)+.12*breath));
+    for(let k=0;k<2;k++){
+      const sign=k?-1:1,j=3+6*k,foot=feet[k];
+      foot.hip=at(m[0],sign*.097);
+      poseLeg(j,foot);
+      // Opposite arm drives the stride. Surf opens the arms for balance;
+      // in flight one arm leads while the trailing elbow guards the ribs.
+      const track=8+12*k;
+      const protract=sign*pose[track+7]*body;
+      socket(m[18+k],m[1],sign*.068,.413,chestYaw+.15*protract,lean,
+        tilt+weightShift+sign*.095*(1+pose[track+6])*body);
+      const shoulder=at(m[18+k],sign*.207,.42);
+      const balance=sign*(.64+.10*sin(4*time))+.45*bank;
+      const reach=balance*surf-.38*gather+.34*impact;
+      const spread=.115+surf*(.83+.19*sign*bank+.11*sign)+.02*sin(time*2+sign);
+      const elbowFlex=mix(.25+.29*load,.31,surf);
+      const upper=[sign*sin(spread),-cos(reach)*cos(spread),sin(reach)*cos(spread)];
+      const fore=unit([sign*(.04+surf*.86),-cos(reach+elbowFlex),sin(reach+elbowFlex)]);
+      const weight=(ground+air)*(1-surf)*(1-swim);
+      // Restore arm drive relative to the wider suit shoulders.
+      // The source is a theatrical leap. Bend the arms toward the ribs
+      // while retaining the asymmetry of the recorded reach.
+      const fold=jumpWeight*smooth(flight/.26);
+      const drive=(1-jumpWeight)*sign*driveTwist*(.445-.15*run);
+      for(let axis=0;axis<3;axis++){
+        const slot=k*6+axis;
+        const sleeve=axis===0 ? sign*.092 : axis===2 ? drive : 0;
+        const humerus=pose[track+5+axis]+sleeve;
+        const radius=pose[track+8+axis]+(axis===2 ? drive*.46 : 0);
+        const liftArm=axis===0 ? humerus*.56 : axis===1 ? humerus-.49 : humerus;
+        const tuckArm=axis===0 ? radius*.44 : axis===1 ? radius-.16 : radius+.32;
+        upper[axis]=follow(slot,mix(upper[axis],mix(humerus,liftArm,fold),weight),dt,landing||launch);
+        fore[axis]=follow(slot+3,mix(fore[axis],mix(radius,tuckArm,fold),weight),dt,landing||launch);
+      }
+      if(swim>.001){
+        const guide=strokeGuide(paddle+k*.5);
+        guide[0]*=sign;guide[3]*=sign;
+        // Compensate for the shoulder emerging as the torso rolls.
+        guide[1]-=clamp((shoulder[1]-1.085)*2.4,-.17,.27);
+        for(let i=0;i<3;i++){
+          upper[i]=mix(upper[i],guide[i],swim);
+          fore[i]=mix(fore[i],guide[i+3],swim);
+        }
+      }
+      const arm=unit(upper),lower=unit(fore);
+      const elbow=shoulder.map((v,i)=>v+.301*arm[i]);
+      const wrist=elbow.map((v,i)=>v+.255*lower[i]);
+      segment(m[j+3],shoulder,elbow,0,1+.055*sin(elbowFlex));
+      segment(m[j+4],elbow,wrist,0,1);
+      const hand=unit([lower[0],lower[1],mix(lower[2],pose[track+11],weight*.31)]);
+      frame(m[j+5],wrist,hand,[1,0,0]);
+    }
+  }
+  function poseLeg(j,foot){
+    const p=foot.target.slice();
+    p[1]+=foot.height||0;
+    const ankle=leg(m,j,foot.hip,p,foot.yaw,foot.yaw-foot.pole);
+    torso(m[j+2],ankle,foot.yaw,foot.pitch+(foot.slope||0));
+  }
+  const shadow={paws:new Float32Array(16),length:.46,width:.29};
+  function sampleGroundShadow(x,y,z,b){
+    shadow.x=x;shadow.z=z;
+    for(let k=0;k<2;k++){
+      const p=at(m[5+6*k],0,-.091,.05);
+      const j=k*4;
+      shadow.paws[j]=x+b[0]*p[0]+b[3]*p[1]+b[6]*p[2];
+      shadow.paws[j+1]=z+b[2]*p[0]+b[5]*p[1]+b[8]*p[2];
+      shadow.paws[j+2]=y+b[1]*p[0]+b[4]*p[1]+b[7]*p[2];
+      shadow.paws[k*4+3]=.102;
+    }
+    return shadow;
+  }
+  function fitTerrain(x,y,z,b,ground,dt){
+    const response=-Math.expm1(-32*dt);
+    let drop=0;
+    for(let i=0;i<2;i++){
+      const f=feet[i],old=f.height||0;
+      const stance=f.support ? 1 : 1-smooth((f.target[1]-.095)/.14);
+      // Sample both sole ends relative to the already banked player
+      // basis. Only residual grade should reach the boot joint.
+      const gapAt=reach=>{
+        // Compare terrain to the uncorrected support plane. Measuring
+        // the airborne sole here feeds swing height back into IK.
+        const p=[f.target[0]-sin(f.yaw)*reach,0,f.target[2]+cos(f.yaw)*reach];
+        const gx=x+b[0]*p[0]+b[3]*p[1]+b[6]*p[2];
+        const gz=z+b[2]*p[0]+b[5]*p[1]+b[8]*p[2];
+        return ground(gx,gz)-(y+b[1]*p[0]+b[4]*p[1]+b[7]*p[2]);
+      };
+      const heel=gapAt(-.09),toe=gapAt(.19);
+      const gap=mix(heel,toe,.5+.5*f.toe);
+      const slope=f.slope||0;
+      const flat=stance*(1-smooth(Math.abs(f.pitch)/.28));
+      f.slope=mix(slope,flat*clamp(-Math.atan2(toe-heel,.28),-.33,.33),response);
+      f.height=mix(old,clamp(gap+Math.sin(f.slope)*(.05+.14*f.toe),-.15,.24)*stance,response);
+      if(f.support){
+        const dx=f.target[0]-f.hip[0],dz=f.target[2]-f.hip[2];
+        drop=Math.min(drop,f.target[1]+f.height+Math.sqrt(Math.max(.49,.855**2-dx*dx-dz*dz))-f.hip[1]);
+      }
+    }
+    // Lower the pelvis and all its descendants together for downhill
+    // reach, then solve both chains from their adjusted sockets.
+    drop=Math.max(-.12,drop);
+    if(drop)for(const joint of m)joint[13]+=drop;
+    for(let k=0;k<2;k++){
+      feet[k].hip[1]+=drop;
+      poseLeg(3+6*k,feet[k]);
+    }
+  }
+  advance(1/60,0,false,0,-1,false,false,0);
+  return {matrices,m,advance,sampleGroundShadow,fitTerrain,get gait(){return gait;}};
+}
+
+// Lower-resolution closed volumes follow the same palette for brush and water.
+export function loadExplorer(gl,shader,species,seed){
+  const motion=explorerMotion(),mesh=explorerMesh();
+  const skin=proceduralSkin(gl,shader,mesh.arrays,mesh.indices,motion.matrices);
+  const shapes=[[0,.18,.14,.14,0],[1,.19,.28,.15,.26],[2,.13,.15,.15,.12]];
+  for(let i=0;i<2;i++)shapes.push([3+i*6,.089,.235,.096,.20],[4+i*6,.067,.225,.07,.205],
+    [5+i*6,.068,.081,.14,0],[6+i*6,.078,.20,.076,.12],[7+i*6,.06,.16,.063,.12],[8+i*6,.042,.081,.053,.068]);
+  const verts=[],indices=[],joints=[],weights=[];
+  for(const [joint,w,h,d,cy] of shapes){
+    const start=verts.length;
+    for(let k=0;k<=5;k++)for(let i=0;i<8;i++){
+      const a=i*PI/4,r=sin(k*PI/5);
+      verts.push([joint,w*r*cos(a),cy-h*cos(k*PI/5),d*r*sin(a)]);
+      joints.push(joint,0,0,0);weights.push(1,0,0,0);
+      const u=start+k*8+i,v=start+k*8+(i+1)%8;
+      if(k)indices.push(u-8,u,v-8,v-8,u,v);
+    }
+  }
+  const positions=new Float32Array(verts.length*3),contactScale=1.5;
+  const surfaces=[{positions,indices:Uint16Array.from(indices),joints,weights}];
+  const edges=waterlineEdges(surfaces,[0,0,0,3,3,3,1,1,1,4,4,4,2,2,2]);
+  function contactSurfaces(){
+    for(let i=0;i<verts.length;i++){
+      const [j,x,y,z]=verts[i],m=motion.m[j];
+      for(let k=0;k<3;k++)positions[i*3+k]=(m[12+k]+x*m[k]+y*m[4+k]+z*m[8+k])/contactScale;
+    }
+    return surfaces;
+  }
+  return {shader,species,seed,eyeHeight:1.54,shoulderHeight:1.31,contactScale,
+    silhouette:{front:.62,rear:.58,width:.46},walkSpeed:1.68,runSpeed:4.45,
+    draft:1.09,swimPitch:0,waterline:{centre:0,halfWidth:.20,halfLength:.38,draft:.48},
+    advance:motion.advance,sampleGroundShadow:motion.sampleGroundShadow,fitTerrain:motion.fitTerrain,
+    get gait(){return motion.gait;},get clip(){return motion.gait;},
+    contactSurfaces,waterContacts(origin,basis,height,sx,sz,bounds){
+      contactSurfaces();sampleWaterline(edges,contactScale,origin,basis,height,sx,sz,bounds);
+    },
+    draw:(origin,basis,wet,target)=>skin.draw(origin,basis,1,wet,target),dispose:skin.dispose};
+}

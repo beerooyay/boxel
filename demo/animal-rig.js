@@ -172,6 +172,31 @@ out vec4 o;
 void main() {
   if (vWP.y < uClip) discard;
   vec3 N = normalize(vN), V = normalize(uCam-vWP);
+  if(vCoat>.935 && vCoat<.97){
+    vec3 local=vCoatPosition*.01;
+    vec2 uv=vec2(local.x+.73*local.z,local.y);
+    float cloth=1.-step(.947,vCoat), metal=1.-step(.002,abs(vCoat-.953));
+    float weave=vnoise(uv*570.);
+    float wear=vnoise(uv*68.);
+    float resolved=1.-smoothstep(.001,.004,length(fwidth(uv)));
+    vec3 base=vFur*(.93+.14*wear+.23*cloth*resolved*(weave-.5));
+    float wet=max(uAnimalWet,.85*(1.-smoothstep(-.03,.07,-vWaterLight.x)) * step(.01,uAnimalWet));
+    vec3 lit=pbr(base*(1.-.24*wet),mix(.49+.34*cloth-.14*metal,.28,wet),.53*metal,N,V,vWP);
+    o=vec4(tonemap(fogged(lit,vWP)),0.);
+    return;
+  }
+  if(abs(vCoat-.93)<.001){
+    vec3 ray=reflect(-V,N);
+    float rim=pow(1.-abs(dot(N,V)),3.);
+    float crest=.052*sin(ray.x*13.+ray.z*16.)+.02*sin(37.*ray.z+6.*ray.x);
+    float horizon=smoothstep(crest-.025,crest+.04,ray.y);
+    vec3 glass=mix(vec3(.009,.016,.021),skyBase(ray)*vec3(.17,.32,.37),horizon);
+    glass+=vec3(.31,.23,.14)*exp(-12.*abs(ray.y-.085))*horizon;
+    glass+=vec3(.12,.32,.36)*rim+uSunCol*(.22*pow(max(0.,dot(ray,uSunDir)),32.)
+      +1.4*pow(max(0.,dot(ray,uSunDir)),420.));
+    o=vec4(tonemap(fogged(glass*(1.-.75*uNight),vWP)),0.);
+    return;
+  }
   if(uAuthoredSkin){
     vec3 albedo=texture(uSkinColour,vUV).rgb;
     if(uSkinMapped){
@@ -520,8 +545,7 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
     const [positions,,weights,joints]=arrays;
     geometry=uploadGeometry(gl,arrays,indices,[contactMesh(positions,joints,weights,contactIndices)]);
   } else geometry=authoredForm?await uploadAuthored(gl,decoded,authoredForm):uploadAnimal(gl,model,parts,read,contact);
-  const {vao,count,indexType,surfaces,dispose}=geometry;
-  const fibres=fibreTexture(gl);
+  const {surfaces,dispose}=geometry;
   const world = rest.map(() => new Float32Array(16)), local = new Float32Array(16);
   const matrices = new Float32Array(MAX_JOINTS * 16);
   const skinMatrices = bones.map((_, i) => matrices.subarray(i*16, (i+1)*16));
@@ -557,6 +581,21 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
       m[13] -= lift;
     }
   }
+  const draw=paletteDraw(gl,shader,geometry,matrices,bones.length,authoredForm);
+  return { rest, clips, sample, apply, updateSkin, draw, dispose, skinMatrices, surfaces, world, jawHinge,
+    boneNames: bones.map(bone => model.nodes[bone.index].name),
+    nodeIndex: name => model.nodes.findIndex(n => n.name === name) };
+}
+
+
+export function proceduralSkin(gl,shader,arrays,indices,matrices){
+  const geometry=uploadGeometry(gl,arrays,indices,[]);
+  return {draw:paletteDraw(gl,shader,geometry,matrices,matrices.length/16),dispose:geometry.dispose};
+}
+
+function paletteDraw(gl,shader,geometry,matrices,jointCount,authoredForm){
+  const {vao,count,indexType}=geometry;
+  const fibres=fibreTexture(gl);
   function draw(origin, basis, scale, wet = 0, target = shader) {
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY,fibres);
@@ -564,7 +603,7 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
     if(!paletteBuffers.has(gl)){
       const buffer=gl.createBuffer();
       gl.bindBuffer(gl.UNIFORM_BUFFER,buffer);
-      gl.bufferData(gl.UNIFORM_BUFFER,matrices.byteLength,gl.DYNAMIC_DRAW);
+      gl.bufferData(gl.UNIFORM_BUFFER,MAX_JOINTS*64,gl.DYNAMIC_DRAW);
       paletteBuffers.set(gl,buffer);
     }
     const palette=paletteBuffers.get(gl);
@@ -574,7 +613,7 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
       palettePrograms.add(target);
     }
     gl.bindBuffer(gl.UNIFORM_BUFFER,palette);
-    gl.bufferSubData(gl.UNIFORM_BUFFER,0,matrices.subarray(0,bones.length*16));
+    gl.bufferSubData(gl.UNIFORM_BUFFER,0,matrices.subarray(0,jointCount*16));
     gl.bindBufferBase(gl.UNIFORM_BUFFER,0,palette);
     gl.uniform1i(target.u('uAuthoredSkin'),Number(Boolean(authoredForm)));
     gl.uniform1i(target.u('uSkinMapped'),Number(!!geometry.normal));
@@ -592,7 +631,5 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
     gl.bindVertexArray(vao);
     gl.drawElements(gl.TRIANGLES, count, indexType, 0);
   }
-  return { rest, clips, sample, apply, updateSkin, draw, dispose, skinMatrices, surfaces, world, jawHinge,
-    boneNames: bones.map(bone => model.nodes[bone.index].name),
-    nodeIndex: name => model.nodes.findIndex(n => n.name === name) };
+  return draw;
 }

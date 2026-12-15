@@ -1,0 +1,201 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {explorerMotion} from '../demo/explorer.js';
+import {explorerMesh} from '../demo/explorer-mesh.js';
+import {playableById,playableAnimals} from '../demo/animal-catalog.js';
+
+const basis=[1,0,0,0,1,0,0,0,1];
+test('the human has a separate selectable mesh with valid palette indices',()=>{
+  assert.ok(playableById('Human').human);
+  assert.equal(playableById('Human'),playableById('Sojourn'));
+  assert.equal(playableAnimals.length,4);
+  const {arrays:[pos,n,weights,joints],indices}=explorerMesh();
+  assert.ok(pos.length/3<65536 && pos.every(Number.isFinite));
+  assert.ok(indices.every(i=>i<pos.length/3));
+  assert.ok(n.every(Number.isFinite));
+  const count=explorerMotion().m.length;
+  assert.ok(joints.every(j=>j<count));
+  const spans=new Set();
+  for(let i=0;i<weights.length;i+=4){
+    assert.ok(Math.abs(weights[i]+weights[i+1]-1)<1e-6);
+    if(weights[i] && weights[i+1])spans.add(joints[i]+'-'+joints[i+1]);
+  }
+  assert.ok(spans.has('15-16') && spans.has('16-1'));
+  assert.equal(weights.length,pos.length/3*4);
+});
+
+for(const speed of [1.68,4.45])test('explorer stance at '+speed+' m/s holds both boots in turn',()=>{
+  const a=explorerMotion(),dt=1/60,contacts=[0,0];
+  let prev;
+  for(let i=0;i<260;i++){
+    const z=i*dt*speed;
+    a.advance(dt,speed*dt,speed>2,0,-1,false,false,0,0,0,0,-1,null,speed,{x:0,z:-z,yaw:0});
+    const pads=a.sampleGroundShadow(0,0,z,basis).paws.slice();
+    for(const k of [0,4])if(i>100 && pads[k+2]<.002 && prev[k+2]<.002){
+      assert.ok(Math.abs(pads[k+1]-prev[k+1])<.012);
+      contacts[k/4]++;
+    }
+    assert.ok(pads[3]>0 && pads[7]>0 && !pads[11] && !pads[15]);
+    prev=pads;
+  }
+  assert.ok(contacts.every(n=>n>18));
+});
+
+test('takeoff, landing, surf and stroke preserve leg lengths and flex under load',()=>{
+  const a=explorerMotion(),standing=a.m[0][13],dt=1/60;
+  const step=(phase,ride,swim,load=0)=>{
+    a.advance(dt,.04,true,.18,phase,swim,false,0,0,0,load,-1,ride);
+    assert.ok(a.matrices.every(Number.isFinite));
+    for(const i of [3,4,9,10]){
+      const length=Math.hypot(...[12,13,14].map(k=>a.m[i][k]-a.m[i+1][k]));
+      assert.ok(Math.abs(length-.43)<1e-5);
+    }
+  };
+  for(let i=0;i<55;i++)step(.24+.7*i/55,null,false);
+  for(let i=0;i<5;i++)step(-1,null,false,1);
+  assert.ok(a.m[0][13]<standing-.10);
+  for(let i=0;i<55;i++)step(-1,{active:true,lean:.5,water:true},false);
+  assert.ok(a.m[0][13]<standing-.19);
+  assert.ok(Math.abs(a.m[5][14]-a.m[11][14])>.48);
+  for(let i=0;i<55;i++)step(-1,null,true);
+  assert.equal(a.gait,'Swim');
+});
+
+test('low recovery follows the water and the helmet turns to breathe at different frame rates',()=>{
+  for(const hz of [30,60,120]){
+    const a=explorerMotion();
+    const yaw=[],neck=[],elbows=[],wrists=[];
+    for(let i=0;i<5*hz;i++){
+      a.advance(1/hz,1.3/hz,false,0,-1,true,false,0);
+      if(i<hz)continue;
+      yaw.push(Math.atan2(a.m[2][8],a.m[2][10]));
+      neck.push(a.m[2][13]);
+      for(const j of [7,13]){
+        elbows.push(a.m[j][13]-1.09);
+        wrists.push(a.m[j+1][13]-1.09);
+      }
+    }
+    assert.ok(Math.max(...yaw)-Math.min(...yaw)>.30);
+    assert.ok(Math.max(...neck)-Math.min(...neck)>.04);
+    assert.ok(Math.max(...elbows)<.14 && Math.max(...elbows)>.06);
+    assert.ok(Math.max(...wrists)<.05 && Math.min(...wrists)<-.20);
+  }
+});
+
+test('walking retains the original stride and sprinting absorbs the stride',()=>{
+  for(const speed of [1.68,4.45]){
+    const a=explorerMotion(),dt=1/120,walking=speed<2;
+    let maxRise=0,maxArm=-Infinity,total=0,count=0;
+    for(let i=0;i<480;i++){
+      const height=a.m[0][13],z=i*speed*dt;
+      a.advance(dt,speed*dt,!walking,0,-1,false,false,0,0,0,0,-1,null,speed,{x:0,z:-z,yaw:0});
+      if(i<120)continue;
+      maxRise=Math.max(maxRise,Math.abs(a.m[0][13]-height));
+      const pads=a.sampleGroundShadow(0,0,z,basis).paws;
+      for(const j of [3,9]){
+        const arm=a.m[j+3];
+        maxArm=Math.max(maxArm,Math.atan2(arm[6],-arm[5]));
+        if(pads[j===3?2:6]>.002)continue;
+        const thigh=a.m[j],shin=a.m[j+1];
+        total+=Math.acos(thigh[4]*shin[4]+thigh[5]*shin[5]+thigh[6]*shin[6]);
+        count++;
+      }
+    }
+    const flex=total/count*180/Math.PI;
+    assert.ok(walking ? flex>28 && flex<33 : flex>32 && flex<52);
+    assert.ok(maxRise<(walking ? .008 : .011));
+    if(walking)assert.ok(maxArm>.50 && maxArm<.56);
+  }
+});
+
+test('sprint rolls through a stationary toe and counter-rotates the jacket',()=>{
+  for(const hz of [30,60,120]){
+    const a=explorerMotion(),dt=1/hz,v=4.45;
+    const prev=[null,null],roll=[0,0],twist=[0,0];
+    for(let i=0;i<4*hz;i++){
+      const z=v*i*dt;
+      a.advance(dt,v*dt,true,0,-1,false,false,0,0,0,0,-1,null,v,{x:0,z:-z,yaw:0});
+      a.fitTerrain(0,0,z,basis,()=>0,dt);
+      if(i<hz)continue;
+      const [hips,chest]=a.m;
+      if(Math.abs(hips[2])>.14 && chest[2]*hips[2]<0){
+        const direction=Math.sign(hips[2]);
+        if(direction*a.m[15][2]>direction*a.m[16][2] &&
+           direction*a.m[16][2]>direction*chest[2])twist[direction>0?0:1]++;
+      }
+      for(let k=0;k<2;k++){
+        const boot=a.m[5+k*6];
+        const height=boot[13]-.091*boot[5]+.19*boot[9];
+        const toe=z+boot[14]-.091*boot[6]+.19*boot[10];
+        if(Math.abs(height)<.001){
+          if(prev[k]!==null)assert.ok(Math.abs(toe-prev[k])<.004);
+          if(boot[13]>.13)roll[k]++;
+          prev[k]=toe;
+        }else prev[k]=null;
+      }
+    }
+    assert.ok(roll.every(n=>n>hz*.09));
+    assert.ok(twist.every(n=>n>hz*.3));
+  }
+});
+
+test('the 20-joint suit blends walk, analog run, sprint and both jump leads',()=>{
+  for(const hz of [30,60,120]){
+    const a=explorerMotion();
+    assert.equal(a.m.length,20);
+    const tick=(v,phase=-1)=>a.advance(1/hz,v/hz,v>2,0,phase,false,false,0,0,0,0,-1,null,v);
+    for(const [speed,name] of [[1.68,'Walk'],[2.89,'Run'],[4.45,'Sprint']]){
+      for(let i=0;i<hz;i++)tick(speed);
+      assert.equal(a.gait,name);
+    }
+    for(const lead of [-1,1]){
+      for(let i=0;i<hz && lead*(a.m[4][14]-a.m[10][14])<.15;i++)tick(4.45);
+      for(let i=0;i<=hz;i++){
+        tick(4.45,.24+.7*i/hz);
+        assert.equal(a.gait,'Leap');
+        assert.ok(a.matrices.every(Number.isFinite));
+        if(i===Math.floor(hz/2))assert.ok(lead*(a.m[5][14]-a.m[11][14])>.45);
+      }
+      for(let i=0;i<hz;i++)tick(4.45);
+      assert.equal(a.gait,'Sprint');
+    }
+  }
+});
+
+test('both boot soles settle on a cross slope with independent heel and toe heights',()=>{
+  const a=explorerMotion(),height=(x,z)=>.25*x+.18*z;
+  for(let i=0;i<60;i++){
+    a.advance(1/60,0,false,0,-1,false,false,0);
+    a.fitTerrain(0,0,0,basis,height,1/60);
+  }
+  for(const j of [5,11])for(const reach of [-.09,.19]){
+    const boot=a.m[j];
+    const [x,y,z]=[0,1,2].map(i=>boot[12+i]-.091*boot[4+i]+reach*boot[8+i]);
+    assert.ok(Math.abs(height(x,z)-y)<.002);
+  }
+});
+
+test('Sojourn plants through walk and jog without a hip snap or sole penetration',()=>{
+  const dt=1/120;
+  for(const speed of [1.68,2.4,2.89,3.2]){
+    const actor=explorerMotion();
+    let prev,plants=0;
+    for(let i=0;i<480;i++){
+      const z=i*dt*speed;
+      actor.advance(dt,speed*dt,speed>2,0,-1,false,false,0,0,0,0,-1,null,speed,{x:0,z:-z,yaw:0});
+      actor.fitTerrain(0,0,z,basis,()=>0,dt);
+      const hip=actor.m[0][13];
+      if(i>120){
+        assert.ok(Math.abs(hip-prev)<.012,'pelvis step at '+speed);
+        for(const j of [5,11]){
+          const boot=actor.m[j];
+          const sole=boot[13]-.091*boot[5]+.19*boot[9];
+          assert.ok(sole>-.003,'toe penetration at '+speed);
+          if(sole<.003)plants++;
+        }
+      }
+      prev=hip;
+    }
+    assert.ok(plants>70);
+  }
+});

@@ -8,6 +8,7 @@ import { sampleWaterline, waterlineEdges, waterPart } from './swim-wake.js';
 import { loadAuthoredTarnid } from './authored-tarnid.js';
 
 export async function loadPlayerAnimal(gl, shader, species, seed = 0) {
+  if (species.human) return (await import('./explorer.js')).loadExplorer(gl,shader,species,seed);
   if (species.authored) return loadAuthoredTarnid(gl,shader,species,seed);
   const { scale } = species;
   const dna = species.tarnid ? individual(species,seed) : null;

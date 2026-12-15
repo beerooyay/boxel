@@ -12,11 +12,11 @@ const procedural = species => ({...species,authored:false,url:new URL('../demo/f
 
 const baseSkeleton = { id:'Fox', scale:.32, url:new URL('../demo/fox.glb',import.meta.url) };
 
-test('only the eight births appear, and legacy saves and links resolve to their original anatomy', () => {
-  const ids = ['Aven','Bracken','Basko','Lirren','Sivik','Rime','Orrum','Selka'];
+test('only the four authored families appear, and legacy saves and links resolve to their original anatomy', () => {
+  const ids = ['Aven','Bracken','Basko','Selka'];
   assert.deepEqual(playableAnimals.map(a=>a.id),ids);
   assert.equal(primaryAnimal.id,'Aven');
-  for(const [i,old] of ['Rivergale','Bracken','Pandan','Pikelark','Flicker','Snowcap','Tumbra','Ajax'].entries()){
+  for(const [i,old] of ['Rivergale','Bracken','Pandan','Ajax'].entries()){
     assert.equal(playableById(old).id,ids[i]);
     assert.equal(playableById(ids[i].toLowerCase()).id,ids[i]);
     assert.equal(individualSeed(playableById(old),key=>key==='individual.'+old?'42':null),42);
@@ -25,7 +25,7 @@ test('only the eight births appear, and legacy saves and links resolve to their 
   assert.equal(selka.rigId,'Ajax');
   assert.equal(individualSeed(selka,key=>key==='individual.Reedwake'?'23':null),23);
   assert.equal(individualSeed(selka,key=>key==='individual.Selka'?'0':'23'),0);
-  for(const retired of ['Fox','Horse_White','Deer','Wolf']) assert.equal(playableById(retired),undefined);
+  for(const retired of ['Fox','Horse_White','Deer','Wolf','Lirren','Sivik','Orrum','Rime','Pikelark','Flicker','Tumbra','Snowcap']) assert.equal(playableById(retired),undefined);
   assert.deepEqual(playableAnimals.filter(a=>a.authored).map(a=>[a.id,a.rigId]),
     [['Aven','Rivergale'],['Bracken','Bracken'],['Basko','Pandan'],['Selka','Ajax']]);
 });
@@ -36,7 +36,7 @@ test('the selected individual never also appears among free-roaming Tarnids', ()
   for(const species of playableAnimals){
     wildlife.update(0,distant,species.id);
     const names=wildlife.state().map(a=>a.name);
-    const residents=['Lirren','Sivik','Orrum','Rime'].filter(name=>name!==species.id);
+    const residents=['Bracken','Aven','Basko','Selka'].filter(name=>name!==species.id);
     assert.deepEqual(names,residents);
   }
 });
@@ -218,7 +218,7 @@ test('the walking fox bends its waist to both sides over a straight stride', asy
 
 
 test('a seed reproduces the individual while preserving the codex family traits', () => {
-  assert.equal(tarnids.length,8);
+  assert.equal(tarnids.length,4);
   for(const family of tarnids) {
     const first=individual(family,73421), second=individual(family,3781);
     assert.deepEqual(first,individual(family,73421));
@@ -351,7 +351,7 @@ test('the resting Tarnid foreankles support the shoulders through the idle cycle
   t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
   let palette;
   const gl=new Proxy({bufferSubData:(_loc,_offset,m)=>palette=m},{get:(o,k)=>o[k]??(()=>{})});
-  for(const id of ['Orrum','Aven']) {
+  for(const id of ['Basko','Aven']) {
     const species=procedural(animalById(id)), animal=await loadPlayerAnimal(gl,{u:name=>name},species);
     for(let frame=0;frame<120;frame++) {
       animal.advance(1/60,0,false,0,-1,false,false,0);

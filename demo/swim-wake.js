@@ -285,6 +285,9 @@ vec3 swimmerWake(vec2 p,vec2 drift,float level,float pixelMetres) {
     float lip=0.09 + uBow.z*0.25 - 1.27*(curve-radius);
     float fade=1.-smoothstep(radius*1.1,radius*2.8,abs(across));
     if (fade>0. && abs(along-lip)<0.31) {
+      // At grazing angles the projected normal compresses the distance.
+      // Taper in the original coordinates before the support cutoff.
+      fade*=1.-smoothstep(.135,.31,abs(along-lip));
       vec2 normal=normalize(f+side*1.27*across/curve);
       float wave=wakeCrest(dot(normal,f)*(along-lip),0.043+0.24*uBow.z,pixelMetres);
       float shoulder=dot(normal,f)*(along-lip);
