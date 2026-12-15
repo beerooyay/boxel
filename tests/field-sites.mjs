@@ -6,7 +6,8 @@ test('an amber pulse reaches a grounded player and passes under a jumping player
   for (const [height,score] of [[0,0],[.7,1]]) {
     const area=fieldActivities(()=>0,0,()=>{});
     const [x,z]=amberStones[0];
-    assert.ok(area.hit(x,1.33,z-1,0,0,1.5));
+    area.advance(1/60,{x,y:0,z});
+    assert.equal(area.hits,1);
     const player={x:x+3,y:height,z};
     for(let i=0;i<90;i++) area.advance(1/30,player);
     assert.equal(area.hits,score);

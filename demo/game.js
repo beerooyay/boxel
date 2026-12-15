@@ -1,7 +1,7 @@
 import { aquaticMeadow, aquaticVertex, aquaticFragment } from './aquatic-meadow.js';
 import { createWaterfall, crestGLSL, fallsBounds, landingAt, lipZ, plungeGLSL, swimmerWaterlineGLSL } from './waterfall.js';
 import { basinGrid, createWaterSurface, waterTexture, waterSurfaceGLSL } from './water-surface.js';
-import { createPawContacts, createPawTracks, pawImpulse } from './paw-tracks.js';
+import { createPawContacts, createPawTracks, pawImpulse, skidGLSL, setSkid } from './paw-tracks.js';
 import { pawToeCount } from './tarnid-limbs.js';
 import { createWaterSpray } from './water-spray.js';
 import { createSwimWake, swimmerWakeGLSL } from './swim-wake.js';
@@ -925,11 +925,18 @@ vec3 archMeadow(sampler2D scan, vec3 p, vec3 geom, vec3 dx, vec3 dy, float tread
   vec3 earth=mix(vec3(.13,.085,.05),vec3(.36,.25,.15),grain);
   return mix(turf,earth,max(tread,.18*(1.-smoothstep(.22,.48,clump))))*(.55+.90*grain);
 }`;
-const TERRAIN = program(WORLD_VS + valleyAir + canopyShelter + `
+const TERRAIN = program(WORLD_VS + valleyAir + canopyShelter + skidGLSL + `
 in vec3 aPos; in vec4 aNor; in vec2 aGround; out vec4 vAir; out float vCover; out vec3 vGround; out vec3 vWP; out vec3 vN;
 void main(){
   vCover = canopyCover(aPos); vAir = airAt(aPos);
-  vGround = vec3(aGround,aNor.w); vWP = aPos; vN = aNor.xyz; gl_Position = project(aPos);
+  vGround = vec3(aGround,aNor.w); vWP = skidGround(aPos); vN = aNor.xyz;
+  // Light the newly exposed sides of the furrow in both the main and mirror passes.
+  if(uSkidShape.z>0. && distance(aPos.xz,uSkidAxis.xy)<3.*uSkidShape.x){
+    vec2 gradient=vec2(skidGround(aPos+vec3(.025,0.,0.)).y-vWP.y,
+                       skidGround(aPos+vec3(0.,0.,.025)).y-vWP.y)/.025;
+    vN=normalize(vN-vec3(gradient.x,0.,gradient.y)*vN.y);
+  }
+  gl_Position = project(vWP);
 }`,
 animalShade + `uniform sampler2D uTrailMaterial, uRockSurface, uFloorScan; uniform vec4 uFoxShadow, uPawShadow[4]; uniform vec2 uShadowSize; uniform float uClip; in vec4 vAir; in float vCover; in vec3 vGround; in vec3 vWP; in vec3 vN; out vec4 o;
 ${archGround}
@@ -4366,6 +4373,7 @@ function savePreference(key, value) {
 let fox, thirdPerson = readPreference('camera') !== 'first', selection = 0;
 const slide=tarnidSlide();
 let touchSlide=false, swimFromSlide=0, surfCamera=0;
+const skid={axis:new Float32Array(4),shape:new Float32Array([1,1,0])};
 const skidSites=Array.from({length:4},()=>({x:0,z:0,active:false}));
 const chase = { height: player.y, arm: 3.55, bankTilt: 0 };
 const contactGrid = TEST ? null : contactVolume();
@@ -4495,7 +4503,13 @@ function updateFox(dt, ground, distance, alongBody, running, groundRise) {
   // Carry the previous support plane up the grade before damping suspension.
   // Limit the carry at a vertical ledge so a stone cannot snap the entire rig.
   const carried=foxPose.height+Math.max(-.55*distance,Math.min(.70*distance,groundRise));
-  foxPose.height = player.grounded ? Math.max(ground - 0.05, carried + (sole-carried)*ease) : player.y + padClearance;
+  if(skimming){
+    const swimClearance=fox?.species.human ? 0 : .02;
+    foxPose.height=player.y+swimClearance+(padClearance-swimClearance)*slide.ride.rise;
+  }else{
+    foxPose.height=player.grounded ? Math.max(ground-.05,carried+(sole-carried)*ease) : player.y+padClearance;
+    if(player.grounded && !player.onStone)foxPose.height-=.032*skid.shape[2]*ease;
+  }
   if (flying && fox?.jump) {
     chase.height = followFlightHeight(chase.height, player.y, player.vy, dt);
   } else {
@@ -4626,7 +4640,6 @@ const keys = {};
 const controller = foxController();
 const menu = document.getElementById("fieldMenu"), gallery = document.getElementById("capture-library");
 let rain = false, hudOn = false, started = false;
-const stones = [];
 const activities = SPECIMEN && fieldActivities(H,readPreference('lantern-caps'),mask=>savePreference('lantern-caps',mask));
 const specimens = activities && fieldSpecimens(activities.items,H);
 const specimenVao = specimens && vao([
@@ -4706,7 +4719,7 @@ function traceSkid(paws,dt){
     const connect=spot.active&&distance<.21;
     const px=connect?(x+spot.x)/2:x, pz=connect?(z+spot.z)/2:z;
     const yaw=connect?Math.atan2(x-spot.x,spot.z-z):foxPose.yaw;
-    pawTracks.add(px,pz,yaw,width*(1.52+.22*Math.abs(slide.ride.lean)+.18*dig),-1,loaded*(.83+.32*dig),'skid',0,Math.max(width*1.32,distance*.90));
+    pawTracks.add(px,pz,yaw,width*(1.86+.32*Math.abs(slide.ride.lean)+.21*dig),-1,loaded*(.83+.32*dig),'skid',0,Math.max(width*1.56,distance*.96));
     spot.x=x;spot.z=z;spot.active=true;
   }
 }
@@ -4741,9 +4754,8 @@ function stepPlayer(dt) {
   if((slideHeld || wasSliding) && (fox?.species.tarnid || fox?.species.human)){
     slideExit=slide.step(player,{dt,held:slideHeld,enabled:pushTime===0 && !fox?.jump?.pending,
       forward:mz,steer:Math.max(-1,Math.min(1,mx)),yaw:foxPose.yaw,runSpeed:fox.runSpeed ?? 4.2,
-      depth:level-climbingSupport(player.x,player.z,ground)});
+      immersion:depth,depth:level-climbingSupport(player.x,player.z,ground)});
   }
-  if(slideExit==='bound')requestJump(player,.48);
   if(slideExit==='swim')swimFromSlide=0.90;
   const usingSlide=ride.active||wasSliding;
   const speedEffect=ride.active ? sm(0,1.392*(fox.runSpeed ?? 4.2),ride.speed) : 0;
@@ -4810,7 +4822,8 @@ function stepPlayer(dt) {
   const floatRecovery=swimFromSlide>0 && waterDepth>.075;
   player.swimming = !skimming && touched && (floatRecovery || waterDepth > draft + (wasSwimming ? -0.055 : 0.08));
   if(skimming){
-    player.y=player.y<newLevel-.03 ? newLevel+(player.y-newLevel)*Math.exp(-12*dt) : newLevel;player.grounded=true;player.onStone=player.scrambling=false;player.vy=player.flight=0;
+    player.y=Math.max(target,newLevel-slide.immersion);
+    player.grounded=true;player.onStone=player.scrambling=false;player.vy=player.flight=0;
   }else if (player.swimming) {
     player.grounded=false; player.onStone=false; player.scrambling=false; player.vy=player.flight=0;
     const floatY=Math.max(target,newLevel-draft+0.018*Math.sin(player.stroke*4*Math.PI));
@@ -4838,7 +4851,7 @@ function stepPlayer(dt) {
   }
   const speed = distance / dt, strideLen = 0.48 + 0.49 * sm(1.9, 4.2, speed);
   const alongBody = (player.x-oldX)*Math.sin(foxPose.yaw) - (player.z-oldZ)*Math.cos(foxPose.yaw);
-  updateFox(dt,skimming?newLevel:target,skimming?travel:distance,alongBody,run,
+  updateFox(dt,skimming?player.y:target,skimming?travel:distance,alongBody,run,
     wasGrounded && player.grounded && !wasSliding && !ride.active ? rise : 0);
   if (fox) {
     const basis=foxBasis();
@@ -4848,6 +4861,16 @@ function stepPlayer(dt) {
     const pads=grounded || ride.active ? fox.sampleGroundShadow(player.x,foxPose.height,player.z,basis).paws : null;
     pawContacts.update(pads,grounded && !ride.active,
       travel>.0001 || Math.abs(foxPose.turn)>.0001 || !wasGrounded);
+    const force=grounded && ride.active && !player.onStone
+      ? sm(0,2,ride.speed)*(.84+.22*Math.abs(ride.lean)+.28*ride.dig) : 0;
+    skid.shape[2]+=(force-skid.shape[2])*-Math.expm1(-16*dt);
+    if(skid.shape[2]<.001)skid.shape[2]=0;
+    if(force>0){
+      skid.axis[0]=player.x; skid.axis[1]=player.z;
+      skid.axis[2]=Math.sin(foxPose.yaw); skid.axis[3]=-Math.cos(foxPose.yaw);
+      skid.shape[0]=Math.max(.6,fox.shoulderHeight);
+      skid.shape[1]=Math.max(.35,.52*fox.shoulderHeight);
+    }
     if(ride.active) traceSkid(pads,dt);
     else for(const spot of skidSites) spot.active=false;
     swimmerWake.update(fox,[player.x,foxPose.height,player.z],basis,
@@ -4890,43 +4913,6 @@ function jump() {
     else if (pushTime === 0) pushTime = pushDuration;
   }
   else if (player.vy < 0) jumpBuffer = 0.12;
-}
-
-function throwStone() {
-  const cam = playerCamera(0);
-  const aim = camBasis(cam.yaw, cam.pitch).f;
-  const eye = [player.x, Math.max(player.y + (fox?.eyeHeight ?? 1.65), waterLevel(player.x,player.z)+0.12), player.z];
-  const b = { f: thirdPerson && fox ? norm(cam.eye.map((v, i) => v + aim[i]*16 - eye[i])) : aim };
-  stones.push({ p: [eye[0] + b.f[0] * 0.4, eye[1] + b.f[1] * 0.4 - 0.1, eye[2] + b.f[2] * 0.4], v: [b.f[0] * 15, b.f[1] * 15 + 3.5, b.f[2] * 15], t: 0 });
-}
-function stepStones(dt) {
-  for (let i = stones.length - 1; i >= 0; i--) {
-    const s = stones[i]; s.t += dt;
-    const [x, y, z] = s.p, dx = s.v[0] * dt, dz = s.v[2] * dt, dy = (s.v[1] - 4.9 * dt) * dt;
-    s.p[0] += dx; s.p[1] += dy; s.p[2] += dz; s.v[1] -= 9.8 * dt;
-    if (s.t > 6) { stones.splice(i, 1); continue; }
-    const solidAt=(sx,sy,sz)=>sy<=Math.max(H(sx,sz),waterLevel(sx,sz)) || !!rockAt(sx,sy,sz,0.025);
-    const solid=solidAt(...s.p);
-    if (!solid) {
-      if (activities?.hit(x,y,z,dx,dy,dz)) stones.splice(i,1);
-      continue;
-    }
-    // Locate the first contact within this step, including the elevated river.
-    let lo = 0, hi = 1;
-    for (let j = 0; j < 8; j++) {
-      const u = (lo + hi) / 2, px = x + dx * u, pz = z + dz * u;
-      if (solidAt(px,y+dy*u,pz)) hi=u; else lo=u;
-    }
-    const px = x + dx * hi, pz = z + dz * hi;
-    activities?.hit(x,y,z,dx*hi,dy*hi,dz*hi);
-    const remaining = (1 - hi) * dt, impactY = s.v[1] + 9.8 * remaining;
-    const strength = Math.min(1.65, 0.5 + 0.085 * Math.hypot(impactY, 0.5 * s.v[0], 0.5 * s.v[2]));
-    const hitsRock=rockAt(px,y+dy*hi,pz,0.025), wet=!hitsRock && H(px,pz)<waterLevel(px,pz);
-    if (!hitsRock) splash(px,pz,wet,strength,simT-remaining);
-    else sailwings.startle(px,y+dy*hi,pz,simT-remaining,strength);
-    audio?.splash(wet, Math.hypot(px - player.x, pz - player.z), bearing(px, pz));
-    stones.splice(i, 1);
-  }
 }
 
 // ---------------------------------------------------------------- render
@@ -5262,6 +5248,7 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   gl.depthMask(true); gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE); gl.frontFace(mirror < 0 ? gl.CW : gl.CCW);
   common(TERRAIN, eye, VP, mirror, t);
+  setSkid(gl,TERRAIN,skid);
   if (opts.shadow) {
     const shadow=opts.shadow;
     gl.uniform4f(TERRAIN.u('uFoxShadow'),shadow.x,shadow.z,foxPose.yaw,1/(1+1.8*Math.max(0,player.y-H(player.x,player.z))));
@@ -5270,7 +5257,7 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   } else gl.uniform4f(TERRAIN.u('uFoxShadow'),0,0,0,0);
   drawIndexedPatches(near, planes, eye, opts.px * 400 / opts.tanY);
   drawMountainPatches(far, planes);
-  if(pawTracks) pawTracks.draw(VP,mirror,mirror<0 ? reflectionLevel-.02 : -1e9,lightDirection);
+  if(pawTracks) pawTracks.draw(VP,mirror,mirror<0 ? reflectionLevel-.02 : -1e9,lightDirection,skid);
   common(ROCK, eye, VP, mirror, t); drawRocks(VP, mirror, opts.px * 400 / opts.tanY, planes);
   gl.disable(gl.CULL_FACE);
   if (!outsideView(planes,fallsBounds,metres(7.8),metres(4.2))) {
@@ -5496,11 +5483,6 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   common(POINTS, cam.eye, VP, 1, t);
   if (!camOverride) {
     if (rain) { gl.uniform1i(POINTS.u('uRain'), 1); gl.bindVertexArray(vRain); gl.drawArrays(gl.POINTS, 0, RAIN_N); }
-    if (stones.length) {
-      stones.slice(0, 8).forEach((s, i) => stoneBuf.set([s.p[0], s.p[1], s.p[2], 0.9], i * 4));
-      gl.bindBuffer(gl.ARRAY_BUFFER, stoneVbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, stoneBuf);
-      gl.uniform1i(POINTS.u('uRain'), 0); gl.bindVertexArray(vStone); gl.drawArrays(gl.POINTS, 0, Math.min(8, stones.length));
-    }
   }
   gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null); gl.colorMask(true, true, true, true);
   if (post.ms) {
@@ -5523,7 +5505,7 @@ const layers = () => terrainState.layers;
 
 function advanceWorld(dt) {
   simT += dt;
-  stepPlayer(dt); stepStones(dt);
+  stepPlayer(dt);
   if(!menu.open && !gallery.open) activities?.advance(dt,player);
   riverEvents(simT, dt); advanceWater(dt); stepStorm(dt);
   if (rain) { sporeAcc += dt * 30; while (sporeAcc >= 1) { spore(sporeR, player.x, player.z); sporeAcc -= 1; } if (terrainState.moisture.sheet < 0.45) terrainState.moisture.rain(dt * 0.025); }
@@ -5587,7 +5569,7 @@ function frame(now) {
   }
   const elapsed = Math.max(0, (now - last) / 1000);
   last = now;
-  controller.poll(Math.min(0.1, elapsed), { started, menu, gallery, toggleMenu, look, jump, throwStone, toggleCamera });
+  controller.poll(Math.min(0.1, elapsed), { started, menu, gallery, toggleMenu, look, jump, toggleCamera });
   if (capture?.viewing) return;
   adaptDensity(elapsed);
   const dt = Math.min(0.1, elapsed);
@@ -5708,7 +5690,6 @@ function bindInput() {
     if (e.code === 'KeyY') fox?.emote?.('talk');
     if (e.code === 'KeyU') fox?.emote?.('wag');
     if (e.code === 'KeyJ' && fox?.toggleTail) toggleAvenTail();
-    if (e.code === 'KeyF') throwStone();
     if (e.code === 'KeyR') toggleRain();
     if (e.code === 'KeyT') toggleStorm();
     if (e.code === 'KeyV' && audio) audio.toggle();
@@ -5742,7 +5723,7 @@ function bindInput() {
   });
   canvas.addEventListener('pointerdown', e => {
     if (!started || e.pointerType === 'touch' || e.button !== 0) return;
-    if (document.pointerLockElement === canvas) { throwStone(); return; }
+    if (document.pointerLockElement === canvas) return;
     dragStart = lookLast = [e.clientX, e.clientY];
     dragged = false;
     canvas.setPointerCapture(e.pointerId);
@@ -5757,7 +5738,6 @@ function bindInput() {
   });
   canvas.addEventListener('pointerup', e => {
     if (e.pointerType === 'touch') return;
-    if (dragStart && lookLast && !dragged && e.button === 0) throwStone();
     dragStart = lookLast = null;
   });
   canvas.addEventListener('lostpointercapture', e => { if (e.pointerType !== 'touch') dragStart = lookLast = null; });
@@ -5792,17 +5772,6 @@ function bindInput() {
   function moveStick(t) {
     let dx = (t.clientX - stick.cx) / 50, dy = (t.clientY - stick.cy) / 50; const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
     stick.x = dx; stick.y = dy; knob.style.transform = `translate(${dx * 38}px, ${dy * 38}px)`;
-  }
-  // Mobile browsers can suppress compatibility clicks while another finger
-  // owns the stick. Handle the action contact on arrival and cancel only its
-  // synthetic mouse event. Mouse, keyboard and assistive clicks still work.
-  function bindFieldAction(id, action) {
-    const button = document.getElementById(id);
-    button.addEventListener('touchstart', e => {
-      e.preventDefault();
-      action();
-    }, { passive: false });
-    button.onclick = action;
   }
   const jumpButton=document.getElementById('bJump');
   jumpButton.addEventListener('pointerdown',event=>{
@@ -5848,7 +5817,6 @@ function bindInput() {
     toggleAvenTail();
     if(menu.open)toggleMenu();
   };
-  bindFieldAction('bThrow', () => started && throwStone());
   document.getElementById('bRain').onclick = () => started && toggleRain();
   document.getElementById('bStorm').onclick = () => started && toggleStorm();
   document.getElementById('bMode').onclick = () => started && cycleMode();
@@ -5968,7 +5936,7 @@ function renderFixture(view, t, glowTexture = texGlow) {
   for (let sample = 0; sample < 5; sample++) render(t, cam, glowTexture);
 }
 function scripted(m, frames = 900, view = 'shore') {
-  setMode(m); started = false; rain = false; stones.length = 0;
+  setMode(m); started = false; rain = false;
   brush.reset();
   const r = rng(4242); simT = 0;
   if (view === 'render') { render(12.0, VIEWS[frames]); return {}; }
@@ -6050,7 +6018,7 @@ function scripted(m, frames = 900, view = 'shore') {
   setMode(BOXEL);
   refreshModeUI();
   document.getElementById('status').textContent = '';
-  if (touch) { document.getElementById('go').textContent = GRASS_LAB ? 'Enter grass lab' : 'Tap to step onto the shore'; document.getElementById('keys').innerHTML = '<b>left thumb</b><span>walk, pull back, or push forward to run</span><b>right thumb</b><span>look</span><b>buttons</b><span>jump, throw, or open the field menu</span>'; }
+  if (touch) { document.getElementById('go').textContent = GRASS_LAB ? 'Enter grass lab' : 'Tap to step onto the shore'; document.getElementById('keys').innerHTML = '<b>left thumb</b><span>walk, pull back, or push forward to run</span><b>right thumb</b><span>look</span><b>buttons</b><span>jump, slide, or open the field menu</span>'; }
   window.__game = { layoutScale: LAYOUT_SCALE, setNight: (v) => { night = nightTarget = v; }, setDay: (a) => { day = a === null ? 'still' : 'paused'; dayAngle = a ?? 0; shadowKeys.stale = true; },
     runDay: (seconds) => { day = 'running'; for (let s = 0; s < seconds; s += 1 / 30) { advanceDay(1 / 30); placeStar(); } day = 'paused'; }, setStorm: (v) => { storm = stormTarget = v; }, look: (view, pitch, yaw) => { const c = typeof view === 'string' ? VIEWS[view] : view; Object.assign(player, { x: c.eye[0], y: c.eye[1] - 1.65, z: c.eye[2], yaw: c.yaw + (yaw ?? 0), pitch: pitch ?? c.pitch, bob: 0, vx: 0, vz: 0 });
       player.grounded = true; player.onStone = false; player.swimming = player.scrambling = false;

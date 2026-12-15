@@ -1,7 +1,7 @@
 // These are ground locations, so the terrain, the player and the map share coordinates.
 import { metres, locationOf, caveCenter, spring, summit, trailDistance, lakeOutlets, outletPoint } from './valley-layout.js';
 
-const rings = { id:'rings', name:'Drumcap Hollow', point:locationOf([15,43]), radius:12, cue:'Throw at the three drumcaps' };
+const rings = { id:'rings', name:'Drumcap Hollow', point:locationOf([15,43]), radius:12, cue:'Touch the three amber drumcaps' };
 const lanterns = { id:'lanterns', name:'Lantern Grove', point:locationOf([-35,54]), radius:13, cue:'Gather three blue lantern caps' };
 export const fieldSites = [rings, lanterns,
   { id:'spring', name:'Glass Spring', point:[spring.x,spring.z], radius:12, cue:'Swim in the headwater pool' },
@@ -9,7 +9,7 @@ export const fieldSites = [rings, lanterns,
   { id:'reedwater', name:lakeOutlets[1].name, point:outletPoint(lakeOutlets[1],lakeOutlets[1].length-2), radius:5, cue:'Swim to the reed pool' },
   { id:'summit', name:'Summit Lookout', point:summit, radius:4, cue:'Climb to the open summit' },
 ];
-// Keep distances within each field activity playable with the same throws and touch radii.
+// Keep distances within each field activity playable with the same touch radii.
 const localTo = ([cx,cz], [dx,dz]) => [cx+dx,cz+dz];
 export const amberStones = [[-4.3,3.0],[.9,5.2],[5.6,1.9]].map(p=>localTo(rings.point,p));
 const caps = [[-5.3,-2.8],[-.8,5.3],[5.3,-1.2]].map(p=>localTo(lanterns.point,p));
@@ -84,9 +84,9 @@ export function fieldActivities(heightAt, gathered, save) {
   const count=mask=>(mask&1)+((mask>>1)&1)+((mask>>2)&1);
   function visit(x,y,z) {
     if (Math.hypot(x-rings.point[0],z-rings.point[1]) <= rings.radius) {
-      let cue=`Throw at drumcaps · ${count(hits)}/3`;
+      let cue=`Touch amber drumcaps · ${count(hits)}/3`;
       if (response>0) cue='Caught by the pulse · try again';
-      else if (hits===7) cue='All three hit · leave to reset';
+      else if (hits===7) cue='All three touched · leave to reset';
       else if (wave) cue=`Jump the spore pulse · ${count(hits)}/3`;
       return {...rings,cue};
     }
@@ -100,24 +100,6 @@ export function fieldActivities(heightAt, gathered, save) {
     }
     return {...lanterns,cue:picked===capsMask?'All three caps gathered':`Walk to blue caps · ${count(picked)}/3`};
   }
-  function hit(x,y,z,dx,dy,dz) {
-    const length2=dx*dx+dy*dy+dz*dz;
-    if (!length2 || Math.abs(x-rings.point[0])>10 || Math.abs(z-rings.point[1])>9) return false;
-    for (let i=0;i<amberStones.length;i++) {
-      const item=items[i], sx=item.x-x, sy=item.y+1.33-y, sz=item.z-z;
-      const t=Math.max(0,Math.min(1,(sx*dx+sy*dy+sz*dz)/length2));
-      if (Math.hypot(sx-dx*t,sy-dy*t,sz-dz*t)<=.63) {
-        const bit=1<<i;
-        if(!(hits&bit)) {
-          hits|=bit; response=0;
-          if(hits===7) wave=null;
-          else if(!wave) wave={x:item.x,z:item.z,age:0,radius:0};
-        }
-        return true;
-      }
-    }
-    return false;
-  }
   function advance(dt,player) {
     clock+=dt;
     for(const item of items) {
@@ -125,7 +107,15 @@ export function fieldActivities(heightAt, gathered, save) {
       const scale=item.scale??1, radius=.36*scale+.55;
       const inside=Math.abs(player.x-item.x)<radius && Math.hypot(player.x-item.x,player.z-item.z)<radius &&
         player.y>item.y-.5 && player.y<item.y+1.5*scale+.45;
-      if(inside && !touching.has(item.index)) pulse(item,player);
+      if(inside && !touching.has(item.index)) {
+        pulse(item,player);
+        if(item.index<amberStones.length && !(hits & (1<<item.index))){
+          hits|=1<<item.index;
+          response=0;
+          if(hits===7) wave=null;
+          else if(!wave) wave={x:item.x,z:item.z,age:0,radius:0};
+        }
+      }
       if(inside) touching.add(item.index); else touching.delete(item.index);
       const age=clock-arrival[item.index];
       fronts[4*item.index]=age>=0 && age<2.4 ? age : -1;
@@ -142,11 +132,11 @@ export function fieldActivities(heightAt, gathered, save) {
       hits=0; wave=null; response=1.5;
     } else if(wave.radius>7.2) wave=null;
   }
-  return {items,light,fronts,visit,hit,advance,get wave(){return wave},get hits(){return hits},get picked(){return picked}};
+  return {items,light,fronts,visit,advance,get wave(){return wave},get hits(){return hits},get picked(){return picked}};
 }
 
 // Practice drumcaps have a broad rust-coloured dome above a fluted stalk.
-// Satellites share the parent's pulse and never become extra throw targets.
+// Satellites share the parent's pulse and never become extra targets.
 export function drumcapColonies(items,heightAt) {
   const occupied=items.filter(i=>i.bed!=null);
   const shoots=[];

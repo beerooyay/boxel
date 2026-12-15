@@ -25,22 +25,38 @@ test('surf starts from rest facing the animal and carries a carve across the sho
   }
 });
 
-test('release settles into a stop, a forward bound, or a swim with momentum',()=>{
+test('release settles into a stop, forward travel, or a swim with momentum',()=>{
   for(const fps of [24,30,60,120]){
-    const brake=fixture(fps), bound=fixture(fps), wet=fixture(fps);
-    for(const state of [brake,bound,wet])state.step();
+    const brake=fixture(fps), travel=fixture(fps), wet=fixture(fps);
+    for(const state of [brake,travel,wet])state.step();
     const settle=(flow,options)=>{
       let exit;
       for(let i=0;i<fps*2&&!exit;i++)exit=flow.step({held:false,...options});
       return exit;
     };
     assert.equal(settle(brake,{forward:0}),'stop');
-    assert.equal(settle(bound,{forward:1}),'bound');
-    assert(brake.controller.ride.speed===0 && bound.controller.ride.speed>2);
+    assert.equal(settle(travel,{forward:1}),'travel');
+    assert(brake.controller.ride.speed===0 && travel.controller.ride.speed>2);
     for(let i=0;i<fps;i++)wet.step({depth:.65,steer:.31});
     const speed=wet.controller.ride.speed;
     assert(wet.controller.ride.water && wet.player.vx>.1);
     assert.equal(wet.step({depth:.65,held:false}),'swim');
     assert(Math.abs(Math.hypot(wet.player.vx,wet.player.vz)-speed)<1e-9);
+  }
+});
+
+test('swim to surf lifts from the current depth without a first-frame snap',()=>{
+  for(const fps of [24,30,60,120]){
+    const {player,controller,step}=fixture(fps,0);
+    player.grounded=false; player.swimming=true;
+    let depth=1.09;
+    for(let i=0;i<fps;i++){
+      step({depth:2,immersion:depth});
+      const next=controller.immersion;
+      assert(next<=depth && (depth-next)*fps<3.1);
+      if(!i)assert(depth-next<.02);
+      depth=next;
+    }
+    assert.equal(depth,0);
   }
 });

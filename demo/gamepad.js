@@ -9,7 +9,7 @@ function axisPair(x = 0, y = 0) {
 export function foxController() {
   const input = { x: 0, forward: 0, run: false, slide: false, jump: false };
   let previous = [], active = -1, unavailable = false;
-  function poll(dt, { started, menu, gallery, toggleMenu, look, jump, throwStone, toggleCamera }) {
+  function poll(dt, { started, menu, gallery, toggleMenu, look, jump, toggleCamera }) {
     input.x = input.forward = 0;
     input.run = false;
     input.slide = input.jump = false;
@@ -60,7 +60,6 @@ export function foxController() {
         input.x = x; input.forward = -y; input.run = buttons[7]; input.slide = buttons[1]; input.jump = buttons[0];
         look(rx * Math.abs(rx) * 2.8, ry * Math.abs(ry) * 1.9, dt);
         if (hit(0)) jump();
-        if (hit(2)) throwStone();
         if (hit(3)) toggleCamera();
       }
     } finally { previous = buttons; }

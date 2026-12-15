@@ -1,3 +1,26 @@
+// Move the ground and its surface prints together. Only the sliding load
+// displaces vertices. The finer pressure marks remain after it passes.
+export const skidGLSL=`
+uniform vec4 uSkidAxis;
+uniform vec3 uSkidShape;
+vec3 skidGround(vec3 position){
+  if(uSkidShape.z<=0.)return position;
+  vec2 offset=position.xz-uSkidAxis.xy, axis=uSkidAxis.zw;
+  vec2 side=vec2(-axis.y,axis.x);
+  float along=dot(offset,axis)/uSkidShape.x;
+  float across=dot(offset,side)/uSkidShape.y;
+  float pressure=uSkidShape.z*smoothstep(-2.15,-.65,along)*(1.-smoothstep(.48,1.32,along));
+  float trough=1.-smoothstep(.28,1.12,abs(across));
+  float rim=1.-smoothstep(0.,.63,abs(abs(across)-1.08));
+  position.y+=pressure*(.027*rim-.046*trough);
+  position.xz+=side*(.048*pressure*across*trough);
+  return position;
+}`;
+export function setSkid(gl,shader,skid){
+  gl.uniform4fv(shader.u('uSkidAxis'),skid.axis);
+  gl.uniform3fv(shader.u('uSkidShape'),skid.shape);
+}
+
 // A thin film can move less water than a submerged foot. Fade the impulse
 // across the wading shelf while keeping the first centimetres visible.
 export function pawImpulse(depth,radius) {
@@ -38,14 +61,14 @@ export function createPawContacts(groundAt, supportAt, levelAt, step, ripple) {
 // print. Stamp geometry conforms to the same terrain triangles as the beach.
 export function createPawTracks(gl, program, heightAt) {
   const capacity = 512, stride = 8, vertices = 24;
-  const vertex = `
+  const vertex = skidGLSL+`
     layout(location=0) in vec3 aPos;
     layout(location=1) in vec4 aPad;
     layout(location=2) in float aThumb; flat out float vThumb; out vec2 vXZ;
     uniform mat4 uVP; uniform float uMirror;
     out vec2 vPad; out float vHeight; flat out float vToes, vPress;
-    void main(){ vXZ=aPos.xz; vThumb=aThumb; vPad=aPad.xy; vHeight=aPos.y; vToes=aPad.z; vPress=aPad.w;
-      gl_Position=uVP*vec4(aPos.x,aPos.y*uMirror,aPos.z,1.); }`;
+    void main(){ vec3 pos=skidGround(aPos); vXZ=pos.xz; vThumb=aThumb; vPad=aPad.xy; vHeight=pos.y; vToes=aPad.z; vPress=aPad.w;
+      gl_Position=uVP*vec4(pos.x,pos.y*uMirror,pos.z,1.); }`;
   const fragment = `flat in float vThumb; in vec2 vXZ, vPad; in float vHeight; uniform float uClip; flat in float vToes, vPress; out vec4 o;
     float oval(vec2 p,vec2 r){ return length(p/r)-1.; }
     void main(){
@@ -56,7 +79,7 @@ export function createPawTracks(gl, program, heightAt) {
         d+=.10*sin(32.*p.y+3.*abs(p.x));
       }else if(vToes<-.5){
         float grain=sin(dot(vXZ,vec2(41.,23.)))+.5*sin(dot(vXZ,vec2(-57.,31.)));
-        d=oval(p,vec2(.76,.95))+.078*grain;
+        d=length(vec2(p.x*1.44,p.y*p.y*1.17))-1.+.082*grain;
       }else if(vToes<.5){
         // Hoof wall enclosing a triangular frog.
         float wall=oval(p,vec2(.76,.90));
@@ -84,7 +107,7 @@ export function createPawTracks(gl, program, heightAt) {
       float lip=1.-smoothstep(.0,.45+aa,abs(d-.30));
       // Millimetres of compressed soil. Recover the relief slope in world
       // coordinates so the lit inner wall follows the sun as the camera turns.
-      float h=vPress*(vToes<-.5?(-.035*bowl+.005*lip):(-.0045*bowl+.0008*lip));
+      float h=vPress*(vToes<-.5?(-.053*bowl+.014*lip):(-.0045*bowl+.0008*lip));
       vec2 dx=dFdx(vXZ),dy=dFdy(vXZ);
       float det=dx.x*dy.y-dx.y*dy.x;
       vec2 slope=vec2(0.);
@@ -120,9 +143,9 @@ export function createPawTracks(gl, program, heightAt) {
     recent[next]={x,z,radius,toes,yaw,material,thumb};
     next=(next+1)%capacity; size=Math.min(capacity,size+1);
   }
-  function draw(vp,mirror,clip,sun){
+  function draw(vp,mirror,clip,sun,skid){
     if(!size) return;
-    gl.useProgram(shader); gl.uniformMatrix4fv(shader.u('uVP'),false,vp); gl.uniform1f(shader.u('uMirror'),mirror);
+    gl.useProgram(shader); setSkid(gl,shader,skid); gl.uniformMatrix4fv(shader.u('uVP'),false,vp); gl.uniform1f(shader.u('uMirror'),mirror);
     gl.uniform1f(shader.u('uClip'),clip); gl.uniform3fv(shader.u('uSunDir'),sun);
     gl.bindVertexArray(vao); gl.depthMask(false); gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.DST_COLOR,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE);

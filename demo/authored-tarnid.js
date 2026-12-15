@@ -1,3 +1,4 @@
+import { surfRiseSeconds } from './tarnid-slide.js';
 import { quadrupedCapture } from './tarnid-mocap.js';
 import { pivotSteps, movingTurnSteps } from './aven-pivot.js';
 import { interpolate, loadAnimal } from './animal-rig.js';
@@ -713,7 +714,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       const driving=grounded && !isSliding ? clamp(acceleration/7.6) : 0;
       const corner=grounded ? turn*clamp(pace/1.6) : 0;
       const response=-Math.expm1(-17*dt);
-      slipLoad=mix(slipLoad,isSliding?mix(.69,1,ride.dig):0,-Math.expm1(-11*dt));
+      slipLoad=mix(slipLoad,isSliding?(ride.rise??1)*mix(.69,1,ride.dig):0,-Math.expm1(-11*dt));
       const scale=aven ? .86 : 1;
       const wave=2*Math.PI*flexCycle;
       const foreRide=(aven ? .070 : .091)+(aven ? .011 : .019)*Math.sin(wave)+.019*Math.abs(lean)+.024*ridePitch;
@@ -724,8 +725,8 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     }
     lean=mix(lean,isSliding?ride.lean:0,-Math.expm1(-7*dt));
     skim=mix(skim,submerged?clamp(ride.speed/2.4):0,-Math.expm1(-7*dt));
-    load=mix(load,isSliding?mix(.61,1.0,ride.dig):0,-Math.expm1(-9*dt));
-    surfPosture=mix(surfPosture,isSliding ? 1 : 0,-Math.expm1(-8*dt));
+    load=mix(load,isSliding?(ride.rise??1)*mix(.61,1.0,ride.dig):0,-Math.expm1(-9*dt));
+    surfPosture=mix(surfPosture,isSliding ? (ride.rise??1) : 0,-Math.expm1(-8*dt));
     flexCycle=(flexCycle+dt*(.7+.65*skim))%1;
     stepAmount=mix(stepAmount,grounded&&!isSliding?clamp(speed/1.6):0,-Math.expm1(-8*dt));
     const ramp=walk?.ramp;
@@ -815,7 +816,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     if(outgoing)outgoing.phase=rollPhase(outgoing.phase,distance,profile.clips[outgoing.clip].stride);
     const groundBlend=walk && gait!=='Idle' ? (outgoing && selectedBlend ? selectedBlend : movingBlendSeconds) : .24;
     const leapBlend=outgoing && bracken ? .15 : jump ? .08 : .13;
-    const blendSeconds=gait==='Slide'?.29:gait==='Swim'?.47:gait==='Leap'?leapBlend:groundBlend;
+    const blendSeconds=gait==='Slide'?(ride.rise<1?surfRiseSeconds:.29):gait==='Swim'?.47:gait==='Leap'?leapBlend:groundBlend;
     elapsed+=dt;
     distanceSinceSwitch+=distance;
     if(launchSupport && elapsed>=launchSupport[0].release+.05)launchSupport=null;
@@ -832,7 +833,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       walkRamp || outgoing || jumpPose || (phase+moveProfile.phase[i])%1<moveProfile.duty[i] || gait==='Slide');
     const sole=bearings.length?Math.min(...bearings.map(p=>p[1])):0;
     const skimmingSink=.045+.020*Math.sin(flexCycle*4*Math.PI);
-    const support=isSliding ? (-skim*skimmingSink)-sole :
+    const support=isSliding ? (ride.rise??1)*(-skim*skimmingSink-sole) :
       grounded?clamp(-sole,-.12,.14):0;
     bodyLift=mix(bodyLift,support,-Math.expm1(-(grounded||isSliding?19:10)*dt));
     if(grounded && !isSliding && (aven || travelGait(gait) || gait==='Leap')){

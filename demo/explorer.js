@@ -89,8 +89,9 @@ export function explorerMotion(){
     accel=ease(accel,clamp((speed-previous)/dt,-6,6),9);
     turn=ease(turn,steering,16);
     bank=ease(bank,sliding?ride.lean:turn*clamp(speed/3),8);
-    surf=ease(surf,Number(sliding),12);
-    swim=ease(swim,Number(swimming),7);
+    const rising=sliding && ride.water && ride.rise<1;
+    surf=ease(surf,rising?ride.rise:Number(sliding),12);
+    swim=ease(swim,rising?1-ride.rise:Number(swimming),rising?17:7);
     air=ease(air,Number(flying),flying?16:20);
     if(swimming || swim>.01)paddle=(paddle+dt*(.34+.31*clamp(speed/1.45)))%1;
     const beat=paddle*tau, roll=sin(beat-2.72), breath=smooth((cos(beat-4.36)+.32)/1.32);
@@ -233,10 +234,10 @@ export function explorerMotion(){
       const shoulder=at(m[18+k],sign*.207,.42);
       const balance=sign*(.64+.10*sin(4*time))+.45*bank;
       const reach=balance*surf-.38*gather+.34*impact;
-      const spread=.115+surf*(.83+.19*sign*bank+.11*sign)+.02*sin(time*2+sign);
+      const spread=.115+surf*(.69+.17*sign*bank+.11*sign)+.02*sin(time*2+sign);
       const elbowFlex=mix(.25+.29*load,.31,surf);
       const upper=[sign*sin(spread),-cos(reach)*cos(spread),sin(reach)*cos(spread)];
-      const fore=unit([sign*(.04+surf*.86),-cos(reach+elbowFlex),sin(reach+elbowFlex)]);
+      const fore=unit([sign*(.04+surf*.71),-cos(reach+elbowFlex),sin(reach+elbowFlex)]);
       const weight=(ground+air)*(1-surf)*(1-swim);
       // Restore arm drive relative to the wider suit shoulders.
       // The source is a theatrical leap. Bend the arms toward the ribs
