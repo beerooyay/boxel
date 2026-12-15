@@ -38,7 +38,7 @@ function scaleAlong(matrix,segment,ratio){
   }
 }
 
-function aimLeg(world,[upper,lower,ankle,...digits],oldU,oldL,desired,ratio=1) {
+function aimLeg(world,[upper,lower,ankle,...digits],oldU,oldL,desired,ratio=1,flare=0) {
   const u=world[upper], l=world[lower], foot=world[ankle], oldA=point(foot);
   const oldUpper=sub(oldL,oldU), oldLower=sub(oldA,oldL);
   const a=ratio*Math.hypot(...oldUpper), b=ratio*Math.hypot(...oldLower);
@@ -46,7 +46,10 @@ function aimLeg(world,[upper,lower,ankle,...digits],oldU,oldL,desired,ratio=1) {
   const reach=Math.max(Math.abs(a-b)+.0002,Math.min(a+b-.0002,Math.hypot(...direction)));
   const along=(a*a-b*b+reach*reach)/(2*reach), radius=Math.sqrt(Math.max(0,a*a-along*along));
   const aim=sub(oldL,hip), projection=dot(aim,axis);
-  const pole=unit(aim.map((x,j)=>x-axis[j]*projection));
+  // Steer the elbow in the plane normal to the shoulder-to-wrist line.
+  // This leaves the wrist target and both segment lengths unchanged.
+  const pole=unit(aim.map((x,j)=>x-axis[j]*projection+
+    flare*along*((j===0?1:0)-axis[0]*axis[j])));
   const knee=hip.map((x,j)=>x+axis[j]*along+radius*pole[j]);
   const goal=hip.map((x,j)=>x+axis[j]*reach);
   reaim(u,oldUpper,sub(knee,hip));
@@ -84,7 +87,7 @@ export function loadFlex(node, aven=false, {hind=1,front=1}={}) {
   const resize=hind!==1 || front!==1;
   const foreBody=new Set(['Chest','Neck','UpperNeck','Head','Ear_L','Ear_R','Scapula_L','Scapula_R','UpperFore_L','UpperFore_R'].map(node));
   const spine=node('Spine');
-  return (world,fore,rear,bank) => {
+  return (world,fore,rear,bank,flare=0) => {
     if(!resize && fore+rear<.001)return;
     const start=legs.map(([a,b])=>[point(world[a]),point(world[b])]);
     // Share the change in vertical reach across each pair of sockets.
@@ -99,6 +102,7 @@ export function loadFlex(node, aven=false, {hind=1,front=1}={}) {
       if(resize)m[13]+=i===spine?(rump+shoulder)*.5:foreBody.has(i)?shoulder:rump;
       m[13]-=rear+(fore-rear)*reach+bank*m[12];
     }
-    legs.forEach((leg,i)=>aimLeg(world,leg,...start[i],point(world[leg[2]]),i%2?front:hind));
+    legs.forEach((leg,i)=>aimLeg(world,leg,...start[i],point(world[leg[2]]),i%2?front:hind,
+      i===1?flare:i===3?-flare:0));
   };
 }

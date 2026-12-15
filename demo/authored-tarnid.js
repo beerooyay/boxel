@@ -129,7 +129,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     }
   }
   const proportions={
-    Rivergale:{scale:.81}, Bracken:{scale:1.50,hind:1.05},
+    Rivergale:{scale:.81}, Bracken:{scale:1.50,hind:1.05,flare:.34},
     Ajax:{scale:1.05,front:.95}, Pandan:{scale:1.10}
   }[species.rigId];
   const absorb=loadFlex(node,aven,proportions);
@@ -207,7 +207,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const priorPawDepth=new Float64Array(4), pawVelocity=new Float64Array(4);
   let priorDistance=0, priorDt=0;
   let rawHeadPitch=0, headHorizon=null, gazeBlend=0;
-  const resolveLegs=world=>absorb(world,foreLoad,rearLoad,sideLoad);
+  const resolveLegs=world=>absorb(world,foreLoad,rearLoad,sideLoad,aven?0:(proportions.flare??.23)*surfPosture);
   const resolveBody=world=>{
     resolveLegs(world);
     if(expressions)expressions.resolve(world);
@@ -373,7 +373,9 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     // lead the change in heading, and the hips bank less than the shoulders.
     const bank=walk ? curve*mix(.16,.30,clamp((pace-walkSpeed)/2.4)) : 0;
     const rearRoll=axial*(-.048*step*lag+.06*lean-.054*skim*swell)+.44*bank;
-    const frontRoll=axial*(.073*step*wave+.12*lean+.072*skim*swell)+bank;
+    // The companion rigs inherit chest roll all the way to the carpus.
+    // Keep their inside paw on its own side of the body during a carve.
+    const frontRoll=axial*(.073*step*wave+(.12*lean+.072*skim*swell)*(aven?1:1-.56*surfPosture))+bank;
     // The neck yields as the front legs load, then follows their recovery.
     // Keep a small counterrotation at the skull to steady the eye line.
     const nod=.095*landingLag+surfPosture*(.12*rideLag-.08*ridePitch);
@@ -478,7 +480,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         // corrections are taken up by each knee and hock independently.
         const wobble=2*Math.PI*flexCycle+i*1.81;
         const sway=surfPosture*weight;
-        const lateral=sway*(side*(rear ? .014 : .009)+.014*Math.sin(wobble)-.018*lean);
+        const lateral=sway*(side*(rear ? .014 : aven ? .009 : .046)+.014*Math.sin(wobble)-.018*lean);
         const reach=sway*((rear ? -.064 : .009)+.021*Math.sin(wobble-.72)+side*.038*lean);
         const give=isSliding ? sway/Math.max(1,bodyScale)*(.009+.009*Math.sin(wobble+.48+side*lean)) : 0;
         const rise=clamp(supportHeight-padCentres[i][1],-.055,0)*weight;
@@ -714,7 +716,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       slipLoad=mix(slipLoad,isSliding?mix(.69,1,ride.dig):0,-Math.expm1(-11*dt));
       const scale=aven ? .86 : 1;
       const wave=2*Math.PI*flexCycle;
-      const foreRide=(aven ? .070 : .046)+.011*Math.sin(wave)+.019*Math.abs(lean)+.024*ridePitch;
+      const foreRide=(aven ? .070 : .091)+(aven ? .011 : .019)*Math.sin(wave)+.019*Math.abs(lean)+.024*ridePitch;
       const rearRide=(aven ? .055 : .061)+.014*Math.sin(wave-.8)+.024*Math.abs(lean)-.022*rideLag;
       foreLoad=mix(foreLoad,scale*(.057*settle+.028*braking+.020*Math.abs(corner)+foreRide*slipLoad),response);
       rearLoad=mix(rearLoad,scale*(.036*settle+.030*driving+.012*braking+rearRide*slipLoad),response);
