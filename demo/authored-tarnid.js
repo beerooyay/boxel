@@ -61,7 +61,7 @@ for(const [side,s] of [['L','l'],['R','r']]) Object.assign(boneAliases,{
 
 const octahedron=[0,2,3, 0,3,4, 0,4,5, 0,5,2, 1,3,2, 1,4,3, 1,5,4, 1,2,5];
 
-export async function loadAuthoredTarnid(gl, shader, species, seed){
+export async function loadAuthoredTarnid(gl, shader, species, seed, textureSize){
   const [profile, padBytes] = await Promise.all([
     loadProfile(species.rigId),
     fetch(rigURL((species.modelId ?? species.rigId)+'.pads')).then(r=>{
@@ -71,7 +71,7 @@ export async function loadAuthoredTarnid(gl, shader, species, seed){
   ]);
   const additions=species.rigId==='Rivergale'?avenClips:profile.jump?brackenClips:[];
   const keep=[...clips,...additions];
-  const rig=await loadAnimal(gl,shader,species.url,keep,false,null,species.form);
+  const rig=await loadAnimal(gl,shader,species.url,keep,false,null,species.form,textureSize);
   try { return poseController(rig,shader,species,seed,profile,padBytes); }
   catch(error){rig.dispose();throw error;}
 }

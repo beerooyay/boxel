@@ -68,7 +68,17 @@ function readRig(bytes, keep) {
     for (const child of model.nodes[index].children ?? []) addBranch(child, index);
   }
   for (const root of model.scenes[model.scene].nodes) addBranch(root, -1);
-  const inverse = read(skin.inverseBindMatrices);
+  // A tiny accessor can otherwise pin the entire GLB, including its images,
+  // after upload. Detach just the persistent views, sharing repeated timelines.
+  const tracksById = new Map();
+  function persistent(id) {
+    if (!tracksById.has(id)) {
+      const data = read(id);
+      tracksById.set(id, data.buffer === bytes ? data.slice() : data);
+    }
+    return tracksById.get(id);
+  }
+  const inverse = persistent(skin.inverseBindMatrices);
   const bones = skin.joints.map((index, i) => ({ index, inverse: inverse.subarray(16*i, 16*i+16) }));
   // The stag carries a rigid antler mesh under its head joint.
   const parts = [];
@@ -85,7 +95,7 @@ function readRig(bytes, keep) {
     const tracks = animation.channels.map(({ sampler, target }) => {
       const sample = animation.samplers[sampler];
       return { index: target.node, offset: target.path === 'rotation' ? 3 : 0,
-        step: sample.interpolation === 'STEP', times: read(sample.input), values: read(sample.output) };
+        step: sample.interpolation === 'STEP', times: persistent(sample.input), values: persistent(sample.output) };
     });
     clips[name] = { tracks, duration: Math.max(...tracks.map(t => t.times[t.times.length - 1])) };
   }
@@ -496,7 +506,7 @@ const coatBalance = {
   heavy: [.76,.66,.70], streamer: [1.075,1,.96]
 };
 
-async function uploadAuthored(gl, { model, read, parts, image, bones }, form) {
+async function uploadAuthored(gl, { model, read, parts, image, bones }, form, textureSize) {
   if(parts.length!==1 || parts[0].rigid>=0) throw Error('The authored Tarnid requires one skinned mesh');
   const {primitive}=parts[0], attributes=primitive.attributes, material=model.materials[primitive.material];
   const position=read(attributes.POSITION), positions=position.length/3;
@@ -516,7 +526,9 @@ async function uploadAuthored(gl, { model, read, parts, image, bones }, form) {
   async function texture(slot, srgb) {
     if(!slot) return null;
     const info=model.textures[slot.index], source=info.extensions?.EXT_texture_webp?.source??info.source;
-    const bitmap=typeof createImageBitmap==='function'?await createImageBitmap(image(source),{colorSpaceConversion:'none'}):null;
+    const options={colorSpaceConversion:'none'};
+    if(textureSize) Object.assign(options,{resizeWidth:textureSize,resizeHeight:textureSize,resizeQuality:'high'});
+    const bitmap=typeof createImageBitmap==='function'?await createImageBitmap(image(source),options):null;
     const tex=gl.createTexture();
     if(bitmap){
       gl.activeTexture(gl.TEXTURE0+21);
@@ -538,7 +550,7 @@ async function uploadAuthored(gl, { model, read, parts, image, bones }, form) {
   } catch(error){gl.deleteTexture(colour);throw error;}
 }
 
-export async function loadAnimal(gl, shader, url, keep, contact = false, dna = null, authoredForm = null) {
+export async function loadAnimal(gl, shader, url, keep, contact = false, dna = null, authoredForm = null, textureSize = 0) {
   const response = await fetch(url);
   if (!response.ok) throw Error('Could not load ' + url);
   const decoded=readRig(await response.arrayBuffer(),keep);
@@ -553,7 +565,7 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
     jawHinge=mesh.jawHinge;
     const [positions,,weights,joints]=arrays;
     geometry=uploadGeometry(gl,arrays,indices,[contactMesh(positions,joints,weights,contactIndices)]);
-  } else geometry=authoredForm?await uploadAuthored(gl,decoded,authoredForm):uploadAnimal(gl,model,parts,read,contact);
+  } else geometry=authoredForm?await uploadAuthored(gl,decoded,authoredForm,textureSize):uploadAnimal(gl,model,parts,read,contact);
   const {surfaces,dispose}=geometry;
   const world = rest.map(() => new Float32Array(16)), local = new Float32Array(16);
   const matrices = new Float32Array(MAX_JOINTS * 16);

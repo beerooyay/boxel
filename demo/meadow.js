@@ -223,6 +223,7 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
   const hashAt = (x,z) => centres[(z+margin)*tuftSide + x+margin];
   const tuft = { neighbour: 4, distance: 0 }, upperStand = {y:0,blade:0};
   const binCounts = new Uint16Array(binsPerTile*binsPerTile), binIds=new Uint8Array(maxSide*maxSide);
+  const far=touch ? 72 : 84;
   let count = 0;
   for (let z0 = -half; z0 < half; z0 += tileSize) for (let x0 = -half; x0 < half; x0 += tileSize) {
     if (plot && (x0 >= plot.x+plot.half || x0+tileSize <= plot.x-plot.half ||
@@ -239,6 +240,20 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
       }
       orders.set(n, order);
     }
+    const tile={x0,z0,n,order,grid:[x0,z0,n/tileSize,maxSide/tileSize]};
+    populate(tile, !!plot);
+    count+=tile.count;
+    if (!plot && tile.count) tiles.push(tile);
+  }
+
+  // Preserve the exact shuffled prefix needed beyond 36 m, even at full
+  // density. The same tile seed regenerates the rest on approach, so a
+  // promotion never moves a blade or changes its contact address.
+  const resident = new Set(), byOrigin = new Map();
+  for (const tile of tiles) byOrigin.set(tile.x0+4096*tile.z0,tile);
+  function populate(tile,full) {
+    const {x0,z0,n,order,grid}=tile, cells=n*n;
+    const solve=contact && full;
     const random = rng((x0 + half) * 1433 + (z0 + half) * 977 + 1234);
     const upperAt=elevatedTile?.(x0,z0,tileSize);
     const upperRoll=upperAt && rng((x0+half)*9781 + (z0+half)*7057 + 191);
@@ -268,7 +283,7 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
       const blade = elevated ? upperStand.blade : habitat[a+1]*w0 + habitat[a+4]*w1 + habitat[b+1]*w2 + habitat[b+4]*w3;
       const edge = elevated ? 0 : habitat[a+2]*w0 + habitat[a+5]*w1 + habitat[b+2]*w2 + habitat[b+5]*w3;
       const y = (elevated ? upperStand.y : heightAt(x,z)) - 0.015;
-      if (contact) {
+      if (solve) {
         const bin=Math.floor((x-x0)/binSize) + binsPerTile*Math.floor((z-z0)/binSize);
         binIds[used/4]=bin; binCounts[bin]++;
       }
@@ -280,7 +295,12 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
         + Math.round(Math.min(1, Math.max(0,edge))*7)*16 + tuft.neighbour;
       y0 = Math.min(y, y0); y1 = Math.max(y, y1);
     }
-    if (!used) continue;
+    tile.count=used/4;
+    if (!used) return;
+    if (!full) {
+      tile.prefix=Math.ceil(tile.count*meadowFraction(36,1,far));
+      used=4*tile.prefix;
+    }
     const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
     const rootBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, rootBuffer); gl.bufferData(gl.ARRAY_BUFFER, scratch.subarray(0, used), gl.STATIC_DRAW);
@@ -289,8 +309,8 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
     gl.bindBuffer(gl.ARRAY_BUFFER, detailBuffer); gl.enableVertexAttribArray(detailLoc); gl.vertexAttribDivisor(detailLoc, 1);
     gl.vertexAttribPointer(detailLoc, 4, gl.UNSIGNED_BYTE, true, 0, 0);
     if (strips) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,strips.buffer);
-    const grid=[x0,z0,n/tileSize,maxSide/tileSize];
-    if (contact) {
+    if (full) tile.full={vao,rootBuffer};
+    if (solve) {
       // An index per real root is the only additional world-sized storage.
       // The physics pass visits contiguous runs in occupied two-metre bins.
       const siteVao=gl.createVertexArray();
@@ -311,7 +331,9 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
       }
       const sorted=new Uint16Array(used/4);
       for(let i=0;i<sorted.length;i++) sorted[next[binIds[i]]++]=i;
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+      tile.full.siteVao=siteVao;
+      tile.full.index=gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,tile.full.index);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,sorted,gl.STATIC_DRAW);
       if (plot) {
         for(let bin=0;bin<next.length;bin++) {
@@ -323,8 +345,34 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
         gl.deleteVertexArray(vao);
       }
     }
-    if (!plot) tiles.push({ vao, grid, x0, z0, y0: y0 - 0.1, y1: y1 + 2.2, pad: 2.2, count: used / 4 });
-    count += used / 4;
+    if (!full) Object.assign(tile,{vao,y0:y0-.1,y1:y1+2.2,pad:2.2});
+  }
+
+  // A 36 m disk intersects fewer than 96 eight-metre tiles. Leave
+  // headroom for contact outside the camera and quick reversals.
+  function ensureFull(tile) {
+    if (resident.delete(tile)) {
+      resident.add(tile);
+      return;
+    }
+    if (resident.size>=128) {
+      const old=resident.values().next().value;
+      resident.delete(old);
+      const {vao,rootBuffer,siteVao,index}=old.full;
+      gl.deleteVertexArray(vao);
+      gl.deleteBuffer(rootBuffer);
+      if (siteVao) {
+        gl.deleteVertexArray(siteVao);
+        gl.deleteBuffer(index);
+        for(let z=old.z0;z<old.z0+tileSize;z+=binSize)
+          for(let x=old.x0;x<old.x0+tileSize;x+=binSize)
+            contactBins.delete((x+4096*z)/binSize);
+        nearby=null;
+      }
+      old.full=null;
+    }
+    populate(tile,true);
+    resident.add(tile);
   }
   gl.bindVertexArray(null); gl.useProgram(shader); gl.uniform2fv(shader.u('uGrassHeight'), heightRange);
   const visible = [];
@@ -332,13 +380,20 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
   for(const tile of tiles)
     tile.fieldTile=Math.floor((tile.z0+half)/tileSize)*(extent/tileSize)+Math.floor((tile.x0+half)/tileSize);
   const signals = shader.u('uGrassFields');
-  const population = shader.u('uPopulation'), rowsLoc = shader.u('uBladeRows'), far = touch ? 72 : 84;
+  const population = shader.u('uPopulation'), rowsLoc = shader.u('uBladeRows');
   return {
     count, heightRange, siteRate:maxSide/tileSize,
     nearRoots(x,z,reach) {
       const x0=Math.floor((x-reach)/binSize), x1=Math.floor((x+reach)/binSize);
       const z0=Math.floor((z-reach)/binSize), z1=Math.floor((z+reach)/binSize);
       if (nearby && nearby.x0===x0 && nearby.x1===x1 && nearby.z0===z0 && nearby.z1===z1) return nearby.groups;
+      if (!plot && contact) {
+        for(let iz=Math.floor(z0/binsPerTile);iz<=Math.floor(z1/binsPerTile);iz++)
+          for(let ix=Math.floor(x0/binsPerTile);ix<=Math.floor(x1/binsPerTile);ix++) {
+            const tile=byOrigin.get((ix+4096*iz)*tileSize);
+            if(tile) ensureFull(tile);
+          }
+      }
       const groups=[];
       nearby={x0,x1,z0,z1,groups};
       for(let iz=z0;iz<=z1;iz++)
@@ -382,7 +437,9 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
       for (const tile of visible) {
         const d=tile.distance, fields=fieldsAt(tile.fieldTile);
         if(fields!==lastFields){ gl.uniform1i(signals,fields); lastFields=fields; }
-        gl.bindVertexArray(tile.vao);
+        const n=plot ? 0 : Math.ceil(tile.count * meadowFraction(d,densityScale,far));
+        if(!plot && n>tile.prefix) ensureFull(tile);
+        gl.bindVertexArray(tile.full?.vao ?? tile.vao);
         if (contact) gl.uniform4fv(shader.u('uRootGrid'),tile.grid);
         if (plot) {
           const rows = d<2.4 ? 5 : d<6 ? 3 : 2;
@@ -393,7 +450,6 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
         }
         // The nearest point bounds the work for the tile. Each root then
         // tapers its own width at its own distance, with stable shuffled rank.
-        const n = Math.ceil(tile.count * meadowFraction(d,densityScale,far));
         const level = strips.levels[d<5 ? 0 : d<DETAIL_END ? 1 : d<29 ? 2 : 3];
         gl.uniform3f(population,1/tile.count,densityScale,far);
         gl.uniform1i(rowsLoc,level.rows);

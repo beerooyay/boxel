@@ -65,7 +65,7 @@ export function createWildlife(gl, shader, ground, outsideView, coarse) {
   async function request(animal) {
     pending++; animal.loading = true;
     try {
-      animal.actor = await loadPlayerAnimal(gl, shader, animal.species);
+      animal.actor = await loadPlayerAnimal(gl, shader, animal.species, 0, coarse ? 768 : 0);
     } catch (error) {
       animal.retryAt = performance.now() + 15000;
       console.warn(error);
@@ -77,9 +77,16 @@ export function createWildlife(gl, shader, ground, outsideView, coarse) {
     for (const a of animals) {
       const dx = a.cx-eye[0], dz = a.cz-eye[2];
       a.selected = a.species.id === selectedId;
-      a.nearby = !a.selected && dx*dx+dz*dz <= preload*preload;
+      const distance2 = dx*dx+dz*dz;
+      a.nearby = !a.selected && distance2 <= preload*preload;
+      // Keep a buffer around the preload boundary to avoid reloading on turns.
+      if (a.actor && (a.selected || distance2 > (preload+16)**2)) {
+        a.actor.dispose();
+        a.actor=null;
+        a.sampledAt=-Infinity;
+      }
       if (!a.nearby) continue;
-      if (!a.actor && !a.loading && pending < 2 && performance.now() >= a.retryAt) request(a);
+      if (!a.actor && !a.loading && pending < (coarse ? 1 : 2) && performance.now() >= a.retryAt) request(a);
       place(a, t);
     }
   }

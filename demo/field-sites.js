@@ -175,10 +175,20 @@ export function drumcapColonies(items,heightAt) {
 }
 
 export function fieldSpecimens(items,heightAt) {
-  const pos=[], material=[], pattern=[], normals=[], roots=[], indices=[], farIndices=[], batches=[];
+  const batches=[];
+  let vertices=0, faces=0, distant=0;
+  let pos,material,pattern,normals,roots,indices,farIndices;
   const shoots=drumcapColonies(items,heightAt);
   function stack(item,offsetX,offsetZ,steps,profile,angle) {
-    const first=pos.length/3;
+    const rows=item.cap?[0,2,4,6,7]:[0,2,3,4,6,8,10];
+    const sides=Math.max(6,Math.ceil(steps/2));
+    if (!pos) {
+      vertices+=steps*profile.length;
+      faces+=6*steps*(profile.length-1);
+      distant+=6*sides*(rows.length-1);
+      return;
+    }
+    const first=vertices;
     const heading=item.index*2.39996+offsetX*13+offsetZ*7;
     const dx=Math.cos(heading), dz=Math.sin(heading);
     const tilt=.055+.10*(.5+.5*Math.sin(heading*1.73));
@@ -187,7 +197,7 @@ export function fieldSpecimens(items,heightAt) {
     for(const [h,r,lean,tissue] of profile) {
       const tip=Math.max(0,h/height);
       const bend=.5*tilt*height*tip*tip+lean*.55;
-      const ring=pos.length/3;
+      const ring=vertices;
       for(let i=0;i<steps;i++){
         const a=i*2*Math.PI/steps+angle;
         const w=r*(1+.09*Math.sin(3*a+item.index));
@@ -196,26 +206,24 @@ export function fieldSpecimens(items,heightAt) {
         const x=Math.cos(a)*w, z=Math.sin(a)*w*.82;
         const y=h+scale*scallop;
         // Tip each ring with its stem. Keep pigment coordinates in the unbent tissue.
-        pos.push(item.x+offsetX+x+dx*bend,item.y+y-tilt*tip*(x*dx+z*dz),item.z+offsetZ+z+dz*bend);
-        roots.push(item.x+offsetX,item.y,item.z+offsetZ,scale);
-        pattern.push((x+lean)/scale,z/scale,y/scale);
-        material.push(item.index,tissue);
-        normals.push(0,0,0);
+        pos.set([item.x+offsetX+x+dx*bend,item.y+y-tilt*tip*(x*dx+z*dz),item.z+offsetZ+z+dz*bend],3*vertices);
+        roots.set([item.x+offsetX,item.y,item.z+offsetZ,scale],4*vertices);
+        pattern.set([(x+lean)/scale,z/scale,y/scale],3*vertices);
+        material.set([item.index,tissue],2*vertices);
+        vertices++;
       }
       if(ring>first) for(let i=0;i<steps;i++){
         const a=ring+i,b=ring+(i+1)%steps;
-        indices.push(a-steps,a,b-steps,b-steps,a,b);
+        indices.set([a-steps,a,b-steps,b-steps,a,b],faces); faces+=6;
       }
     }
     // Reuse the same skin, normals and wind anchors at distance. Retain
     // the lip and stalk silhouette even for the smallest satellites.
-    const rows=item.cap?[0,2,4,6,7]:[0,2,3,4,6,8,10];
-    const sides=Math.max(6,Math.ceil(steps/2));
     const vertex=(row,i)=>first+row*steps+Math.round(i*steps/sides)%steps;
     for(let j=1;j<rows.length;j++)for(let i=0;i<sides;i++){
       const a=vertex(rows[j-1],i),b=vertex(rows[j-1],i+1);
       const c=vertex(rows[j],i),d=vertex(rows[j],i+1);
-      farIndices.push(a,c,b,b,c,d);
+      farIndices.set([a,c,b,b,c,d],distant); distant+=6;
     }
   }
   function grow(item){
@@ -234,26 +242,46 @@ export function fieldSpecimens(items,heightAt) {
         [1.42,.42,.08,1],[1.47,.20,.08,.88],[1.48,0,.08,.8]].map(([h,r,l,t])=>[h*scale,r*breadth*scale,l*scale,t]),item.index*.81);
     }
   }
+  // Count the exact topology before allocating. Growing seven JS arrays
+  // alongside their upload copies spikes memory during mobile startup.
+  for(const item of items) grow(item);
+  for(const shoot of shoots) grow(shoot);
+  pos=new Float64Array(3*vertices);
+  normals=new Float64Array(3*vertices);
+  roots=new Float32Array(4*vertices);
+  material=new Float32Array(2*vertices);
+  pattern=new Float32Array(3*vertices);
+  indices=new Uint32Array(faces);
+  farIndices=new Uint32Array(distant);
+  vertices=faces=distant=0;
   // One indexed draw per visible colony. A shared ring vertex carries
   // one normal and one wind/contact lookup across all six incident faces.
   function batch(group,reach){
-    const first=indices.length,farFirst=farIndices.length,start=pos.length;
+    const first=faces,farFirst=distant,start=3*vertices;
     if(!group.length)return;
     for(const item of group) grow(item);
     let x0=Infinity,z0=Infinity,y0=Infinity,x1=-Infinity,z1=-Infinity,y1=-Infinity;
-    for(let i=start;i<pos.length;i+=3){
+    for(let i=start;i<3*vertices;i+=3){
       x0=Math.min(x0,pos[i]); x1=Math.max(x1,pos[i]);
       y0=Math.min(y0,pos[i+1]); y1=Math.max(y1,pos[i+1]);
       z0=Math.min(z0,pos[i+2]); z1=Math.max(z1,pos[i+2]);
     }
-    batches.push({farFirst,farCount:farIndices.length-farFirst,first,count:indices.length-first,x:(x0+x1)/2,z:(z0+z1)/2,reach,
+    batches.push({farFirst,farCount:distant-farFirst,first,count:faces-first,x:(x0+x1)/2,z:(z0+z1)/2,reach,
       x0,z0,y0:y0-1,y1:y1+1,width:x1-x0,depth:z1-z0,pad:1});
   }
   batch(items.slice(0,3),50);
   batch(items.slice(3,6),50);
-  for(const bed of new Set(drumcapBeds.map(b=>b.bed))){
-    batch(items.filter(i=>i.bed===bed),80);
-    batch(shoots.filter(i=>i.bed===bed),43);
+  // Keep the hero caps detailed. Cull small families independently so
+  // facing one edge of a field doesn't submit every shoot behind the camera.
+  const groups=new Map();
+  for(const item of [...items.filter(i=>i.bed!==undefined),...shoots]){
+    const key=Math.floor(item.x/10)+4096*Math.floor(item.z/10);
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(item);
+  }
+  for(const group of groups.values()){
+    batch(group.filter(i=>i.scale>=1),80);
+    batch(group.filter(i=>i.scale<1),28);
   }
   batch(items.slice(-caveDrumcaps.length),47);
   for(let j=0;j<indices.length;j+=3){
@@ -269,6 +297,6 @@ export function fieldSpecimens(items,heightAt) {
     const k=127/(Math.hypot(normals[i],normals[i+1],normals[i+2])||1);
     for(let j=i;j<i+3;j++)normals[j]=Math.round(normals[j]*k);
   }
-  return {batches,farIndices:new Uint32Array(farIndices),indices:new Uint32Array(indices),roots:new Float32Array(roots),normals:new Int8Array(normals),
-    pattern:new Float32Array(pattern),pos:new Float32Array(pos),material:new Float32Array(material)};
+  return {batches,farIndices,indices,roots,normals:new Int8Array(normals),
+    pattern,pos:new Float32Array(pos),material};
 }

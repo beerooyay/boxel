@@ -4067,6 +4067,20 @@ function clearTexture(tex) {
 let reflTex = null, reflFbo = null, reflDepth = null, reflW = 0, reflH = 0;
 let reflectionLevel = WATER;
 const reflectionVP = new Float32Array(16);
+// Distant water is often just a few pixels through the trees. On touch
+// devices reuse the last reflection briefly while the view is steady.
+// Water normals, wakes and refraction still run at display cadence.
+let lastReflection=-Infinity;
+const reflectedEye=new Float32Array(3), reflectedForward=new Float32Array(3);
+function refreshReflection(eye,forward,t,w,h) {
+  // At a slow cadence a fixed 24 Hz threshold can trigger the expensive
+  // pass every frame, preventing the renderer from ever recovering.
+  const interval=renderScale<.9 ? 1/14 : 1/24;
+  if (!touch || TEST || w!==reflW || h!==reflH || t<lastReflection || t-lastReflection>=interval) return true;
+  for(let i=0;i<3;i++)
+    if(Math.abs(eye[i]-reflectedEye[i])>.04 || Math.abs(forward[i]-reflectedForward[i])>.005) return true;
+  return false;
+}
 function ensureRefl(w, h) {
   if (reflW === w && reflH === h) return;
   reflW = w; reflH = h;
@@ -4859,19 +4873,23 @@ const controller = foxController();
 const menu = document.getElementById("fieldMenu"), gallery = document.getElementById("capture-library");
 let rain = false, hudOn = false, started = false;
 const activities = SPECIMEN && fieldActivities(H,readPreference('lantern-caps'),mask=>savePreference('lantern-caps',mask));
-const specimens = activities && fieldSpecimens(activities.items,H);
-const specimenIndices = specimens && new Uint32Array(specimens.indices.length+specimens.farIndices.length);
-if(specimens){
-  specimenIndices.set(specimens.indices);
-  specimenIndices.set(specimens.farIndices,specimens.indices.length);
+// Return only draw ranges and the VAO. The CPU copies of the mesh and
+// both LOD index lists can be collected immediately after upload.
+function uploadSpecimens(items) {
+  const mesh=fieldSpecimens(items,H);
+  const indices=new Uint32Array(mesh.indices.length+mesh.farIndices.length);
+  indices.set(mesh.indices);
+  indices.set(mesh.farIndices,mesh.indices.length);
+  const geometry=vao([
+    {loc:loc(SPECIMEN,'aRoot'),size:4,data:mesh.roots},
+    {loc:loc(SPECIMEN,'aPos'),size:3,data:mesh.pos},
+    {loc:loc(SPECIMEN,'aFleshNormal'),size:3,data:mesh.normals,type:gl.BYTE,normalized:true},
+    {loc:loc(SPECIMEN,'aPattern'),size:3,data:mesh.pattern},
+    {loc:loc(SPECIMEN,'aMaterial'),size:2,data:mesh.material},
+  ],indices);
+  return {vao:geometry,batches:mesh.batches,count:mesh.indices.length};
 }
-const specimenVao = specimens && vao([
-  {loc:loc(SPECIMEN,'aRoot'),size:4,data:specimens.roots},
-  {loc:loc(SPECIMEN,'aPos'),size:3,data:specimens.pos},
-  {loc:loc(SPECIMEN,'aFleshNormal'),size:3,data:specimens.normals,type:gl.BYTE,normalized:true},
-  {loc:loc(SPECIMEN,'aPattern'),size:3,data:specimens.pattern},
-  {loc:loc(SPECIMEN,'aMaterial'),size:2,data:specimens.material},
-],specimenIndices);
+const specimens=activities && uploadSpecimens(activities.items);
 let stick = { x: 0, y: 0, id: null }, lookId = null, lookLast = null;
 
 function camBasis(yaw, pitch) {
@@ -5267,8 +5285,8 @@ const valleyShadows = createShadows(gl, lightMode ? 512 : touch ? 1536 : 2560, W
   // Keep collectible lanterns out of the static depth atlas.
   ...(specimens ? [{source:SPECIMEN,setup:p=>gl.uniform1i(gl.getUniformLocation(p,'uPicked'),7),
     draw(){
-      gl.bindVertexArray(specimenVao);
-      gl.drawElements(gl.TRIANGLES,specimens.indices.length,gl.UNSIGNED_INT,0);
+      gl.bindVertexArray(specimens.vao);
+      gl.drawElements(gl.TRIANGLES,specimens.count,gl.UNSIGNED_INT,0);
     }}] : []),
   { source: CANOPY, slices: 3, fragmentSource: `#version 300 es
 precision highp float;
@@ -5568,16 +5586,16 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   let boundCaps=false;
   if(specimens) for(const bed of specimens.batches){
     if(outsideView(planes,bed,bed.width,bed.depth))continue;
-    const distant=(eye[0]-bed.x)**2+(eye[2]-bed.z)**2>bed.reach**2;
+    const distant=(touch && mirror<0) || (eye[0]-bed.x)**2+(eye[2]-bed.z)**2>bed.reach**2;
     if(!boundCaps){
       boundCaps=true;
       common(SPECIMEN,eye,VP,mirror,t);
       gl.uniform4fv(SPECIMEN.u('uFront[0]'),activities.fronts);
       gl.uniform1i(SPECIMEN.u('uPicked'),activities.picked);
       gl.uniform1i(SPECIMEN.u('uHits'),activities.hits);
-      gl.bindVertexArray(specimenVao);
+      gl.bindVertexArray(specimens.vao);
     }
-    const first=distant?specimens.indices.length+bed.farFirst:bed.first;
+    const first=distant?specimens.count+bed.farFirst:bed.first;
     gl.drawElements(gl.TRIANGLES,distant?bed.farCount:bed.count,gl.UNSIGNED_INT,first*4);
   }
   if (opts.avatar) drawFox(eye, VP, mirror, t);
@@ -5590,13 +5608,14 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   common(CANOPY, eye, VP, mirror, t);
   gl.uniform1i(CANOPY.u('uCoverage'),coverage);
   gl.uniform1i(CANOPY.u('uNearLeaves'),mirror>0);
-  drawForest(planes,eye,opts.px * 400 / opts.tanY);
+  const smallMirror = touch && mirror<0;
+  drawForest(planes,eye,opts.px * (smallMirror ? 220 : 400) / opts.tanY);
   common(JLEAF, eye, VP, mirror, t);
   gl.uniform1i(JLEAF.u('uCoverage'),coverage);
-  leaves.draw(planes, eye, mirror < 0 ? 0.62 : 1);
+  leaves.draw(planes, eye, smallMirror ? 0.36 : mirror < 0 ? 0.62 : 1);
   if (coverage) { gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true, true, true, true); }
   common(sailwings.shader, eye, VP, mirror, t); sailwings.draw(t, planes, eye, b.f, mirror);
-  if (plants) { common(PLANT, eye, VP, mirror, t); plants.draw(planes, eye, mirror < 0 ? 0.72 : 1); }
+  if (plants) { common(PLANT, eye, VP, mirror, t); plants.draw(planes, eye, smallMirror ? 0.44 : mirror < 0 ? 0.72 : 1); }
   if (opts.grass) {
     common(GRASS, eye, VP, mirror, t);
     if (grassPulses.update(simT)) gl.uniform4fv(GRASS.u('uGrassPulses[0]'),grassPulses.waves);
@@ -5652,7 +5671,11 @@ function drawFox(eye, VP, mirror, t) {
 
 function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   // Bound the combined scene, reflection and post-processing targets on tablets.
-  const pixelCap = (touch || lightMode) ? Math.sqrt((lightMode ? 450_000 : 1_000_000) / Math.max(1, canvas.clientWidth * canvas.clientHeight)) : 2;
+  // Don't supersample a large desktop past 5.3 MP. With 4x HDR MSAA,
+  // each extra megapixel alone costs 48 MB for multisample colour/depth.
+  const pixels = Math.max(1, canvas.clientWidth * canvas.clientHeight);
+  const budget = lightMode ? 450_000 : touch ? 900_000 : Math.max(pixels,5_300_000);
+  const pixelCap = TEST ? 2 : Math.sqrt(budget / pixels);
   const dpr = Math.min(devicePixelRatio || 1, touch ? 1.5 : 2, pixelCap) * renderScale;
   const outputWidth = Math.max(1, Math.floor(canvas.clientWidth * dpr));
   const outputHeight = Math.max(1, Math.floor(canvas.clientHeight * dpr));
@@ -5715,7 +5738,12 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   const waterPlanes = prepareViewPlanes(VP, 1);
   const liftedWater=bend.state.source && bend.state.power<6;
   const waterInView = liftedWater || flights.length ? [0,0,1,1] : waterBounds(wm.patches, VP, waterPlanes, outsideView, depthRange[0], w, h);
-  if (waterInView) {
+  const rw = Math.max(1, w >> 1), rh = Math.max(1, h >> 1);
+  const refresh = waterInView && (camOverride || player.swimming || slide.ride.water || refreshReflection(cam.eye,b.f,t,rw,rh));
+  if (refresh || liftedWater || flights.length) {
+    lastReflection=t;
+    reflectedEye.set(cam.eye);
+    reflectedForward.set(b.f);
     // One planar reflection shared by the lake and the uphill river. Near the stream it
     // follows the local water elevation. Reaches at other heights blend into a sky reflection.
     const channelX = riverX(cam.eye[2]), channelLevel = waterLevel(channelX, cam.eye[2]);
@@ -5726,7 +5754,6 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
     if(outlet) reflectionLevel=outlet.level*(1-sm(outlet.width,outlet.width+metres(8),outlet.d));
     reflectionVP.set(VP);
     for (let i = 0; i < 4; i++) reflectionVP[12 + i] += 2 * reflectionLevel * VP[4 + i];
-    const rw = Math.max(1, w >> 1), rh = Math.max(1, h >> 1);
     ensureRefl(rw, rh);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, reflFbo); gl.viewport(0, 0, rw, rh);
