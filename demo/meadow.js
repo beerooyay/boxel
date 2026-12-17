@@ -81,7 +81,7 @@ float grassPulseLight(int mask, vec2 root, float tuft) {
   return light;
 }
 `;
-export const SISTER_ONE = 0.16, SISTER_TWO = 0.40;
+export const SISTER_ONE = 0.11, SISTER_TWO = 0.31;
 const FULL_COVER = 14, DETAIL_END = 18;
 const ADAPT_START = 10, ADAPT_END = 30, FAR_FADE = 22;
 
@@ -228,7 +228,7 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
     if (plot && (x0 >= plot.x+plot.half || x0+tileSize <= plot.x-plot.half ||
                  z0 >= plot.z+plot.half || z0+tileSize <= plot.z-plot.half)) continue;
     const minDistance = Math.max(x0, z0, -x0 - tileSize, -z0 - tileSize);
-    const quality = Math.max(0.52, Math.min(1, 1 - (minDistance - 48) * 0.011));
+    const quality = Math.max(0.52, Math.min(1, 1 - (minDistance - 70) * 0.008));
     const n = plot ? maxSide : Math.ceil(maxSide * Math.sqrt(quality)), cells = n * n;
     let order = orders.get(n);
     if (!order) {

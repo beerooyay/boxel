@@ -1,4 +1,4 @@
-import {castPose} from './explorer-cast.js';
+import {castPose,turnLimb} from './explorer-cast.js';
 import { motionClips, inertialChannels } from './explorer-motion.js';
 import { proceduralSkin } from './animal-rig.js';
 import { explorerMesh } from './explorer-mesh.js';
@@ -291,7 +291,11 @@ export function explorerMotion(){
       }
       if(cast){
         const guide=cast.arms[k];
-        for(let i=0;i<3;i++){
+        if(water.power>=6){
+          const aim=cast.aim*.53;
+          upper.splice(0,3,...turnLimb(upper,[guide[0]-aim,guide[1],guide[2]],draw));
+          fore.splice(0,3,...turnLimb(fore,[guide[3]-aim,guide[4],guide[5]],draw));
+        }else for(let i=0;i<3;i++){
           const trackAim=i===0?cast.aim*.53:0;
           upper[i]=mix(upper[i],guide[i]-trackAim,draw);
           fore[i]=mix(fore[i],guide[i+3]-trackAim,draw);
@@ -410,7 +414,6 @@ export function loadExplorer(gl,shader,species,seed){
   return {shader,species,seed,eyeHeight:1.54,shoulderHeight:1.31,contactScale,
     silhouette:{front:.62,rear:.58,width:.46},walkSpeed:1.68*1.08,runSpeed:4.45*1.08,
     draft:1.09,swimPitch:0,waterline:{centre:0,halfWidth:.20,halfLength:.38,draft:.48},
-    hands:()=>[8,14].map(j=>at(motion.m[j],0,.095,0)),
     advance:motion.advance,sampleGroundShadow:motion.sampleGroundShadow,fitTerrain:motion.fitTerrain,
     get gait(){return motion.gait;},get clip(){return motion.gait;},
     contactSurfaces,waterContacts(origin,basis,height,sx,sz,bounds){

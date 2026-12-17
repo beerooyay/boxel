@@ -4,10 +4,29 @@
 const smooth=t=>t<0?0:t>1?1:t*t*(3-2*t);
 const {sin,cos}=Math;
 const blend=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
+// Interpolating the chord between near-opposed limbs can collapse it to
+// almost zero, causing a sudden wrist flip when the rig normalizes it.
+export function turnLimb(a,b,t){
+  const unit=v=>{const r=Math.hypot(...v)||1;return v.map(x=>x/r);};
+  const u=unit(a),v=unit(b);
+  const dot=Math.max(-1,Math.min(1,u[0]*v[0]+u[1]*v[1]+u[2]*v[2]));
+  if(dot>.999)return blend(u,v,t);
+  let tangent=v.map((x,i)=>x-dot*u[i]);
+  if(Math.hypot(...tangent)<1e-6){
+    const axis=Math.abs(u[2])<.9?2:1;
+    tangent=u.map((x,i)=>Number(i===axis)-u[axis]*x);
+  }
+  tangent=unit(tangent);
+  const theta=t*Math.acos(dot);
+  return u.map((x,i)=>x*cos(theta)+tangent[i]*sin(theta));
+}
 const stances=[
   // stepping side, outward distance, stride, toe angle
   [ 1,.11,.23,.18],[-1,.16,.29,.25],[ 1,.19,.11,.35],
-  [-1,.09,.31,.12],[ 1,.21,.06,.39],[-1,.13,-.22,.26]
+  [-1,.09,.31,.12],[ 1,.21,.06,.39],[-1,.13,-.22,.26],
+  [1,.14,.26,.22],[-1,.12,.18,.25],[1,.18,-.08,.35],
+  [-1,.13,.28,.24],[1,.19,.08,.32],[-1,.14,-.13,.22],
+  [1,.16,.18,.21],[-1,.12,.31,.17],[1,.2,.03,.39]
 ];
 
 export function castPose(water,heading){
@@ -20,7 +39,16 @@ export function castPose(water,heading){
   let body,left,right,finish,sendL,sendR;
   // Pelvis x, compression, pelvis z, hip yaw, chest yaw, lean, roll,
   // head pitch and gaze. The head tracks the crest ahead of the ribcage.
-  switch(power){
+  if(power>=6){
+    // Local vectors through shoulder, elbow and palm. Each line pairs
+    // anticipation with follow-through, timed to the outgoing field.
+    const [twist,drive,depth,lean,L,R,A,B]=gestures[power-6];
+    const breath=.04*sin(4*t);
+    body=[-.06*lead,depth+breath*.35,-.055,twist*.45,twist,lean,twist*.14,lean*.3,twist*.26];
+    finish=[.075*lead,depth*.65,.09,drive*.42,drive,.18+lean*.55,-drive*.1,.04,drive*.13];
+    left=L.slice();right=R.slice();left[1]+=breath;right[1]-=breath;
+    sendL=A;sendR=B;
+  }else switch(power){
     case 0:{ // Current — scoop with the right, pass across to a left reach.
       const a=2.8*t,reach=sin(a),lift=cos(a);
       if(water.free){
@@ -89,7 +117,10 @@ export function castPose(water,heading){
   const [x,drop,z,hips,chest,pitch,roll,nod,gaze]=blend(body,finish,hit);
   // The stepping boot lands before the main gesture and lifts on recovery.
   const plant=smooth((age-.04)/.36)*(1-smooth((seconds-.19)/.31));
-  const arms=[blend(left,sendL,hit),blend(right,sendR,hit)];
+  const send=(from,to)=>power<6?blend(from,to,hit):[
+    ...turnLimb(from.slice(0,3),to.slice(0,3),hit),
+    ...turnLimb(from.slice(3),to.slice(3),hit)];
+  const arms=[send(left,sendL),send(right,sendR)];
   if(power===5 && seconds>0){
     // Take the elbow over the shoulder before the wrist unfolds. A direct
     // blend from cocked to extended crosses the chest and snaps the wrist.
@@ -100,3 +131,20 @@ export function castPose(water,heading){
   return {x,drop,z,hips,chest:chest+.31*aim,pitch,roll,nod,gaze:gaze+.78*aim,
     lead,out,stride,toe,plant,aim,arms};
 }
+
+
+// Chest wind-up, release, knee load, lean, two held arms and two released arms.
+const gestures=[
+  // Airblade, Skybreak, Tempest
+  [-.72,.74,.11,.09,[.6,-.4,.3,-.6,.5,.7],[-.7,.1,-.5,-.6,.1,.6],[.8,-.6,-.4,-.2,.3,.9],[.52,.08,.9,.74,.12,.6]],
+  [.14,-.22,.22,.29,[.5,-.8,.4,-.2,-.2,1],[-.6,-.8,.4,.2,-.3,1],[.5,.6,.7,.2,1,.3],[-.45,.7,.6,-.2,1,.3]],
+  [.61,-.67,.14,.04,[1,.05,.2,.6,.4,.5],[-.7,-.5,.5,.7,.2,.6],[.8,.4,-.4,1,.1,.4],[-1,.2,.3,-.7,.3,.6]],
+  // Cinderwake, Flashpoint, Caldera
+  [.51,-.52,.16,.17,[.6,-.7,-.2,-.3,.6,.7],[-.2,-.4,.8,.52,.36,.7],[.1,-.14,1,-.13,.18,1],[-.8,-.7,-.3,.4,.22,.8]],
+  [-.24,.14,.19,.26,[.55,-.5,.6,-.8,.6,.2],[-.55,-.5,.6,.8,.5,.2],[1,.16,.1,.9,.45,.1],[-1,.16,.1,-.9,.45,.1]],
+  [-.39,.47,.096,-.09,[.62,.6,.25,-.36,.91,.2],[-.4,-.56,.73,.37,.37,.9],[.5,-.5,.8,-.3,-.6,.8],[-.1,-.15,1,.1,-.6,.9]],
+  // Faultline, Stonewake, Upheaval
+  [.24,-.31,.1,-.1,[.4,.65,.59,-.5,.83,.2],[-.4,.65,.59,.5,.83,.2],[.34,-.93,.24,-.27,-.7,.7],[-.34,-.93,.24,.27,-.7,.7]],
+  [-.55,.32,.21,.31,[.43,-.6,.68,-.6,.7,.4],[-.8,-.4,-.4,.1,.8,.6],[.4,-.5,-.6,.4,-.5,.9],[-.2,-.24,.9,.1,.2,1]],
+  [.37,-.23,.24,.34,[.82,-.6,0,-.4,-.15,1],[-.82,-.6,0,.4,-.15,1],[.6,.4,.7,-.22,.86,.6],[-.6,.4,.7,.22,.86,.6]]
+];

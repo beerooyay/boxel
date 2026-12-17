@@ -21,19 +21,32 @@ export function clearingAt(x,z,padding=0) {
 
 // Keep the centre of the meadow open. Spores settle in two arcs around it.
 export const drumcapBeds=[];
-for(const [cx,cz,phase] of [[rings.point[0]-3,rings.point[1],.4],[metres(29),metres(55),1.7]]) {
-  // Older groups sit outside the short colony in broken crescents.
-  // Leave paths through the arcs instead of enclosing the clearing.
+const beds=[[rings.point[0]-3,rings.point[1],.4],[metres(29),metres(55),1.7]];
+function plantCap(cx,cz,angle,r,scale,outer) {
+  const x=cx+1.32*r*Math.cos(angle), z=cz+r*Math.sin(angle);
+  if(trailDistance(x,z)<.75+.48*scale || amberStones.some(([a,b])=>Math.hypot(x-a,z-b)<.95+.38*scale)) return;
+  if(outer && (clearingAt(x,z,.36*scale) ||
+    drumcapBeds.some(b=>(x-b.x)**2+(z-b.z)**2<(.49*(b.scale+scale))**2))) return;
+  drumcapBeds.push({x,z,scale,bed:cx});
+}
+for(const [cx,cz,phase] of beds) {
   for(let i=0;i<46;i++) {
     const outer=i>=32;
     const angle=outer ? phase+.31*(i-32)+.12*Math.sin(i*7) : i*2.39996+phase;
     const r=outer ? 7.6+1.25*Math.cos(i*3.4) : .97*Math.sqrt(i);
-    const x=cx+1.32*r*Math.cos(angle), z=cz+r*Math.sin(angle);
     const scale=outer ? 1.12+1.5*(.5+.5*Math.cos(i*5.06+phase)) : i===0?5.4+phase : i%9===0?1.5+.25*phase : .16+.62*(.5+.5*Math.sin(i*7.21+phase));
-    if(trailDistance(x,z)<.75+.48*scale || amberStones.some(([a,b])=>Math.hypot(x-a,z-b)<.95+.38*scale)) continue;
-    if(outer && (clearingAt(x,z,.36*scale) ||
-      drumcapBeds.some(b=>(x-b.x)**2+(z-b.z)**2<(.49*(b.scale+scale))**2))) continue;
-    drumcapBeds.push({x,z,scale,bed:cx});
+    plantCap(cx,cz,angle,r,scale,outer);
+  }
+}
+// Append the outlying families last to preserve the original meadow pulse indices.
+for(const [cx,cz,phase] of beds) {
+  for(let family=0;family<12;family++) {
+    const angle=phase+2.39996*family, r=12+2.25*Math.sin(4.1*family+phase);
+    for(let child=0;child<3;child++) {
+      const seed=46+3*family+child;
+      const scale=child ? .52+.55*Math.sin(seed)**2 : 1.94+1.36*Math.cos(seed)**2;
+      plantCap(cx,cz,angle+.135*child,r+.64*child,scale,true);
+    }
   }
 }
 // Small shelves flank the cave floor. The deepest caps stay short as the vault narrows.

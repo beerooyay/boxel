@@ -1,11 +1,23 @@
 export const powers=[
-  ['Current','Gather a crest between your hands. Release to send it forward.','M2 20C16 21 8 4 21 4Q32 4 30 14Q26 7 21 13T9 20M11 18Q18 5 24 7'],
+  ['Current','Gather a crest ahead of you. Release to send it forward.','M2 20C16 21 8 4 21 4Q32 4 30 14Q26 7 21 13T9 20M11 18Q18 5 24 7'],
   ['Surge','Spread the water wide and push a breaking wave across the shore.','M2 18Q9 20 13 12T26 5M6 21Q13 22 18 14T32 8M3 12Q8 12 11 6T20 2'],
   ['Vortex','Spin a whirlpool around your aim. Release to collapse it.','M3 6C3 0 33 1 33 6S3 13 3 6M7 12Q11 17 28 13M12 17Q16 19 23 17L17 22'],
   ['Floe','Freeze a temporary stepping stone on the water or ground.','M2 13L15 4L33 9L19 18ZM3 17L19 22L32 13M13 6L17 10L13 14'],
   ['Barricade','Raise a solid wall of ice. Cast again to shatter it.','M3 20V6L12 3L22 5L32 3V20ZM12 3V20M22 5V20'],
-  ['Hail','Freeze the lifted spray. Release to send a flurry of shattering ice.','M7 2L11 7L7 12L3 7ZM20 10L25 16L20 22L15 16ZM29 2L32 6L29 10L26 6ZM3 18L6 15M14 7L18 3']
+  ['Hail','Freeze the lifted spray. Release to send a flurry of shattering ice.','M7 2L11 7L7 12L3 7ZM20 10L25 16L20 22L15 16ZM29 2L32 6L29 10L26 6ZM3 18L6 15M14 7L18 3'],
+  ['Airblade','Sweep a crescent of pressure forward through the shallows.','M2 20Q7 2 33 3Q14 6 2 20ZM13 17Q19 10 30 9'],
+  ['Skybreak','Lift a fan of wind and spray ahead of you.','M4 19Q12 16 10 7M18 22V2M12 9L18 2L24 9M32 19Q24 16 26 7'],
+  ['Tempest','Carry a cyclone of cutting wind as you move.','M4 6C8 1 31 1 32 7S7 15 5 11M9 16Q22 20 29 13M13 20L20 22L24 18'],
+  ['Cinderwake','Send a rolling wall of flame along the ground.','M2 20Q8 18 9 10L12 15L21 3L20 12L31 7L23 20ZM13 20L17 16'],
+  ['Flashpoint','Burst outward and consume nearby fire for a wider blast.','M18 1L21 9L33 6L25 13L31 20L20 16L16 23L14 15L3 17L11 10L7 4L16 9Z'],
+  ['Caldera','Look up or down to aim a sequence of molten eruptions.','M2 21L11 11L16 14L23 10L33 21ZM17 9L14 2M21 7L25 2M8 6L5 4'],
+  ['Faultline','Split the ground ahead into a temporary ridge of broken stone.','M2 20L9 9L14 13L20 3L32 20ZM20 4L17 12L22 11L18 21'],
+  ['Stonewake','Charge behind a moving ridge and finish with a stone slam.','M2 8H13L18 14L12 20H3M16 5L25 3L33 14L24 21L20 17M4 14H12'],
+  ['Upheaval','Look up or down to place a field of rising basalt pillars.','M3 21V12L10 10V21ZM14 21V4L21 2V21ZM25 21V9L32 11V21Z']
 ];
+// Saved ids are append-only, three skills per branch.
+export const elements=['water','ice','air','fire','earth'];
+export const elementOf=id=>elements[Math.floor(id/3)];
 export const bindings=['LB','RB','LB + RB'];
 export const powerKeys=['KeyE','KeyF','KeyZ','KeyB'];
 export const FREE_BEND=3; // Input only. Never saved as an equipped power.
@@ -89,7 +101,7 @@ export function powerMenu(read,save){
       equip(slots,selected,id);save('powers',JSON.stringify(slots));refresh();
       hint.textContent=name+' equipped on '+bindings[selected]+'. '+info;
     };
-    root.querySelectorAll('.branch')[id<3?0:1].append(button);
+    root.querySelector('.branch[data-element='+elementOf(id)+']').append(button);
     return button;
   });
   for(const a of document.querySelectorAll('[data-power]')){
@@ -115,7 +127,7 @@ export function powerMenu(read,save){
       const [name,info]=powers[id];
       sockets[i].innerHTML=icons[id]+'<small>'+bindings[i]+' · '+powerKeys[i].slice(-1)+'</small>'+name;
       sockets[i].setAttribute('aria-pressed',String(i===selected));
-      actions[i].dataset.element=id<3?'water':'ice';
+      actions[i].dataset.element=sockets[i].dataset.element=elementOf(id);
       actions[i].title=info;
       actions[i].innerHTML=icons[id]+'<span>'+name+'</span><kbd class="input-key" data-pad="'+bindings[i]+'">'+powerKeys[i].slice(-1)+'</kbd>';
     });

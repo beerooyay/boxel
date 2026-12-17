@@ -190,11 +190,14 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
   </section>
   <section role="tabpanel" id="pagePowers" aria-labelledby="tabPowers" hidden>
   <fieldset id="powers"><legend>Elemental powers</legend>
-    <div class="free-guide">Free bend · Hold B on keyboard or LT on controller and look to steer. Resize with the wheel, + / − or D-pad ↑ / ↓. Adjust reach with [ / ] or D-pad ← / →. Release to send.</div>
+    <div class="free-guide"><b>FREE BEND · WATER</b>Hold B or LT and look to steer. Resize with the wheel, + / − or D-pad ↑ / ↓. Adjust reach with [ / ] or D-pad ← / →. Release to send.</div>
     <div class="sockets" role="group" aria-label="Select a slot"></div>
     <output aria-live="polite">Choose a slot above, then equip a power below. Equipped powers swap places.</output>
-    <div class="branch"><b>Water</b></div>
-    <div class="branch"><b>Ice</b></div>
+    <div class="branch" data-element="water"><b>Water</b></div>
+    <div class="branch" data-element="ice"><b>Ice</b></div>
+    <div class="branch" data-element="air"><b>Air</b></div>
+    <div class="branch" data-element="fire"><b>Fire</b></div>
+    <div class="branch" data-element="earth"><b>Earth</b></div>
   </fieldset>
   </section>
   <section role="tabpanel" id="pageWorld" aria-labelledby="tabWorld" hidden>
@@ -243,7 +246,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
 <tr><td>Back</td><td>Esc</td><td>B</td></tr>
   </tbody></table>
   <p>Hold a power to draw, aim with the camera and release to cast. Aven can charge a jump by holding the jump button.</p>
-    <p class="touch-guide">Push the left stick farther to run. Hold Bend and drag vertically for size or horizontally for reach. Hold a power to draw or generate water. Look to guide it and release to send it back. Hold Surf to ride forward and steer with the left stick. Drag the right side to look.</p>
+    <p class="touch-guide">Push the left stick farther to run. Hold Bend and drag vertically for size or horizontally for reach. Hold a power to gather it. Look to aim and release to cast. Hold Surf to ride forward and steer with the left stick. Drag the right side to look.</p>
   </section>
 </dialog>
 

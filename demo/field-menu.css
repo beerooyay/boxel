@@ -232,7 +232,7 @@ body:has(#fieldMenu[open]) #pad, body:has(#hud:not([hidden])) #fieldTask { displ
 #powers small { font:600 10px var(--mono); color:var(--glow); }
 #powers output { line-height:1.4; }
 #powers .branch { display:grid; gap:6px; border-left:1px solid var(--line); padding-left:9px; color:#8adbd4; }
-#powers .branch:last-child { color:#b4d4ff; }
+
 #powers .branch b { font:600 11px var(--mono); text-transform:uppercase; letter-spacing:.16em; }
 #powers .branch button { position:relative; display:flex; align-items:center; }
 #powers .branch button::before { content:""; position:absolute; left:-10px; width:9px; height:1px; background:var(--line); }
@@ -358,9 +358,17 @@ body:not(.touch) #pad[data-prompts=minimal] .utility-bar button:not(#menuOpen) {
 #powers .sockets button { justify-items:center; font-size:14px; padding:10px 2px; }
 #powers .sockets svg { width:34px; color:var(--glow); }
 #powers .branch button { font-size:14px; gap:12px; padding:7px 12px; }
-#powers .branch svg { color:var(--glow); }
-#powers .branch:last-child svg { color:#c1dcff; }
-#powers .free-guide { order:1; border-top:1px solid var(--edge); padding-top:12px; color:var(--dim); }
+[data-element=ice] { --accent:#c1dcff; }
+.power-bar button[data-element=air],#powers [data-element=air] { --accent:#d6f6ff; --pool:#aedfff4d; }
+.power-bar button[data-element=fire],#powers [data-element=fire] { --accent:#ffad74; --pool:#ff701e52; }
+.power-bar button[data-element=earth],#powers [data-element=earth] { --accent:#dfc28b; --pool:#d39d514d; }
+#powers .branch b, #powers [data-element] svg { color:var(--accent,var(--glow)); }
+#fieldMenu #powers { grid-template-columns:repeat(3,minmax(0,1fr)); }
+@media(max-width:760px){ #fieldMenu #powers { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:430px){ #fieldMenu #powers { grid-template-columns:minmax(0,1fr); } }
+#powers .free-guide { order:1; border:1px solid var(--edge); border-radius:12px; padding:12px; color:var(--dim); }
+@media(min-width:761px){ #powers .free-guide { grid-column:auto; } }
+#powers .free-guide b { display:block; margin-bottom:6px; color:var(--glow); font:600 11px var(--mono); letter-spacing:.16em; }
 #powers output { font-size:14px; color:#e0edef; min-height:1.4em; }
 #pageSettings fieldset { grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; }
 #pageSettings fieldset:last-child { grid-template-columns:repeat(2,minmax(0,1fr)); }

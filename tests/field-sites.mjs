@@ -1,3 +1,4 @@
+import { trailDistance } from "../demo/valley-layout.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { amberStones, fieldActivities, drumcapColonies, drumcapBeds, fieldSpecimens } from '../demo/field-sites.js';
@@ -70,4 +71,16 @@ test('satellite drumcaps take their own ground elevation and share stable pulse 
   assert.ok(mesh.indices.every(i=>i<mesh.pos.length/3));
   assert.ok(mesh.pos.every(Number.isFinite));
   assert.equal(mesh.roots.length,mesh.pos.length/3*4);
+});
+
+test('both drumcap beds spread past the inner crescents and leave trail clearance', () => {
+  const centres = drumcapBeds.filter(cap => cap.scale > 5);
+  assert.equal(centres.length, 2);
+  for (const centre of centres) {
+    const outskirts = drumcapBeds.filter(cap => cap.bed === centre.bed &&
+      Math.hypot(cap.x - centre.x, cap.z - centre.z) > 12);
+    assert.ok(outskirts.length >= 10);
+    assert.ok(outskirts.some(cap => cap.scale > 2));
+  }
+  for (const {x,z,scale} of drumcapBeds) assert.ok(trailDistance(x,z) >= .75 + .48*scale);
 });

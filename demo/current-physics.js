@@ -13,11 +13,13 @@ export function currentPhysics(boxel,floor,impact){
     fields.length=parcels.length=0;
     clock=emitted=remainder=0;release=landed=false;
   }
-  function pressure(){
+  // Keep pressure in a translating frame so holding a cast across the
+  // whole lake doesn't leave a trail of awake cells behind the surfer.
+  function pressure([ox,oy,oz]){
     if(!fields.length)for(let i=0;i<2;i++)
       fields.push(boxel.field({spread:.11,fade:.25,events:512}));
     for(const p of parcels){
-      p.i=Math.round(p.x*7);p.j=Math.round(p.y*7);p.k=Math.round(p.z*7);
+      p.i=Math.round((p.x-ox)*7);p.j=Math.round((p.y-oy)*7);p.k=Math.round((p.z-oz)*7);
       fields[0].deposit(p.i,p.k,0,.047);
       fields[1].deposit(p.i,p.j,0,.047);
     }
@@ -51,9 +53,10 @@ export function currentPhysics(boxel,floor,impact){
       }
     }
   }
-  function step(s,hands,dt){
+  function step(s,dt){
     clock+=dt;
-    const {power,source,generated,yaw,aim,fall}=s;
+    const {power,source,generated,yaw,aim,fall,carry=0,guide=aim}=s;
+    const inlet=carry===1?guide:source.map((x,i)=>x+carry*(guide[i]-x));
     const fx=sin(yaw),fz=-cos(yaw),rx=-fz,rz=fx;
     const ice=power>=3, size=s.scale??1;
     if(s.free && !fall){
@@ -66,25 +69,23 @@ export function currentPhysics(boxel,floor,impact){
       const count=Math.min(168,Math.ceil(clock*210));
       while(emitted<count){
         const n=emitted++,side=n%2,angle=n*2.39996;
-        const [x,y,z]=generated?hands[side]:source;
-        const r=(generated?.05:.23)*Math.sqrt((n*.617)%1);
+        const [x,y,z]=inlet;
+        const r=(generated?.15:.23)*Math.sqrt((n*.617)%1);
         parcels.push({x:x+r*cos(angle),y:y+.03,z:z+r*sin(angle),vx:0,vy:1.4,vz:0,
           age:0,side,n,u:(n*.618034)%1,v:(n*.41421)%1,px:0,py:0,pz:0});
       }
     }
-    // The hand first accelerates through the cast. Keep the grip until
-    // the palm opens, with extra lag for Hail's overhand throw.
+    // Synchronize the field with the follow-through, including Hail’s staggered volley.
     const throwing=fall>(power===5?.14:ice?0:.078);
     const first=throwing&&!release;
     if(first)release=true;
     // Pressure diffuses at 30 Hz. Hold its gradient across the two
     // integration substeps. Fully frozen parcels no longer need a solve.
-    if(!release && (!ice || clock<2.1) && Math.round(clock*60)%2===1)pressure();
+    if(!release && (!ice || clock<2.1) && Math.round(clock*60)%2===1)pressure(guide);
     if(!ice && !first)cohere(dt);
     for(const p of parcels){
       p.age+=dt;
       const {u,v,side}=p;
-      const hand=hands[side];
       // Keep neighbouring water on a common streamline. The inlet
       // recirculates a contiguous section instead of plucking random drops.
       const cycle=(clock*.48+u)%1;
@@ -94,16 +95,16 @@ export function currentPhysics(boxel,floor,impact){
       }else if(!ice){
         feed=ramp((p.age-.55)/.52)*ramp((cycle-.68)/.16)*(1-ramp((cycle-.84)/.16));
       }
-      if(s.free)feed=0;
+      feed*=s.free?0:1-carry;
       const pull=ramp((p.age-(generated?0:.19))/.43)*(1-feed);
       const a=clock*2.55+u*6.283, width=v-.5;
       const wave=clock*2.25, arc=cycle*6.283;
-      let lateral=.97*sin(arc)+.22*sin(2*arc+wave)+.14*sin(wave);
-      let up=.52*cos(arc)+.21*sin(arc+wave)+width*.18;
+      let lateral=.92*sin(arc)+.21*sin(2*arc+wave)+.14*sin(wave);
+      let up=.39*cos(arc)+.19*sin(arc+wave)+width*.34+.13*sin(arc*2-wave);
       let forward=.31*sin(2*arc-wave)+.14*width;
       let centreX=aim[0],centreY=aim[1],centreZ=aim[2];
       if(s.free){
-        // The lip tracks the hands while the tail traces the last sweep.
+        // The lip tracks the aim while the tail traces the last sweep.
         const delay=(1-u)*22, frame=Math.floor(delay);
         const j=(cursor+path.length-3*frame)%path.length,k=(j+path.length-3)%path.length;
         const lag=delay-frame;
@@ -117,12 +118,14 @@ export function currentPhysics(boxel,floor,impact){
       }
       if(power===1){
         lateral=(u-.5)*2.94;
-        up=.31*cos(3.2*u+wave)+width*.55-.25;
+        const lip=ramp(v);
+        up=.24*cos(3.2*u+wave)+width*.94-.24+.12*sin(u*10+wave);
+        forward+=.3*lip*lip;
         forward=.31*cos(lateral*1.8)+.09*sin(wave+u*6.28);
       }
       if(power===2){
-        const r=.33+.55*v;
-        lateral=r*sin(a);forward=r*cos(a);up=1.34*width-.22+.10*cos(2*a);
+        const r=.27+.67*v+.07*sin(3*a+wave);
+        lateral=r*sin(a);forward=r*cos(a);up=1.46*width-.22+.13*cos(2*a);
       }
       if(power===3){
         const r=1.03*Math.sqrt((p.n+.5)/168);
@@ -149,15 +152,9 @@ export function currentPhysics(boxel,floor,impact){
         const tx=centreX+rx*lateral+fx*forward;
         const tz=centreZ+rz*lateral+fz*forward;
         const ty=power===3||power===4 ? floor(tx,tz)+.06+up : centreY+up;
-        const grip=side?-.15:.15;
-        const x=hand[0]+fx*.38+rx*grip, z=hand[2]+fz*.38+rz*grip;
-        const y=hand[1]+.18+.23*sin(p.age*6);
-        const inlet=generated?hand:source;
         const draw=(1-ramp(p.age/.235))*(generated?0:1)+feed;
-        const merge=ice?0:.42;
-        const hx=x+(hands[1-side][0]-hand[0]-2*rx*grip)*merge;
-        const hy=y+(hands[1-side][1]-hand[1])*merge;
-        const hz=z+(hands[1-side][2]-hand[2]-2*rz*grip)*merge;
+        const curl=.13*sin(5*p.age+side*Math.PI);
+        const hx=guide[0]+rx*curl,hy=guide[1]+.27*sin(p.age*5),hz=guide[2]+rz*curl;
         const gx=hx+(tx-hx)*pull, gy=hy+(ty-hy)*pull, gz=hz+(tz-hz)*pull;
         const stiff=ice?ramp((p.age-.26)/.48):0;
         const force=s.free?85+100*u:105+stiff*90, drag=s.free?14+4*u:13+stiff*11;
@@ -172,7 +169,7 @@ export function currentPhysics(boxel,floor,impact){
         // camera stops steering. The collider and the visible slab agree.
         // Frost kicks out along the contact patch as the mass locks.
         if(first && (power===4?p.n<14:p.n>=154))
-          impact(p.x,floor(p.x,p.z),p.z,.13,'freeze');
+          impact(p.x,floor(p.x,p.z),p.z,.13,'freeze',power,yaw);
         if(fall>=.91)fracture(p);
         else if(fall<.12){
           const snap=-Math.expm1(-18*dt);
@@ -195,17 +192,23 @@ export function currentPhysics(boxel,floor,impact){
         p.vy-=9.81*dt;
       }
       p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;
+      // A fast surf or a sharp camera turn can overtake trailing parcels.
+      // Keep the held surface ahead of the muzzle, including free-bend history.
+      if(!fall && s.guide){
+        const back=(guide[0]-p.x)*fx+(guide[2]-p.z)*fz;
+        if(back>.59){p.x+=fx*(back-.59);p.z+=fz*(back-.59);}
+      }
       const bed=floor(p.x,p.z);
       if(p.y<bed+.02){
         p.y=bed+.02;
         if(p.sent && ice){
           p.broken=true;
-          if(p.n%4===0)impact(p.x,bed,p.z,.28,'hail');
+          if(p.n%4===0)impact(p.x,bed,p.z,.28,'hail',power,yaw);
           continue;
         }
         if(p.sent && !p.hit){
           if(!landed){
-            landed=true;impact(p.x,bed,p.z,power===1?1.8:1.2*size);
+            landed=true;impact(p.x,bed,p.z,power===1?1.8:1.2*size,null,power,yaw,size);
           }
           if(p.n%8===0)impact(p.x,bed,p.z,.15*size,'splash',power,yaw,size);
           // Divert momentum along the bed, then lift the rim of the splash.
@@ -226,10 +229,10 @@ export function currentPhysics(boxel,floor,impact){
     p.broken=true;
   }
   function shatter(){for(const p of parcels)fracture(p);}
-  function advance(s,hands,dt){
+  function advance(s,dt){
     if(!s.source){if(fields.length||parcels.length)reset();return;}
     remainder+=Math.min(dt,.1);
-    while(remainder>=1/60-1e-9){remainder-=1/60;step(s,hands,1/60);}
+    while(remainder>=1/60-1e-9){remainder-=1/60;step(s,1/60);}
   }
   return {advance,reset,shatter,parcels,fields};
 }

@@ -1,12 +1,13 @@
+import {gesture} from './elements.js';
 import {currentMesh} from './current-mesh.js';
 const ease=t=>t<=0?0:t>=1?1:t*t*(3-2*t);
 const mix=(a,b,t)=>a+(b-a)*t;
-export function createBend(level,bed,impact,connected=()=>true,generate=false){
+export function createBend(level,bed,impact,connected=()=>true,generate=false,fields=null){
   const state={free:false,scale:1,source:null,aim:[0,0,0],target:null,age:0,fall:0,pose:0,dry:false,
     field:new Float32Array(4)};
   let retry=0, yaw=0, returning=false, strength=0;
   function reset(){
-    state.source=state.target=null;state.free=false;state.scale=1;state.reach=state.carry=state.lift=0;
+    state.source=state.target=state.guide=null;state.free=false;state.scale=1;state.reach=state.carry=state.lift=0;
     state.generated=state.wetEnd=false;state.power=null;
     state.pose=state.age=state.fall=retry=0;
     returning=state.dry=state.pending=false;
@@ -17,16 +18,20 @@ export function createBend(level,bed,impact,connected=()=>true,generate=false){
     return y-bed(x,z)>.11 && connected(x,z)?[x,y,z]:null;
   }
   function find(p){
-    // Favour the view, then search the bank on either side and behind.
-    for(let r=2;r<=8;r+=1.5)for(let k=0;k<16;k++){
+    // Keep the intake in the forward cone so it never crosses the caster.
+    for(let r=2;r<=8;r+=1.5)for(let k=0;k<5;k++){
       const a=p.yaw+(k%2?1:-1)*Math.ceil(k/2)*Math.PI/8;
       const point=wet(p.x+r*Math.sin(a),p.z-r*Math.cos(a));
       if(point)return point;
     }
-    return wet(p.x,p.z);
+    return null;
   }
   function update(dt,p,held,power=0,freeScale=null,reachSetting=3.2){
     const s=state;
+    if(fields && (s.source?s.power>=6:held&&power>=6)){
+      gesture(s,dt,p,held,power,fields.floor,fields.release,reset);
+      return;
+    }
     if(!s.source){
       if(!held){s.dry=false;retry=0;return;}
       retry-=dt;
@@ -36,7 +41,7 @@ export function createBend(level,bed,impact,connected=()=>true,generate=false){
       s.free=freeScale!=null;
       if(s.free){s.scale=freeScale;s.reach=reachSetting;}
       s.generated=!s.source && generate;
-      if(s.generated)s.source=[p.x,p.y+1,p.z];
+      if(s.generated)s.source=[p.x+2*Math.sin(p.yaw),p.y+1,p.z-2*Math.cos(p.yaw)];
       s.dry=!s.source;
       if(s.dry){retry=.18;return;}
       yaw=p.yaw;
@@ -49,11 +54,14 @@ export function createBend(level,bed,impact,connected=()=>true,generate=false){
     // A tap completes the gather before release. Ice must have time to
     // crystallize before the platform can carry the traveler.
     const minimum=s.power===3||s.power===4?1.55:s.power===5?1.08:.42;
-    if(!returning && ((s.pending && s.age>=minimum) || (!s.free && Math.hypot(p.x-x,p.z-z)>10))){
+    if(!returning && s.pending && s.age>=minimum){
       returning=true;s.pending=false;
       strength=ease(s.age/.44);
       const reach=s.free?Math.max(2.4,Math.min(11,s.reach+3.4+p.pitch*6)):s.power===2?2.45:s.power===5?4:7;
-      const tx=p.x+reach*Math.sin(yaw),tz=p.z-reach*Math.cos(yaw);
+      // Lead the landing by the forward travel during release and flight.
+      const speed=Math.max(0,(p.vx||0)*Math.sin(yaw)-(p.vz||0)*Math.cos(yaw));
+      const range=reach+Math.min(5,speed*.61);
+      const tx=p.x+range*Math.sin(yaw),tz=p.z-range*Math.cos(yaw);
       const point=wet(tx,tz);
       s.target=point||[tx,bed(tx,tz),tz];
       s.wetEnd=!!point;
@@ -67,20 +75,27 @@ export function createBend(level,bed,impact,connected=()=>true,generate=false){
       const follow=-Math.expm1(-(s.free?16:10)*dt);
       yaw+=Math.atan2(Math.sin(p.yaw-yaw),Math.cos(p.yaw-yaw))*follow;
       if(s.free)s.reach=mix(s.reach,reachSetting,-Math.expm1(-9*dt));
-      const reach=s.free?s.reach+.54*(s.scale-1):2.45+.46*Math.sin(s.age*2);
+      const fx=Math.sin(yaw),fz=-Math.cos(yaw);
+      const speed=Math.hypot(p.vx||0,p.vz||0);
+      const reach=(s.free?Math.max(1.95,s.reach+.54*(s.scale-1)):2.82+.19*Math.sin(s.age*2))
+        +Math.min(1.4,.17*speed);
+      const dx=x-p.x,dz=z-p.z;
+      // Cut the supply smoothly as we pass the lake intake. Detached
+      // parcels continue with the actor until an actual input release.
+      const intake=dx*fx+dz*fz;
+      s.carry=s.generated?1:Math.max(s.carry||0,1-ease((intake-1.32)/.62),ease((Math.hypot(dx,dz)-6)/3));
+      const lead=2+Math.min(.9,.12*speed);
+      const gx=p.x+lead*fx,gz=p.z+lead*fz;
+      s.guide=[gx,Math.max(p.y+1.06,level(gx,gz)+.38,bed(gx,gz)+.4),gz];
+      if(s.generated)s.source=s.guide.slice();
       if(s.free)s.lift=Math.sin(p.pitch);
-      const height=s.free?p.y+1.35+Math.sin(p.pitch)*reach:Math.max(s.generated?p.y:y+1.34,p.y+1.57)+Math.max(-.6,Math.min(1.2,p.pitch*1.8));
-      s.aim[0]=mix(s.aim[0],p.x+Math.sin(yaw)*reach,follow);
-      s.aim[1]=mix(s.aim[1],height,follow);
-      s.aim[2]=mix(s.aim[2],p.z-Math.cos(yaw)*reach,follow);
-      s.yaw=yaw;
-      s.pose=ease(s.age/.40);
-      if(s.free){
-        // Once the draw leaves its source, carry the water with the hands.
-        s.carry=ease((Math.hypot(p.x-x,p.z-z)-6)/3);
-        s.aim[1]=Math.max(s.aim[1],level(s.aim[0],s.aim[2])+.15,bed(s.aim[0],s.aim[2])+.2);
-      }
-      s.field.set([x,z,.86*s.scale,s.generated?0:-.18*s.pose*(s.free?1-s.carry:1)]);
+      const ax=p.x+fx*reach,az=p.z+fz*reach;
+      const height=s.free?p.y+1.35+Math.sin(p.pitch)*reach:
+        Math.max(p.y+1.52,level(ax,az)+1.12)+Math.max(-.6,Math.min(1.2,p.pitch*1.8));
+      s.aim[0]=ax;s.aim[2]=az;
+      s.aim[1]=Math.max(mix(s.aim[1],height,follow),level(ax,az)+.15,bed(ax,az)+.2);
+      s.yaw=yaw;s.pose=ease(s.age/.35);
+      s.field.set([x,z,.86*s.scale,-.18*s.pose*(1-s.carry)]);
     }else{
       const before=s.fall;
       const frozen=s.power===3||s.power===4;
@@ -89,7 +104,7 @@ export function createBend(level,bed,impact,connected=()=>true,generate=false){
       // locomotion. The ice may persist long after the gesture ends.
       const elapsed=s.fall*(frozen?5:generate?1.05:.82);
       s.pose=ease(s.age/.40)*(1-ease((elapsed-(s.power===5?.27:.16))/.46));
-      if(s.fall<.35)s.field[3]=s.generated?0:-.18*strength*(s.free?1-s.carry:1)*(1-ease(s.fall/(frozen?.08:.35)));
+      if(s.fall<.35)s.field[3]=s.generated?0:-.18*strength*(1-s.carry)*(1-ease(s.fall/(frozen?.08:.35)));
       else {
         const [tx,ty,tz]=s.target;
         const pulse=ease((s.fall-.42)/.28)*(1-ease((s.fall-.7)/.30));
@@ -151,7 +166,7 @@ void main(){
     const frozen=particles.reduce((v,p)=>v+(p.ice||0),0)/particles.length;
     gl.uniform3fv(shader.u('uRoot'),s.source);
     gl.uniform2f(shader.u('uPhase'),s.power>=3?1:1-ease((s.fall-.78)/.22),frozen);
-    gl.uniform1f(shader.u('uGenerated'),Number(s.generated));
+    gl.uniform1f(shader.u('uGenerated'),s.carry);
     gl.bindVertexArray(mesh);
     gl.bindBuffer(gl.ARRAY_BUFFER,vbo);
     gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STREAM_DRAW);
