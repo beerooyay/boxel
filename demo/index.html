@@ -132,6 +132,15 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
       <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="M3 23C13 2 23 1 38 9 25 5 17 10 9 23Z"/><path d="M4 22C14 5 24 3 36 9m-5-4 7 5-8 2M9 24c4-6 7-9 12-12"/><path class="skill-faint" d="m3 16 5-5m12-6 5-2"/></svg>
       <span>Jump</span><kbd class="input-key" aria-hidden="true" data-pad="A">Space</kbd>
     </button>
+    <div class="power-bar">
+      <button type="button" id="freeBend" title="Hold to bend freely. Drag up or down to resize.">
+        <svg viewBox="0 0 36 24" aria-hidden="true"><path d="M18 2C15 7 10 11 10 15a8 7 0 0 0 16 0c0-4-5-8-8-13ZM3 14q13 8 30-2M6 9l-3 5 5 1"/></svg>
+        <span>Bend</span><kbd class="input-key" data-pad="LT">B</kbd>
+      </button>
+      <button type="button" data-power="0"></button>
+      <button type="button" data-power="1"></button>
+      <button type="button" data-power="2"></button>
+    </div>
     <button id="bSlide" type="button" title="Hold to surf forward" aria-pressed="false">
       <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="M4 21 15 6l9 1 5 8 12 6Z"/><path d="M4 21h35M7 17l8-10 9 1 5 8m-3 0h14"/></svg>
       <span>Slide</span><kbd class="input-key" aria-hidden="true" data-pad="B">C</kbd>
@@ -160,6 +169,13 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     <div class="settings-row" id="animalGestures" hidden><span>Gestures</span><div><button type="button" id="bTalk" title="Talk (Y)">Talk</button> <button type="button" id="bWag" title="Wag (U)">Wag</button> <button type="button" id="bTail" title="Gather Aven’s plumes (J)" aria-pressed="false" hidden>Gather tail</button></div></div>
     <span id="animalStatus" role="status"></span>
   </fieldset>
+  <fieldset id="powers"><legend>Elemental powers</legend>
+    <div class="free-guide">Free bend · Hold B or LT and look to steer. Resize with the wheel, + / − or D-pad ↑ / ↓. Adjust reach with [ / ] or D-pad ← / →. Release to send.</div>
+    <div class="sockets" role="group" aria-label="Select a slot"></div>
+    <output>Select a slot, then choose a power. Equipped powers swap slots.</output>
+    <div class="branch"><b>Water</b></div>
+    <div class="branch"><b>Ice</b></div>
+  </fieldset>
   <fieldset><legend>Explore</legend><div class="settings-row destination-row"><label for="fieldDestination">Guide to</label><select id="fieldDestination"><option value="">Valley survey</option></select></div></fieldset>
   <fieldset class="weather-settings"><legend>Sky &amp; weather</legend>
     <button id="bNight" type="button" aria-pressed="false">Night</button>
@@ -179,9 +195,9 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     <button id="capture-gallery" type="button" title="Open clip gallery (G)">Gallery</button>
   </fieldset>
   <details class="controls"><summary>Controls</summary>
-    <p class="desktop-guide">WASD to walk · Shift to run · Space to jump · hold to charge with Aven<br>Hold C to surf forward · A/D to steer<br>Drag or two-finger scroll to look<br>Right-click for free look · Esc to release · Q for menu</p>
-    <p class="touch-guide">Push the left stick farther to run. Hold Slide to surf forward and steer with the left stick. Drag the right side to look.</p>
-    <p class="controller-guide">Left stick to move · Right stick to look · RT to run<br>A to jump · hold A to charge with Aven · Hold B to slide · Y for camera<br>Menu to open · D-pad to browse · B to return</p>
+    <p class="desktop-guide">WASD to walk · Shift to run · Space to jump · hold to charge with Aven<br>Hold E, F or Z · Look to guide · Release to cast<br>Hold C to surf forward · A/D to steer<br>Drag or two-finger scroll to look<br>Right-click for free look · Esc to release · Q for menu</p>
+    <p class="touch-guide">Push the left stick farther to run. Hold Bend and drag vertically for size or horizontally for reach. Hold a power to draw or generate water. Look to guide it and release to send it back. Hold Slide to surf forward and steer with the left stick. Drag the right side to look.</p>
+    <p class="controller-guide">Left stick to move · Right stick to look · RT to run<br>A to jump · hold A to charge with Aven · LT to bend freely · D-pad ↑ / ↓ to resize · Hold LB, RB or both for powers · Hold B to slide · Y for camera<br>Menu to open · D-pad to browse · B to return</p>
     <p>Move into deep water to swim. Keep moving up a steep slope to scramble.</p>
   </details>
 </dialog>
@@ -218,9 +234,9 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
       </div>
       <details class="controls"><summary>Controls</summary>
         <div class="keys" id="keys">
-          <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump · Hold C to slide</span>
+          <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump · Hold B to bend freely · Scroll to resize · Hold E, F or Z for powers · Hold C to slide</span>
           <b>Mouse / pad</b><span>Drag or two-finger scroll to look</span>
-          <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump · hold A to charge with Aven · Hold B to slide</span>
+          <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump · hold A to charge with Aven · LT to bend freely · D-pad ↑ / ↓ to resize · Hold LB, RB or both for powers · Hold B to slide</span>
         </div>
       </details>
       <div class="status" role="status" id="status">Downloading the game…</div>
@@ -233,6 +249,9 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
 <script data-src="game.js">
 (function () {
   var url = document.currentScript.dataset.src;
+  // Pages stamps the entire module graph. Refresh the local entry too
+  // when its contract with the spray renderer changes.
+  if (url === 'game.js') url += '?bursts=1';
   var retry = document.getElementById('bootRetry');
   var light = new URL(location.href);
   light.searchParams.set('light', '1');

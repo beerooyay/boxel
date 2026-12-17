@@ -108,6 +108,10 @@ export function createPawTracks(gl, program, heightAt) {
       // Millimetres of compressed soil. Recover the relief slope in world
       // coordinates so the lit inner wall follows the sun as the camera turns.
       float h=vPress*(vToes<-.5?(-.053*bowl+.014*lip):(-.0045*bowl+.0008*lip));
+      if(vToes>5.5){
+        float tread=smoothstep(.15,.78,cos(38.*p.y+4.*abs(p.x)));
+        h=vPress*(.003*lip-(.011+.005*tread)*bowl);
+      }
       vec2 dx=dFdx(vXZ),dy=dFdy(vXZ);
       float det=dx.x*dy.y-dx.y*dy.x;
       vec2 slope=vec2(0.);
@@ -117,6 +121,7 @@ export function createPawTracks(gl, program, heightAt) {
       float relief=clamp(light,-.32,.30)*.80*(1.-smoothstep(.30,.9,fwidth(d)));
       if(bowl+lip<.006) discard;
       float tint=vToes<-.5 ? .047*vPress*bowl-.039*vPress*lip-.66*relief : .13*vPress*bowl-relief;
+      if(vToes>5.5)tint+=vPress*(.13*bowl-.095*lip);
       o=vec4(vec3(max(-tint,0.)),max(tint,0.));
     }`;
   const shader = program(vertex,fragment);
@@ -154,4 +159,29 @@ export function createPawTracks(gl, program, heightAt) {
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.BLEND); gl.depthMask(true);
   }
   return {add,draw,reset(){next=size=0;},state(){return {count:size,last:recent[(next+capacity-1)%capacity]};}};
+}
+
+// Accumulate actual sole rotation, including a pivot on a planted heel.
+// Reset on lift so the swing never draws a line to the next contact.
+export function bootPivots(stamp){
+  const last=[null,null];
+  function reset(){last.fill(null);}
+  function update(shadow,bed,level){
+    if(!shadow?.heading){reset();return;}
+    for(let k=0;k<2;k++){
+      const i=k*4,x=shadow.paws[i],z=shadow.paws[i+1],yaw=shadow.heading[k];
+      const y=bed(x,z),bank=y-level(x,z);
+      if(bank<-.045 || bank>.53 || Math.abs(shadow.paws[i+2]-y)>.045){
+        last[k]=null;continue;
+      }
+      const prev=last[k];
+      if(prev && Math.hypot(x-prev.x,z-prev.z)<.22){
+        const angle=Math.atan2(Math.sin(yaw-prev.yaw),Math.cos(yaw-prev.yaw));
+        if(Math.abs(angle)<.26)continue;
+        stamp(x,z,yaw,bank);
+      }
+      last[k]={x,z,yaw};
+    }
+  }
+  return {reset,update};
 }

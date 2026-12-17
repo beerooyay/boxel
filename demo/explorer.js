@@ -1,3 +1,4 @@
+import {castPose} from './explorer-cast.js';
 import { motionClips, inertialChannels } from './explorer-motion.js';
 import { proceduralSkin } from './animal-rig.js';
 import { explorerMesh } from './explorer-mesh.js';
@@ -96,7 +97,8 @@ export function explorerMotion(){
     if(swimming || swim>.01)paddle=(paddle+dt*(.34+.31*clamp(speed/1.45)))%1;
     const beat=paddle*tau, roll=sin(beat-2.72), breath=smooth((cos(beat-4.36)+.32)/1.32);
     look=ease(look,steering,23);
-    const blend=smooth((speed-1.68)/1.21)+smooth((speed-2.89)/1.56);
+    const gaitSpeed=speed/1.08;
+    const blend=smooth((gaitSpeed-1.68)/1.21)+smooth((gaitSpeed-2.89)/1.56);
     paceBlend=ease(paceBlend,blend,16);
     run=paceBlend*.5;
     const drive=smooth(Math.abs(travel)/(dt*.85));
@@ -123,7 +125,15 @@ export function explorerMotion(){
     const stanceY=mix(.907,.866,run)+pose[0]*(1.25-.46*run)-.012*jog;
     const hipY=mix(.893,stanceY,ground)-.26*surf-(.19-.079*ground*run)*load
       +.022*surf*sin(time*5)+.003*sin(time*2.7);
+    const water=world?.bend;
+    const draw=(water?.pose||0)*(1-.73*swim)*(1-.55*air);
+    const cast=draw>0?castPose(water,yaw):null;
+    const base=draw*(1-moving)*(1-surf)*(1-air)*(1-swim)*(1-load);
+    const torsoWeight=draw*(1-.66*surf)*(1-.37*moving);
     const hip=[1.6*ground*pose[1]-.066*bank,mix(hipY,.905+.012*sin(2*beat-.78),swim),-.065*(load+surf)];
+    if(cast){
+      hip[0]+=cast.x*base;hip[1]-=cast.drop*base;hip[2]+=cast.z*base;
+    }
     const pitch=.045+body*(pose[5]+.14-.07*run)+.26*load+.27*surf+.012*accel+.12*grade;
     for(let k=0;k<2;k++){
       const sign=k?-1:1,foot=feet[k],phase=(cycle+.5*k)%1;
@@ -186,11 +196,18 @@ export function explorerMotion(){
         follow(channel+1,mix(mix(z,jumpZ,airborne),-.76,swim),dt,launch||landing)];
       foot.yaw=mix(0,.88-.22*sign,surf)+turn*.48;
       foot.pitch=follow(channel+2,mix(bootPitch,jumpPitch,airborne)+1.13*swim,dt,launch||landing);
+      if(cast && sign===cast.lead){
+        const step=cast.plant*(1-moving)*(1-surf)*(1-air)*(1-swim)*(1-load);
+        foot.target[0]+=sign*cast.out*step;
+        foot.target[1]+=.064*4*step*(1-step);
+        foot.target[2]+=cast.stride*step;
+        foot.yaw-=sign*cast.toe*step;
+      }
       if(flying||swimming||sliding)foot.height=foot.slope=0;
     }
     const split=Math.tanh(1.46*(feet[0].target[2]-feet[1].target[2]))*1.21;
     const driveTwist=-split*ground*(1-surf)*(1-swim);
-    const hipTurn=.87*surf+.31*turn+.76*body*pose[2]-.16*driveTwist;
+    const hipTurn=.87*surf+.31*turn+.76*body*pose[2]-.18*driveTwist+base*(cast?.hips??0);
     // Limit extension against the final rotated hip sockets.
     for(let k=0;k<2;k++){
       if(!feet[k].support && !feet[k].approach)continue;
@@ -200,26 +217,26 @@ export function explorerMotion(){
       const weight=feet[k].support ? 1 : feet[k].approach;
       hip[1]=Math.min(hip[1],mix(hip[1],limit,weight));
     }
-    ribTurn=ease(ribTurn,driveTwist,23);
-    const shoulderTurn=.85*body*pose[3]+.089*driveTwist+.06*ribTurn;
+    ribTurn=ease(ribTurn,driveTwist,13);
+    const shoulderTurn=.85*body*pose[3]+.084*driveTwist+.103*ribTurn+torsoWeight*(cast?.chest??0);
     const chestYaw=shoulderTurn+.46*surf+.78*turn+.135*swim*roll;
-    const lean=mix(pitch,1.135-.093*breath+.032*sin(2*beat),swim);
-    const tilt=bank*.18+.32*swim*roll-.62*body*pose[6];
+    const lean=mix(pitch,1.135-.093*breath+.032*sin(2*beat),swim)+torsoWeight*(cast?.pitch??0);
+    const tilt=bank*.18+.32*swim*roll-.72*body*pose[6]+.032*(driveTwist-ribTurn)+torsoWeight*(cast?.roll??0);
     const weightShift=.82*body*pose[4];
     torso(m[0],hip,hipTurn,.08+swim);
     // Jacket bind coordinates share the pelvis origin. Fade the extra
     // twist out for the existing swim, flight and surf poses.
-    const spine=ground*(1-surf)*(1-swim);
+    const spine=Math.max(ground*(1-surf)*(1-swim),base);
     torso(m[15],hip,mix(chestYaw,hipTurn,spine),lean,tilt-weightShift);
-    torso(m[16],hip,mix(chestYaw,turn*.54-.06*ribTurn,spine),lean,tilt);
+    torso(m[16],hip,mix(chestYaw,turn*.54-.06*ribTurn+base*mix(cast?.hips??0,cast?.chest??0,.55),spine),lean,tilt);
     torso(m[1],hip,chestYaw,lean,tilt+weightShift);
     // Roll onto the recovering side to breathe, then look into the
     // water as the leading hand extends. The neck trails chest roll.
     const scan=.058*sin(1.47*time)*(.85-.5*moving);
-    const gaze=1.46*look+.04*driveTwist+.11*surf+scan;
+    const gaze=1.46*look+.04*driveTwist+.11*surf+scan+draw*(cast?.gaze??0);
     socket(m[17],m[1],0,.461,mix(chestYaw,gaze,.44),lean+body*pose[7]*.32,tilt*.64);
     torso(m[2],at(m[17],0,.514),gaze+swim*(-.48*breath+.07*roll),
-      mix(.026*sin(time*2.6)+pitch*.27+body*pose[7]*.33,.30-.33*breath+.054*sin(2*beat-.47),swim),
+      mix(.026*sin(time*2.6)+pitch*.27+body*pose[7]*.33,.30-.33*breath+.054*sin(2*beat-.47),swim)+draw*(cast?.nod??0),
       bank*.06+swim*(.13*sin(beat-2.95)+.12*breath));
     for(let k=0;k<2;k++){
       const sign=k?-1:1,j=3+6*k,foot=feet[k];
@@ -264,12 +281,20 @@ export function explorerMotion(){
           fore[i]=mix(fore[i],guide[i+3],swim);
         }
       }
+      if(cast){
+        const guide=cast.arms[k];
+        for(let i=0;i<3;i++){
+          const trackAim=i===0?cast.aim*.53:0;
+          upper[i]=mix(upper[i],guide[i]-trackAim,draw);
+          fore[i]=mix(fore[i],guide[i+3]-trackAim,draw);
+        }
+      }
       const arm=unit(upper),lower=unit(fore);
       const elbow=shoulder.map((v,i)=>v+.301*arm[i]);
       const wrist=elbow.map((v,i)=>v+.255*lower[i]);
       segment(m[j+3],shoulder,elbow,0,1+.055*sin(elbowFlex));
       segment(m[j+4],elbow,wrist,0,1);
-      const hand=unit([lower[0],lower[1],mix(lower[2],pose[track+11],weight*.31)]);
+      const hand=unit([lower[0],lower[1],mix(lower[2],pose[track+11],weight*.31*(1-draw))]);
       frame(m[j+5],wrist,hand,[1,0,0]);
     }
   }
@@ -279,12 +304,15 @@ export function explorerMotion(){
     const ankle=leg(m,j,foot.hip,p,foot.yaw,foot.yaw-foot.pole);
     torso(m[j+2],ankle,foot.yaw,foot.pitch+(foot.slope||0));
   }
-  const shadow={paws:new Float32Array(16),length:.46,width:.29};
+  const shadow={heading:new Float32Array(2),paws:new Float32Array(16),length:.46,width:.29};
   function sampleGroundShadow(x,y,z,b){
     shadow.x=x;shadow.z=z;
     for(let k=0;k<2;k++){
       const p=at(m[5+6*k],0,-.091,.05);
       const j=k*4;
+      const boot=m[5+6*k];
+      shadow.heading[k]=Math.atan2(b[0]*boot[8]+b[3]*boot[9]+b[6]*boot[10],
+                                  -b[2]*boot[8]-b[5]*boot[9]-b[8]*boot[10]);
       shadow.paws[j]=x+b[0]*p[0]+b[3]*p[1]+b[6]*p[2];
       shadow.paws[j+1]=z+b[2]*p[0]+b[5]*p[1]+b[8]*p[2];
       shadow.paws[j+2]=y+b[1]*p[0]+b[4]*p[1]+b[7]*p[2];
@@ -361,8 +389,9 @@ export function loadExplorer(gl,shader,species,seed){
     return surfaces;
   }
   return {shader,species,seed,eyeHeight:1.54,shoulderHeight:1.31,contactScale,
-    silhouette:{front:.62,rear:.58,width:.46},walkSpeed:1.68,runSpeed:4.45,
+    silhouette:{front:.62,rear:.58,width:.46},walkSpeed:1.68*1.08,runSpeed:4.45*1.08,
     draft:1.09,swimPitch:0,waterline:{centre:0,halfWidth:.20,halfLength:.38,draft:.48},
+    hands:()=>[8,14].map(j=>at(motion.m[j],0,.095,0)),
     advance:motion.advance,sampleGroundShadow:motion.sampleGroundShadow,fitTerrain:motion.fitTerrain,
     get gait(){return motion.gait;},get clip(){return motion.gait;},
     contactSurfaces,waterContacts(origin,basis,height,sx,sz,bounds){

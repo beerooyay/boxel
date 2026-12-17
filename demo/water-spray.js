@@ -22,6 +22,23 @@ export function sprayPool(random,capacity=512){
         dz*speed,mist?-.14-.16*random():.008+.033*random());
     }
   }
+  // One packet per sampled impact. A size above one encodes a tumbling
+  // chip in the same bounded buffer as droplets and suspended vapour.
+  function burst(t,x,y,z,kind,power,yaw=0,sizeFactor=1){
+    const ice=kind!=='splash', freeze=kind==='freeze';
+    const count=freeze?8:kind==='hail'?10:ice?23:18;
+    const base=random()*6.283;
+    for(let i=0;i<count;i++){
+      const a=base+i*2.4+.39*random(),mist=random()<(ice?.28:.15);
+      const speed=(.65+random()*(ice?2.55:3.4))*Math.sqrt(sizeFactor);
+      const up=freeze?.55+1.25*random():((ice?.7:2.25)+random()*(power===2?4.5:3.45))*Math.sqrt(sizeFactor);
+      const side=Math.sin(a)*speed*(power===1?1.7:1);
+      const forward=Math.cos(a)*speed+(ice?0:1.22);
+      const size=mist?-(.32+random()*(ice?.51:.19)):ice?1.04+.18*random()**2:.012+.056*random()**2;
+      launch(t,x,y+.04,z,side*Math.cos(yaw)+forward*Math.sin(yaw),up,
+        side*Math.sin(yaw)-forward*Math.cos(yaw),freeze&&!mist?1+(size-1)*.46:size*Math.sqrt(sizeFactor));
+    }
+  }
   function bow(t,dt,x,y,z,fx,fz,width,speed,load,surfing){
     const intensity=Math.min(1,Math.max(0,(speed-.5)/4.6))*Math.min(1,load);
     remainder+=dt*intensity*(surfing?790:360);
@@ -39,7 +56,7 @@ export function sprayPool(random,capacity=512){
     }
   }
   function reset(){next=count=remainder=0;until=-Infinity;}
-  return {data,impact,bow,reset,active:t=>t<until?count:0};
+  return {data,impact,burst,bow,reset,active:t=>t<until?count:0};
 }
 
 export function createWaterSpray(gl,program,header,vao,random){
@@ -48,7 +65,7 @@ export function createWaterSpray(gl,program,header,vao,random){
     layout(location=0) in vec4 aBirth;
     layout(location=1) in vec4 aFlight;
     uniform float uPixels;
-    out vec2 vSpray;
+    out vec2 vSpray;out float vSpin;
     void main(){
       float age=uTime-aBirth.w;
       bool mist=aFlight.w<0.;
@@ -64,12 +81,14 @@ export function createWaterSpray(gl,program,header,vao,random){
         p.xz+=WIND_DIR*age*age*uWind*.43;
       }
       vec4 clip=project(p);
-      float size=abs(aFlight.w)*uPixels/max(.1,clip.w)*(mist?.68+u:1.);
+      bool chip=aFlight.w>1.;
+      vSpin=chip?10.+mod(aFlight.x*3.+age*8.*aFlight.z,6.283):0.;
+      float size=(chip?aFlight.w-1.:abs(aFlight.w))*uPixels/max(.1,clip.w)*(mist?.68+u:1.);
       gl_Position=age>=life||age<0.?vec4(2.,2.,2.,1.):clip;
       gl_PointSize=clamp(size,1.,96.);
       vSpray=vec2((1.-smoothstep(.27,1.,u))*min(1.,size*size),mist?1.:0.);
     }`,`
-    in vec2 vSpray;out vec4 o;
+    in vec2 vSpray;in float vSpin;out vec4 o;
     void main(){
       vec2 q=2.*gl_PointCoord-1.;
       float r=dot(q,q);
@@ -77,7 +96,16 @@ export function createWaterSpray(gl,program,header,vao,random){
       float veil=exp(-4.7*r)*(1.-smoothstep(.6,1.,r));
       float opacity=mix(.57*bead,.048*veil,vSpray.y)*vSpray.x;
       vec3 light=ambient(vec3(0.,1.,0.))*4.2+uSunCol*mix(.25,.09,uStorm);
-      o=vec4(tonemap(light*vec3(.72,.95,1.16)),opacity);
+      if(vSpin>0.){
+        float c=cos(vSpin),s=sin(vSpin);
+        vec2 facet=mat2(c,s,-s,c)*q;
+        if(abs(facet.x)*2.+abs(facet.y+.22*facet.x)>.94)discard;
+        float glint=facet.x>.1*facet.y?.92:.25+.18*s;
+        o=vec4(tonemap(light*vec3(.58,.87,1.18)*glint),.92*vSpray.x);
+      }else{
+        if(vSpray.y>0.)opacity*=.53+.94*vnoise(q*4.);
+        o=vec4(tonemap(light*vec3(.72,.95,1.16)),opacity);
+      }
     }`);
   const buffer=gl.createBuffer();
   const particles=vao([0,1].map(loc=>({loc,size:4,offset:16*loc,stride:32,buffer})));

@@ -1,3 +1,4 @@
+import { bumperInput } from './powers.js';
 // Standard Gamepad mapping. Apply a radial dead zone so diagonal input retains its direction.
 function axisPair(x = 0, y = 0) {
   const length = Math.hypot(x, y);
@@ -7,13 +8,15 @@ function axisPair(x = 0, y = 0) {
 }
 
 export function foxController() {
-  const input = { x: 0, forward: 0, run: false, slide: false, jump: false };
+  const bumpers=bumperInput();
+  const input = { x: 0, forward: 0, run: false, slide: false, bendSize: 0, bendReach: 0, power: 0, jump: false };
   let previous = [], active = -1, unavailable = false;
   function poll(dt, { started, menu, gallery, toggleMenu, look, jump, toggleCamera }) {
     input.x = input.forward = 0;
     input.run = false;
+    input.power=input.bendSize=input.bendReach=0;
     input.slide = input.jump = false;
-    if (unavailable || document.hidden || !document.hasFocus()) return;
+    if (unavailable || document.hidden || !document.hasFocus()) { bumpers.reset();return; }
     let devices;
     try { devices = navigator.getGamepads?.(); }
     catch { unavailable = true; return; } // Embedded players may restrict gamepad access.
@@ -21,6 +24,7 @@ export function foxController() {
     const pad = pads.find(p => p.buttons.some(b => b.pressed) || p.axes.some(a => Math.abs(a) > 0.2))
       || pads.find(p => p.index === active);
     if (!pad) {
+      bumpers.reset();
       if (active !== -1) {
         document.body.classList.remove('using-controller');
         previous = [];
@@ -29,6 +33,7 @@ export function foxController() {
       return;
     }
     if (pad.index !== active) {
+      bumpers.reset();
       previous = [];
       document.body.classList.add('using-controller');
     }
@@ -36,6 +41,7 @@ export function foxController() {
     const buttons = pad.buttons.map(b => b.pressed);
     const hit = i => buttons[i] && !previous[i];
     try {
+      if(!started || gallery.open || menu.open || hit(9))bumpers.reset();
       if (!started) {
         if (hit(0) || hit(9)) document.getElementById('go').click();
       } else if (gallery.open || menu.open) {
@@ -57,12 +63,17 @@ export function foxController() {
       else {
         const [x, y] = axisPair(...pad.axes.slice(0, 2));
         const [rx, ry] = axisPair(...pad.axes.slice(2, 4));
-        input.x = x; input.forward = -y; input.run = buttons[7]; input.slide = buttons[1]; input.jump = buttons[0];
+        input.x = x; input.forward = -y; input.run = buttons[7]; input.slide = buttons[1]; input.power = buttons[6]?4:bumpers.poll(buttons[4],buttons[5],dt);
+        if(buttons[6]){
+          bumpers.reset();
+          input.bendReach=Number(!!buttons[15])-Number(!!buttons[14]);
+          input.bendSize=Number(!!buttons[12])-Number(!!buttons[13]);
+        } input.jump = buttons[0];
         look(rx * Math.abs(rx) * 2.8, ry * Math.abs(ry) * 1.9, dt);
         if (hit(0)) jump();
         if (hit(3)) toggleCamera();
       }
     } finally { previous = buttons; }
   }
-  return { input, poll };
+  return { input, poll, resetPowers:bumpers.reset };
 }
