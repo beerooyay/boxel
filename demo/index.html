@@ -300,6 +300,29 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
   // Pages stamps the entire module graph. Refresh the local entry too
   // when its contract with the spray renderer changes.
   if (url === 'game.js') url += '?bursts=1';
+  // Opt-in, local only. A killed renderer may not get a final error event.
+  if (new URLSearchParams(location.search).has('cameraCheck')) {
+    const key = 'tarn.cameraCheck';
+    const report = document.createElement('div');
+    report.className = 'status';
+    document.getElementById('status').after(report);
+    let last, stopped=false;
+    try {
+      const previous = localStorage.getItem(key);
+      report.textContent = previous ? 'Last camera check · ' + previous : 'Camera check enabled';
+    } catch { report.textContent = 'Camera check · storage unavailable'; }
+    window.cameraCheck = (step,stop=false) => {
+      if (stopped || step===last) return;
+      stopped=stop;
+      last=step;
+      try { localStorage.setItem(key,step); } catch {}
+    };
+    document.getElementById('gl').addEventListener('webglcontextlost',()=>window.cameraCheck('Graphics context lost',true));
+    window.addEventListener('error',event=>{
+      if (event.message) window.cameraCheck('Script error · '+event.message.slice(0,120),true);
+    });
+    window.addEventListener('unhandledrejection',event=>window.cameraCheck('Promise error · '+String(event.reason).slice(0,120),true));
+  }
   var retry = document.getElementById('bootRetry');
   var light = new URL(location.href);
   light.searchParams.set('light', '1');

@@ -224,6 +224,50 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
   const tuft = { neighbour: 4, distance: 0 }, upperStand = {y:0,blade:0};
   const binCounts = new Uint16Array(binsPerTile*binsPerTile), binIds=new Uint8Array(maxSide*maxSide);
   const far=touch ? 72 : 84;
+  // Pack distant prefixes into shared pages instead of thousands of tiny
+  // driver objects. Only the byte offset changes between draws on a page.
+  const mobile = touch && !plot;
+  let pageWords = mobile ? new Uint16Array(512*1024) : null;
+  let page, cursor=0;
+  function flushPage() {
+    if(!cursor) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER,page.rootBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER,pageWords.subarray(0,cursor),gl.STATIC_DRAW);
+    cursor=0;
+  }
+  function rootLayout(rootBuffer, instanced) {
+    const vao=gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER,rootBuffer);
+    gl.enableVertexAttribArray(rootLoc);
+    gl.vertexAttribPointer(rootLoc,4,gl.UNSIGNED_SHORT,true,0,0);
+    gl.bindBuffer(gl.ARRAY_BUFFER,detailBuffer);
+    gl.enableVertexAttribArray(detailLoc);
+    gl.vertexAttribPointer(detailLoc,4,gl.UNSIGNED_BYTE,true,0,0);
+    if(instanced){
+      gl.vertexAttribDivisor(rootLoc,1);
+      gl.vertexAttribDivisor(detailLoc,1);
+      if(strips) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,strips.buffer);
+    }
+    return vao;
+  }
+  function makeSlot() {
+    const rootBuffer=gl.createBuffer();
+    const slot={rootBuffer,vao:rootLayout(rootBuffer,true)};
+    if(mobile){
+      gl.bindBuffer(gl.ARRAY_BUFFER,rootBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER,scratch.byteLength,gl.DYNAMIC_DRAW);
+    }
+    if(contact){
+      slot.siteVao=rootLayout(rootBuffer,false);
+      slot.index=gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,slot.index);
+      if(mobile) gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,binIds.length*2,gl.DYNAMIC_DRAW);
+    }
+    return slot;
+  }
+  const capacity=128;
+  const pool=mobile ? Array.from({length:capacity},makeSlot) : null;
   let count = 0;
   for (let z0 = -half; z0 < half; z0 += tileSize) for (let x0 = -half; x0 < half; x0 += tileSize) {
     if (plot && (x0 >= plot.x+plot.half || x0+tileSize <= plot.x-plot.half ||
@@ -246,6 +290,8 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
     if (!plot && tile.count) tiles.push(tile);
   }
 
+  flushPage();
+  pageWords=null;
   // Preserve the exact shuffled prefix needed beyond 36 m, even at full
   // density. The same tile seed regenerates the rest on approach, so a
   // promotion never moves a blade or changes its contact address.
@@ -301,23 +347,33 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
       tile.prefix=Math.ceil(tile.count*meadowFraction(36,1,far));
       used=4*tile.prefix;
     }
-    const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-    const rootBuffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, rootBuffer); gl.bufferData(gl.ARRAY_BUFFER, scratch.subarray(0, used), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(rootLoc); gl.vertexAttribDivisor(rootLoc, 1);
-    gl.vertexAttribPointer(rootLoc, 4, gl.UNSIGNED_SHORT, true, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, detailBuffer); gl.enableVertexAttribArray(detailLoc); gl.vertexAttribDivisor(detailLoc, 1);
-    gl.vertexAttribPointer(detailLoc, 4, gl.UNSIGNED_BYTE, true, 0, 0);
-    if (strips) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,strips.buffer);
-    if (full) tile.full={vao,rootBuffer};
+    if (!full) {
+      Object.assign(tile,{y0:y0-.1,y1:y1+2.2,pad:2.2});
+      if(mobile) {
+        if(cursor+used>pageWords.length) flushPage();
+        if(!cursor) {
+          const rootBuffer=gl.createBuffer();
+          page={rootBuffer,vao:rootLayout(rootBuffer,true)};
+        }
+        tile.page=page;
+        tile.offset=cursor*2;
+        pageWords.set(scratch.subarray(0,used),cursor);
+        cursor+=used;
+      } else {
+        const buffer=gl.createBuffer();
+        tile.vao=rootLayout(buffer,true);
+        gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+        gl.bufferData(gl.ARRAY_BUFFER,scratch.subarray(0,used),gl.STATIC_DRAW);
+      }
+      return;
+    }
+    tile.full=mobile ? pool.pop() : makeSlot();
+    const {vao,rootBuffer,siteVao,index}=tile.full;
+    gl.bindBuffer(gl.ARRAY_BUFFER,rootBuffer);
+    if(mobile) gl.bufferSubData(gl.ARRAY_BUFFER,0,scratch,0,used);
+    else gl.bufferData(gl.ARRAY_BUFFER,scratch.subarray(0,used),gl.STATIC_DRAW);
     if (solve) {
-      // An index per real root is the only additional world-sized storage.
-      // The physics pass visits contiguous runs in occupied two-metre bins.
-      const siteVao=gl.createVertexArray();
-      gl.bindVertexArray(siteVao); gl.bindBuffer(gl.ARRAY_BUFFER,rootBuffer);
-      gl.enableVertexAttribArray(rootLoc); gl.vertexAttribPointer(rootLoc,4,gl.UNSIGNED_SHORT,true,0,0);
-      gl.bindBuffer(gl.ARRAY_BUFFER,detailBuffer);
-      gl.enableVertexAttribArray(detailLoc); gl.vertexAttribPointer(detailLoc,4,gl.UNSIGNED_BYTE,true,0,0);
+      gl.bindVertexArray(siteVao);
       const next=new Uint16Array(binCounts.length);
       let base=0;
       for(let bin=0;bin<next.length;bin++) {
@@ -331,10 +387,9 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
       }
       const sorted=new Uint16Array(used/4);
       for(let i=0;i<sorted.length;i++) sorted[next[binIds[i]]++]=i;
-      tile.full.siteVao=siteVao;
-      tile.full.index=gl.createBuffer();
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,tile.full.index);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,sorted,gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index);
+      if(mobile) gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER,0,sorted);
+      else gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,sorted,gl.STATIC_DRAW);
       if (plot) {
         for(let bin=0;bin<next.length;bin++) {
           if(!binCounts[bin]) continue;
@@ -345,7 +400,6 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
         gl.deleteVertexArray(vao);
       }
     }
-    if (!full) Object.assign(tile,{vao,y0:y0-.1,y1:y1+2.2,pad:2.2});
   }
 
   // A 36 m disk intersects fewer than 96 eight-metre tiles. Leave
@@ -355,15 +409,20 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
       resident.add(tile);
       return;
     }
-    if (resident.size>=128) {
+    if (resident.size>=capacity) {
       const old=resident.values().next().value;
       resident.delete(old);
       const {vao,rootBuffer,siteVao,index}=old.full;
-      gl.deleteVertexArray(vao);
-      gl.deleteBuffer(rootBuffer);
+      if(mobile) pool.push(old.full);
+      else {
+        gl.deleteVertexArray(vao);
+        gl.deleteBuffer(rootBuffer);
+        if(siteVao) {
+          gl.deleteVertexArray(siteVao);
+          gl.deleteBuffer(index);
+        }
+      }
       if (siteVao) {
-        gl.deleteVertexArray(siteVao);
-        gl.deleteBuffer(index);
         for(let z=old.z0;z<old.z0+tileSize;z+=binSize)
           for(let x=old.x0;x<old.x0+tileSize;x+=binSize)
             contactBins.delete((x+4096*z)/binSize);
@@ -439,7 +498,11 @@ export function bakeMeadow({ gl, shader, half, density, heightRange, heightAt, h
         if(fields!==lastFields){ gl.uniform1i(signals,fields); lastFields=fields; }
         const n=plot ? 0 : Math.ceil(tile.count * meadowFraction(d,densityScale,far));
         if(!plot && n>tile.prefix) ensureFull(tile);
-        gl.bindVertexArray(tile.full?.vao ?? tile.vao);
+        if (!tile.full && tile.page) {
+          gl.bindVertexArray(tile.page.vao);
+          gl.bindBuffer(gl.ARRAY_BUFFER,tile.page.rootBuffer);
+          gl.vertexAttribPointer(rootLoc,4,gl.UNSIGNED_SHORT,true,0,tile.offset);
+        } else gl.bindVertexArray(tile.full?.vao ?? tile.vao);
         if (contact) gl.uniform4fv(shader.u('uRootGrid'),tile.grid);
         if (plot) {
           const rows = d<2.4 ? 5 : d<6 ? 3 : 2;

@@ -4890,7 +4890,11 @@ function uploadSpecimens(items) {
   return {vao:geometry,batches:mesh.batches,count:mesh.indices.length};
 }
 const specimens=activities && uploadSpecimens(activities.items);
-let stick = { x: 0, y: 0, id: null }, lookId = null, lookLast = null;
+let stick = { x: 0, y: 0, id: null }, lookLast = null;
+// A pointer capture can end independently of a finger still on the screen.
+// Mouse handlers must never clear the position of an active camera touch.
+const cameraTouch = { id:null, x:0, y:0 };
+let checkSwipe=false, checkCameraFrame=false;
 
 function camBasis(yaw, pitch) {
   const f = [Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), -Math.cos(pitch) * Math.cos(yaw)];
@@ -5942,7 +5946,13 @@ function frame(now) {
   wind.update(dt, storm);
   const weatherSun = day === 'still' ? starDirection[1] : starAt(dayAngle)[1];
   clouds.advance(skyDt, sm(0, 0.41, weatherSun), storm, simT + weatherLead, terrainState.moisture.sheet);
+  if (checkCameraFrame) window.cameraCheck('Rendering camera turn');
   render(simT, undefined, texGlow, dt);
+  if (checkCameraFrame) {
+    checkCameraFrame=false;
+    window.cameraCheck('Turn submitted to GPU');
+    requestAnimationFrame(()=>window.cameraCheck('Next frame reached'));
+  }
   capture?.frame(now);
   if (!started) return;
   if (!GRASS_LAB && !TEST && !menu.open && !gallery.open) {
@@ -6009,7 +6019,7 @@ function resetMovement() {
   jumpBuffer=pushTime=0; fox?.jump?.reset();
   document.getElementById('bSlide').setAttribute('aria-pressed','false');
   stick = { x: 0, y: 0, id: null };
-  lookId = lookLast = null;
+  cameraTouch.id = lookLast = null;
   document.getElementById('knob').style.transform = '';
 }
 function toggleMenu() {
@@ -6124,18 +6134,35 @@ function bindInput() {
     for (const t of e.changedTouches) {
       const sr = stickEl.getBoundingClientRect();
       if (stick.id === null && t.clientX < innerWidth * 0.45 && t.clientY > innerHeight * 0.35) { stick.id = t.identifier; stick.cx = sr.left + sr.width / 2; stick.cy = sr.top + sr.height / 2; moveStick(t); }
-      else if (lookId === null) { lookId = t.identifier; lookLast = [t.clientX, t.clientY]; }
+      else if (cameraTouch.id === null) {
+        cameraTouch.id=t.identifier;
+        if (window.cameraCheck) {
+          window.cameraCheck('Camera touch began');
+          checkSwipe=true;
+        }
+        cameraTouch.x=t.clientX;
+        cameraTouch.y=t.clientY;
+      }
     }
     e.preventDefault();
   }, { passive: false });
   canvas.addEventListener('touchmove', (e) => {
     for (const t of e.changedTouches) {
       if (t.identifier === stick.id) moveStick(t);
-      else if (t.identifier === lookId) { look(t.clientX - lookLast[0], t.clientY - lookLast[1], 0.006); lookLast = [t.clientX, t.clientY]; }
+      else if (t.identifier === cameraTouch.id) {
+        if (checkSwipe) {
+          window.cameraCheck('First camera movement');
+          checkSwipe=false;
+          checkCameraFrame=true;
+        }
+        look(t.clientX-cameraTouch.x,t.clientY-cameraTouch.y,.006);
+        cameraTouch.x=t.clientX;
+        cameraTouch.y=t.clientY;
+      }
     }
     e.preventDefault();
   }, { passive: false });
-  const end = (e) => { for (const t of e.changedTouches) { if (t.identifier === stick.id) { stick = { x: 0, y: 0, id: null }; knob.style.transform = ''; } if (t.identifier === lookId) lookId = null; } };
+  const end = (e) => { for (const t of e.changedTouches) { if (t.identifier === stick.id) { stick = { x: 0, y: 0, id: null }; knob.style.transform = ''; } if (t.identifier === cameraTouch.id) cameraTouch.id = null; } };
   canvas.addEventListener('touchend', end); canvas.addEventListener('touchcancel', end);
   function moveStick(t) {
     let dx = (t.clientX - stick.cx) / 50, dy = (t.clientY - stick.cy) / 50; const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
