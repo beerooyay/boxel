@@ -199,3 +199,43 @@ test('Sojourn plants through walk and jog without a hip snap or sole penetration
     assert.ok(plants>70);
   }
 });
+
+test('land surf fits both angled boot soles to a banked hillside without stretching the legs',()=>{
+  const grade=(x,z)=>.26*x-.21*z;
+  for(const hz of [30,60,120]){
+    const actor=explorerMotion(),dt=1/hz;
+    const a=-.14,c=Math.cos(a),s=Math.sin(a);
+    const b=[1,0,0,0,c,-s,0,s,c];
+    for(let i=0;i<hz;i++){
+      const z=5*i*dt;
+      actor.advance(dt,5*dt,false,0,-1,false,false,0,0,0,0,-1,{active:true,lean:.18,water:false},5);
+      actor.fitTerrain(0,grade(0,z),z,b,grade,dt);
+      if(i<hz*.6)continue;
+      for(const j of [5,11]){
+        const boot=actor.m[j];
+        for(const edge of [-.055,.055])for(const end of [-.09,.19]){
+          const [x,y,w]=[0,1,2].map(k=>boot[12+k]+edge*boot[k]-.091*boot[4+k]+end*boot[8+k]);
+          assert.ok(Math.abs(grade(x,z+c*w-s*y)-(grade(0,z)+c*y+s*w))<.002);
+        }
+        for(const part of [j-1,j-2]){
+          const delta=[12,13,14].map(k=>actor.m[part+1][k]-actor.m[part][k]);
+          assert.ok(Math.abs(Math.hypot(...delta)-.43)<.0001);
+        }
+      }
+    }
+  }
+});
+
+test('resting Sojourn stands tall with unlocked knees and both soles planted',()=>{
+  const actor=explorerMotion(),dt=1/60;
+  for(let i=0;i<300;i++){
+    actor.advance(dt,0,false,0,-1,false,false,0);
+    actor.fitTerrain(0,0,0,basis,()=>0,dt);
+    for(const j of [3,9]){
+      const [thigh,shin,boot]=actor.m.slice(j,j+3);
+      const bend=Math.acos([4,5,6].reduce((v,k)=>v+thigh[k]*shin[k],0))*180/Math.PI;
+      assert.ok(bend>6 && bend<18,'knee flexion '+bend);
+      for(const end of [-.09,.19])assert.ok(Math.abs(boot[13]-.091*boot[5]+end*boot[9])<.002);
+    }
+  }
+});

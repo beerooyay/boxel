@@ -55,6 +55,18 @@ test('satellite drumcaps take their own ground elevation and share stable pulse 
   }
   const mesh=fieldSpecimens(items,height);
   assert.equal(mesh.batches.reduce((n,b)=>n+b.count,0),mesh.indices.length);
+  let offset=0;
+  for(const bed of mesh.batches){
+    assert.equal(bed.farFirst,offset);
+    assert.ok(bed.farCount>0 && bed.farCount<bed.count*.5);
+    const vertices=new Set(mesh.indices.subarray(bed.first,bed.first+bed.count));
+    const ids=indices=>new Set(Array.from(indices,i=>mesh.material[i*2]));
+    const distant=mesh.farIndices.subarray(offset,offset+bed.farCount);
+    assert.ok(distant.every(i=>vertices.has(i)));
+    assert.deepEqual(ids(distant),ids(vertices));
+    offset+=bed.farCount;
+  }
+  assert.equal(offset,mesh.farIndices.length);
   assert.ok(mesh.indices.every(i=>i<mesh.pos.length/3));
   assert.ok(mesh.pos.every(Number.isFinite));
   assert.equal(mesh.roots.length,mesh.pos.length/3*4);

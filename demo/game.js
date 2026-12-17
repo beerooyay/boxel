@@ -1,3 +1,4 @@
+import {bindFieldMenu} from './field-menu.js';
 import {powerMenu,powerKeys,FREE_BEND} from './powers.js';
 import {currentPhysics} from './current-physics.js';
 import { barricadeMove, createBend, createCurrent, bendField } from './water-bend.js';
@@ -423,7 +424,6 @@ vec3 cobble(vec2 p){
 }
 float fbm3(vec2 p){ float s = 0., a = .5; for (int i = 0; i < 3; i++) { s += a * vnoise(p); p = p * 2.03 + 17.; a *= .5; } return s; }
 ${floraPalette}
-vec3 glowCol(vec2 p){ return meadowStand(p).rgb * 1.38; }
 // Ease in across the lowest R8 levels so a one-level field change stays subtle in the dark.
 float glowI(float g){ return (1. - exp(-g * 5.)) * smoothstep(0., 0.045, g); }
 vec2 fieldUV(vec2 xz){ return xz / uExtent + 0.5; }
@@ -844,7 +844,11 @@ void main(){
     colour+=leaf*sun*vec3(1.42,1.14,0.72)*transmission*(1.-wood);
     colour+=sun*pow(max(0.,dot(n,normalize(view+uSunDir))),18.)*(0.045+0.09*vField.y)*(1.-wood);
     float veins=smoothstep(0.78,0.98,tone);
-    colour+=pigment*uNight*(0.035*veins+glowI(vField.x)*(veins+0.22*vBlade.x));
+    if(uNight>0.){
+      float colony=smoothstep(.31,.81,vnoise(vWP.xz*.41+vWP.y*.23));
+      vec3 sap=mix(vec3(.035,.73,.67),vec3(.75,.17,.59),smoothstep(.35,.75,vHue));
+      colour+=sap*uNight*(1.-wood)*(.12+.88*colony)*(.052+.64*veins+.52*glowI(vField.x)*veins);
+    }
   }else{
     vec3 along=normalize(vAcross-n*dot(n,vAcross));
     vec3 across=cross(along,n);
@@ -897,7 +901,7 @@ void main(){
     colour=bark*(sky*(1.49+.40*plate)+floraSpill(vWP)+sun*(0.066+1.03*max(0.,dot(n,uSunDir))));
     colour+=sun*(.006+.029*plate+.051*damp)*pow(max(0.,dot(n,normalize(view+uSunDir))),mix(13.,29.,damp));
     float fissure=1.-smoothstep(0.045,0.16,dot(bark,vec3(0.3,0.6,0.1)));
-    colour+=crownPigment(vHue)*fissure*uNight*(0.009+0.06*glowI(vField.x));
+    colour+=crownPigment(vHue)*fissure*uNight*(0.048+0.09*glowI(vField.x));
   }
   o=vec4(tonemap(colour*vAir.a+vAir.rgb),uCoverage ? cover : 0.);
 }`);
@@ -1557,7 +1561,7 @@ void main(){
   float reached = smoothstep(0.01, 0.45 + 0.27 * u, response);
   float tips = smoothstep(0.64, 0.97, u) * (1. - stem);
   vec3 luminous = mix(tint, sqrt(tint), 0.45);
-  light += luminous * night * (vein * (0.06 + 0.1 * seed + 1.2 * reached * response) + tips * (0.044 + 0.22 * response));
+  light += luminous * night * (vein * (0.24 + 0.32 * seed + 0.72 * reached * response) + tips * (0.14 + 0.17 * response));
   o = vec4(tonemap(fogged(light, vWP)), uCoverage ? cover : 0.);
 }`);
 
@@ -1807,13 +1811,14 @@ void main(){
   float againstSun=max(0.,dot(normalize(vWP-uCam),uSunDir));
   float scatter=pow(againstSun,5.)*smoothstep(.20,.95,y);
   lit+=sunlight*vec3(1.12,.91,.56)*(.32*gc+.08*vHusk)*scatter;
-  if (vGlow > 0. && uNight > 0.) {
+  if (uNight > 0.) {
     // The root samples the field once for the bent shoot. Its sheath stays dark
     // while the soft blade and folded midrib briefly show their colony's pigment.
-    float response = vGlow/(0.072+vGlow);
-    float tissue = smoothstep(0.07,0.41,y) * (0.36 + 0.52*rib + 0.21*y);
+    float response = vGlow/(0.18+vGlow);
+    float tissue = smoothstep(.38,.92,y) * (.045 + .26*rib + .13*y);
     vec3 sap = mix(vec3(0.13,0.67,0.42),vec3(0.75,0.27,0.48),rose);
-    lit += sap*tissue*response*uNight*(1.-vDry)*(0.70+0.30*vPatch);
+    float glints=smoothstep(.56,.85,pn)*smoothstep(.47,.92,vPatch)*smoothstep(.72,.99,y);
+    lit += sap*(tissue*response*(.7+.3*vPatch)+.42*glints)*uNight*(1.-vDry);
   }
   // a wet blade is a mirror: the sun glints along its fold and the sky shows in its face
   if (vWet > 0.03) {
@@ -1971,7 +1976,7 @@ void main(){
     float breath = 0.92 + 0.08 * sin(uTime * 0.74 + vHue * 11. - 3.2 * u);
     float stir = vStir / (0.09 + vStir);
     vec3 sap = mix(tip,vec3(0.17,0.71,0.43),0.30);
-    lit += night * tissue * (tip * breath * 0.56 + sap * (1.64 * stir));
+    lit += night * tissue * (tip * breath * 0.86 + sap * (.14 + 1.04 * stir));
   }
   o = vec4(tonemap(fogged(lit, vWP)), 0.);
 }`);
@@ -2377,9 +2382,14 @@ void main(){
       c+=vec3(.86,.55,.28)*(.34*scales*capSkin+.17*edge)*(ambient(n)+.4*uSunCol*max(0.,dot(n,uSunDir)));
       c+=vec3(.36,.125,.024)*edge*(.12+max(0.,dot(-n,uSunDir)))*uSunCol*sunlit;
     }
+    // Carry the gill colour partway down the stem in fine filaments.
+    float throat=smoothstep(.46,1.04,vPattern.z+.06*grain)*(1.-smoothstep(.19,.36,radius));
+    c+=vec3(.03,.55,.50)*uNight*throat*(.09+.24*smoothstep(.42,.99,fibre));
     if(capSkin>.01){
       // Folds on the underside catch diffuse light even after the pulse fades.
-      float fold=sin(32.*atan(q.y,q.x)+.7*sin(12.*radius+seed));
+      float phase=32.*atan(q.y,q.x)+.7*sin(12.*radius+seed)+.55*grain;
+      float resolved=1.-smoothstep(.9,3.1,fwidth(phase));
+      float fold=sin(phase)*resolved;
       float underside=smoothstep(.15,.75,-n.y)*smoothstep(.13,.33,radius);
       c*=1.-.26*underside*(.5+.5*fold)*(1.-smoothstep(.35,1.6,fwidth(fold)));
       // Trace a short distance beneath the opaque skin. The buried pattern
@@ -2403,11 +2413,17 @@ void main(){
       float wave=vFront.x>=0. ? crest : 0.;
       float tip=smoothstep(.38,.62,r)*smoothstep(.49,.79,fleck);
       vec3 lumen=mix(mix(DUSK_ROSE,PRAIRIE_ROSE,.36)*vec3(1.,.52,.74),GOLD,tip*.8);
+      // Fine lamellae merge into diffuse light in distant crowns.
+      float ridge=smoothstep(.24,.98,fold)+.46*smoothstep(.32,.98,-fold)*smoothstep(.33,.56,radius);
+      float lip=exp(-abs(vPattern.z-1.12)*26.)*smoothstep(.35,.56,radius);
+      vec3 nacre=mix(vec3(.055,.93,.86),vec3(.58,.25,.96),smoothstep(.29,.60,radius+.09*grain));
+      float gills=underside*(.29+.74*ridge+.19*(1.-resolved))*smoothstep(.93,1.07,vPattern.z);
+      c+=uNight*.78*(nacre*(gills+capSkin*.19*tissue)+vec3(1.,.48,.24)*(lip*.66+tip*.55*capSkin));
       c+=lumen*tissue*transmission*((vItem>=${specimenCount-caveDrumcaps.length}?.32:.02)+.07*uNight+4.4*wave);
     }
   }
   c+=practiceLight(vWP.xz)*colour;
-  o=vec4(tonemap(c),1.);
+  o=vec4(tonemap(fogged(c,vWP)),1.);
 }`);
 const POINTS = program(WORLD_VS + `
 in vec4 aP; uniform float uScale, uNight; uniform vec3 uCam; uniform int uRain; out float vA; out vec3 vC;
@@ -2538,7 +2554,7 @@ function terrainNear() {
     const l = Math.hypot(hx, 1, hz);
     nor[vertex] = -hx / l; nor[vertex + 1] = 1 / l; nor[vertex + 2] = -hz / l;
   }
-  return { ground, pos, nor, heights: hs, heightRange: [low - 0.05, high - low + 0.1] };
+  return { ground, pos, nor, axis, heights: hs, heightRange: [low - 0.05, high - low + 0.1] };
 }
 function terrainFar() {
   const rings = lightMode ? 96 : touch ? 150 : 190, sectors = lightMode ? 192 : touch ? 320 : 512, stride = sectors + 1, edge = NEAR.half - 0.5;
@@ -2761,6 +2777,36 @@ function nearH(near, x, z) {
   const right = P[k + 1], up = P[k + stride];
   if (u + w <= 1) return P[k] * (1 - u - w) + right * u + up * w;
   return P[k + stride + 1] * (u + w - 1) + right * (1 - w) + up * (1 - u);
+}
+// The shader displaces grid vertices, not the continuous surface between
+// them. Sample the same triangle as nearH and invert its small lateral shove.
+function skidFloor({axis,heights},x,z,{axis:track,shape}){
+  const stride=axis.length;
+  let px=x,pz=z,y=0;
+  for(let pass=0;pass<2;pass++){
+    const fx=terrainCoord(px),fz=terrainCoord(pz);
+    const i=Math.floor(fx),j=Math.floor(fz),u=fx-i,v=fz-j;
+    if(i<0 || j<0 || i>=stride-1 || j>=stride-1)return terrainFloor(x,z);
+    const upper=u+v>1;
+    let shift=0;
+    y=0;
+    for(let k=0;k<3;k++){
+      const ix=i+Number(k===1 || (k===0 && upper));
+      const iz=j+Number(k===2 || (k===0 && upper));
+      const w=k===0 ? Math.abs(1-u-v) : k===1 ? (upper?1-v:u) : (upper?1-u:v);
+      const dx=axis[ix]-track[0],dz=axis[iz]-track[1];
+      const along=(dx*track[2]+dz*track[3])/shape[0];
+      const across=(dz*track[2]-dx*track[3])/shape[1];
+      const pressure=shape[2]*sm(-2.15,-.65,along)*(1-sm(.48,1.32,along));
+      const trough=1-sm(.28,1.12,Math.abs(across));
+      const rim=1-sm(0,.63,Math.abs(Math.abs(across)-1.08));
+      y+=w*(heights[iz*stride+ix]+pressure*(.027*rim-.046*trough));
+      shift+=w*.048*pressure*across*trough;
+    }
+    px=x+track[3]*shift;
+    pz=z-track[2]*shift;
+  }
+  return y;
 }
 function nearNy(near, x, z) {
   const { S } = NEAR, i = Math.min(S, Math.max(0, Math.round(terrainCoord(x)))), j = Math.min(S, Math.max(0, Math.round(terrainCoord(z))));
@@ -3519,7 +3565,7 @@ function caveFloorGrowth(x,z) {
   return Math.max(verge,sm(2.8,4.2,side),sm(7,11,depth),1-sm(-21,-16,depth));
 }
 const caveHill = createCaveHill(H, caveCenter, LAYOUT_SCALE);
-const { near, terrainFloor, wm, pondweed, surface, boulderCells, sc, rocks, forest, leaves, grass, plants, coilView, lanternView, sailwings, wildlife, heightRange } = buildValley();
+const { near, terrainFloor, trackFloor, wm, pondweed, surface, boulderCells, sc, rocks, forest, leaves, grass, plants, coilView, lanternView, sailwings, wildlife, heightRange } = buildValley();
 const far = (() => {
   const mesh=terrainFar(), terrain=uploadTerrain(mesh);
   terrain.trees=uploadRidgeTrees(mesh);
@@ -3747,7 +3793,8 @@ function buildValley() {
   // Resident animals keep sampling these heights after the mesh is uploaded.
   // Release the staging arrays from the object their sampler holds.
   near.pos = near.nor = near.ground = near.idx = null;
-  return { surface, boulderCells, terrainFloor: (x,z)=>nearH(near,x,z), near: terrain, wm, pondweed, heightRange, sailwings, wildlife, sc, rocks,
+  return { surface, boulderCells, terrainFloor: (x,z)=>nearH(near,x,z),
+    trackFloor: (x,z,rut)=>skidFloor(near,x,z,rut), near: terrain, wm, pondweed, heightRange, sailwings, wildlife, sc, rocks,
     forest, leaves, grass, plants, coilView: plantView(pl, 3), lanternView: plantView(pl, 4) };
 }
 function uploadForest(stands) {
@@ -4562,6 +4609,9 @@ function stoneTop(x, z, ceiling, floor) {
 
 // The outer strip joins the rock's vertical flank to the soil. It is only a
 // paw's reach wide. The rounded cap inside is the same one used for landings.
+function bootSupport(x,z){
+  return climbingSupport(x,z,skid.shape[2]>0 ? trackFloor(x,z,skid) : terrainFloor(x,z));
+}
 function climbingSupport(x, z, terrain = H(x,z)) {
   terrain=floeSupport(x,z,terrain);
   const stones = boulderCells.get(Math.floor(x/4) + 4096*Math.floor(z/4));
@@ -4613,7 +4663,7 @@ function updateFox(dt, ground, distance, alongBody, running, groundRise) {
   const pitch = flying ? (fox?.jump ? .062 : .21)*Math.tanh(player.vy/3) : player.swimming ? (fox?.swimPitch ?? .065) : Math.atan(Math.max(-3.4,Math.min(3.4,(front-rear)/(2*span))));
   const roll = flying ? 0 : player.swimming ? 0.026*Math.sin(2*Math.PI*player.stroke)
     : Math.atan(Math.max(-0.80,Math.min(0.80,(right-left)/(2*width))));
-  const upright=fox?.species.human && !afloat ? .22 : 1;
+  const upright=fox?.species.human && !afloat ? (slide.ride.active && !flying ? .78 : .22) : 1;
   const response=afloat ? -Math.expm1(-8*dt) : flying ? ease :
     -Math.expm1(-(15+13*sm(.04,.44,Math.abs(pitch-foxPose.pitch)))*dt);
   foxPose.pitch += (upright*pitch + .064*Math.tanh(waterPitch*3) - foxPose.pitch) * response;
@@ -4765,13 +4815,18 @@ const menu = document.getElementById("fieldMenu"), gallery = document.getElement
 let rain = false, hudOn = false, started = false;
 const activities = SPECIMEN && fieldActivities(H,readPreference('lantern-caps'),mask=>savePreference('lantern-caps',mask));
 const specimens = activities && fieldSpecimens(activities.items,H);
+const specimenIndices = specimens && new Uint32Array(specimens.indices.length+specimens.farIndices.length);
+if(specimens){
+  specimenIndices.set(specimens.indices);
+  specimenIndices.set(specimens.farIndices,specimens.indices.length);
+}
 const specimenVao = specimens && vao([
   {loc:loc(SPECIMEN,'aRoot'),size:4,data:specimens.roots},
   {loc:loc(SPECIMEN,'aPos'),size:3,data:specimens.pos},
   {loc:loc(SPECIMEN,'aFleshNormal'),size:3,data:specimens.normals,type:gl.BYTE,normalized:true},
   {loc:loc(SPECIMEN,'aPattern'),size:3,data:specimens.pattern},
   {loc:loc(SPECIMEN,'aMaterial'),size:2,data:specimens.material},
-],specimens.indices);
+],specimenIndices);
 let stick = { x: 0, y: 0, id: null }, lookId = null, lookLast = null;
 
 function camBasis(yaw, pitch) {
@@ -5033,17 +5088,10 @@ function stepPlayer(dt) {
   const speed = distance / dt, strideLen = 0.48 + 0.49 * sm(1.9, 4.2, speed);
   const alongBody = (player.x-oldX)*Math.sin(foxPose.yaw) - (player.z-oldZ)*Math.cos(foxPose.yaw);
   updateFox(dt,skimming?player.y:target,skimming?travel:distance,alongBody,run,
-    wasGrounded && player.grounded && !wasSliding && !ride.active ? rise : 0);
+    wasGrounded && player.grounded && ((!wasSliding && !ride.active) || (fox?.species.human && wasSliding && ride.active && !skimming)) ? rise : 0);
   if (fox) {
     const basis=foxBasis();
     const grounded=player.grounded && !player.swimming && !skimming;
-    if(grounded && !ride.active && fox.fitTerrain)
-      fox.fitTerrain(player.x,foxPose.height,player.z,basis,climbingSupport,dt);
-    const shadow=grounded || ride.active ? fox.sampleGroundShadow(player.x,foxPose.height,player.z,basis) : null;
-    const pads=shadow?.paws;
-    pivots.update(pawTracks && grounded && !ride.active && !player.onStone ? shadow : null,terrainFloor,waterLevel);
-    pawContacts.update(pads,grounded && !ride.active,
-      travel>.0001 || Math.abs(foxPose.turn)>.0001 || !wasGrounded);
     const force=grounded && ride.active && !player.onStone
       ? (fox.species.human?1.56:1)*sm(0,2,ride.speed)*(.84+.22*Math.abs(ride.lean)+.28*ride.dig) : 0;
     skid.shape[2]+=(force-skid.shape[2])*-Math.expm1(-16*dt);
@@ -5054,6 +5102,13 @@ function stepPlayer(dt) {
       skid.shape[0]=fox.species.human ? .81 : Math.max(.6,fox.shoulderHeight);
       skid.shape[1]=fox.species.human ? .43 : Math.max(.35,.52*fox.shoulderHeight);
     }
+    if(grounded && (!ride.active || fox.species.human) && fox.fitTerrain)
+      fox.fitTerrain(player.x,foxPose.height,player.z,basis,fox.species.human?bootSupport:climbingSupport,dt);
+    const shadow=grounded || ride.active ? fox.sampleGroundShadow(player.x,foxPose.height,player.z,basis) : null;
+    const pads=shadow?.paws;
+    pivots.update(pawTracks && grounded && !ride.active && !player.onStone ? shadow : null,terrainFloor,waterLevel);
+    pawContacts.update(pads,grounded && !ride.active,
+      travel>.0001 || Math.abs(foxPose.turn)>.0001 || !wasGrounded);
     if(ride.active) traceSkid(pads,dt);
     else for(const spot of skidSites) spot.active=false;
     swimmerWake.update(fox,[player.x,foxPose.height,player.z],basis,
@@ -5105,6 +5160,18 @@ function norm(v) { const l = Math.hypot(...v); return v.map((x) => x / l); }
 function bakeFloraSpill(plants) {
   const size = 2 * EXTENT, perMetre = size / EXTENT;
   const energy = new Float32Array(size * size * 5);
+  function stamp(x,y,z,radius,pigment,power){
+    const cx = (x + WORLD_HALF) * perMetre - 0.5, cz = (z + WORLD_HALF) * perMetre - 0.5, r = radius * perMetre;
+    for (let j = Math.max(0, Math.ceil(cz - r)); j <= Math.min(size - 1, cz + r); j++) {
+      for (let k = Math.max(0, Math.ceil(cx - r)); k <= Math.min(size - 1, cx + r); k++) {
+        const weight = Math.max(0, 1 - ((cx-k)**2 + (cz-j)**2) / (r*r)) ** 2 * power;
+        const q = (j * size + k) * 5;
+        for (let channel = 0; channel < 3; channel++) energy[q + channel] += pigment[channel] * weight;
+        energy[q + 3] += y * weight;
+        energy[q + 4] += weight;
+      }
+    }
+  }
   for (let i = 0; i < plants.P.length; i += 4) {
     const type = plants.F[i + 3];
     if (type < 4) continue;
@@ -5115,16 +5182,11 @@ function bakeFloraSpill(plants) {
     const siteHue = x * 0.21 + z * 0.17;
     const hue = type > 4 ? plants.S2[i + 3] : siteHue - Math.floor(siteHue);
     const pigment = understoryPigment(type, hue);
-    const cx = (x + WORLD_HALF) * perMetre - 0.5, cz = (z + WORLD_HALF) * perMetre - 0.5, r = radius * perMetre;
-    for (let j = Math.max(0, Math.ceil(cz - r)); j <= Math.min(size - 1, cz + r); j++) {
-      for (let k = Math.max(0, Math.ceil(cx - r)); k <= Math.min(size - 1, cx + r); k++) {
-        const weight = Math.max(0, 1 - ((cx-k)**2 + (cz-j)**2) / (r*r)) ** 2 * (type === 6 ? 0.23 : type === 5 ? 0.64 : 0.26);
-        const q = (j * size + k) * 5;
-        for (let channel = 0; channel < 3; channel++) energy[q + channel] += pigment[channel] * weight;
-        energy[q + 3] += (y + extent * 0.65) * weight;
-        energy[q + 4] += weight;
-      }
-    }
+    stamp(x,y+extent*.65,z,radius,pigment,type===6?.23:type===5?.64:.26);
+  }
+  // Broad, low reflected light from luminous gills, baked once per colony.
+  if(SPECIMEN)for(const {x,z,scale} of drumcapBeds){
+    stamp(x,H(x,z)+Math.min(.75,.4*scale),z,1.28*scale,[.17,.55,.65],.43);
   }
   const rgba = new Uint8Array(size * size * 4);
   for (let i = 0; i < size * size; i++) {
@@ -5448,7 +5510,8 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   }
   let boundCaps=false;
   if(specimens) for(const bed of specimens.batches){
-    if((eye[0]-bed.x)**2+(eye[2]-bed.z)**2>bed.reach**2 || outsideView(planes,bed,bed.width,bed.depth))continue;
+    if(outsideView(planes,bed,bed.width,bed.depth))continue;
+    const distant=(eye[0]-bed.x)**2+(eye[2]-bed.z)**2>bed.reach**2;
     if(!boundCaps){
       boundCaps=true;
       common(SPECIMEN,eye,VP,mirror,t);
@@ -5457,7 +5520,8 @@ function drawScene(eye, b, VP, mirror, t, opts) {
       gl.uniform1i(SPECIMEN.u('uHits'),activities.hits);
       gl.bindVertexArray(specimenVao);
     }
-    gl.drawElements(gl.TRIANGLES,bed.count,gl.UNSIGNED_INT,bed.first*4);
+    const first=distant?specimens.indices.length+bed.farFirst:bed.first;
+    gl.drawElements(gl.TRIANGLES,distant?bed.farCount:bed.count,gl.UNSIGNED_INT,first*4);
   }
   if (opts.avatar) drawFox(eye, VP, mirror, t);
   wildlife?.draw(planes, eye, t, p => common(p, eye, VP, mirror, t));
@@ -5869,7 +5933,12 @@ function toggleMenu() {
     menu.showModal();
   }
 }
+let preferences, lastAudible = 1;
 function bindInput() {
+  preferences=bindFieldMenu(menu,readPreference,savePreference,level=>{
+    if(level)lastAudible=level;
+    audio?.setVolume(level);
+  });
   if (!GRASS_LAB && !TEST) updateFieldHud = createFieldHud(H, (x,z) => caveHill.spanAt(x,z)?.top);
   document.getElementById('menuOpen').onclick = toggleMenu;
   document.getElementById('menuClose').onclick = toggleMenu;
@@ -5896,7 +5965,11 @@ function bindInput() {
     if (e.code === 'KeyJ' && fox?.toggleTail) toggleAvenTail();
     if (e.code === 'KeyR') toggleRain();
     if (e.code === 'KeyT') toggleStorm();
-    if (e.code === 'KeyV' && audio) audio.toggle();
+    if (e.code === 'KeyV' && audio) {
+      const volume=document.getElementById('soundLevel');
+      volume.value=String(preferences.volume ? 0 : Math.round(100*lastAudible));
+      volume.dispatchEvent(new Event('change'));
+    }
     if (e.code === 'KeyM') cycleMode();
     if (e.code === 'KeyH') toggleHud();
     if (e.code === 'KeyN') toggleNight();
@@ -6076,7 +6149,11 @@ function bindGrassLab() {
   document.getElementById('go').textContent = 'Enter grass lab';
 }
 
-function look(dx, dy, s) { player.yaw += dx * s; player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch - dy * s)); }
+function look(dx, dy, s) {
+  const speed=s*preferences.speed;
+  player.yaw += dx*speed;
+  player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch - dy*speed*preferences.vertical));
+}
 function toggleRain() { rain = !rain; document.getElementById('bRain').setAttribute('aria-pressed', String(rain)); }
 function toggleNight() {
   // the hand-set day and night: stops the clock, and the star goes back to the afternoon
@@ -6294,7 +6371,7 @@ function scripted(m, frames = 900, view = 'shore') {
   document.getElementById('intro').addEventListener('click', event => {
     if (enter.disabled || event.target.closest('details, a')) return;
     document.getElementById('intro').hidden = true; document.documentElement.classList.remove('intro'); started = true;
-    audio = createAudio(); audio?.resume();
+    audio = createAudio(preferences.volume); audio?.resume();
 
   });
   requestAnimationFrame((t) => { last = t; frame(t); });

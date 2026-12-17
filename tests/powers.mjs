@@ -3,10 +3,20 @@ import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {load} from '../ffi/boxel.js';
 import {explorerMotion} from '../demo/explorer.js';
-import {bendControls,FREE_BEND,loadSlots,equip,bumperInput,powers} from '../demo/powers.js';
+import {bendControls,FREE_BEND,loadSlots,equip,bumperInput,powers,bindings,powerKeys} from '../demo/powers.js';
 import {barricadeMove,createBend} from '../demo/water-bend.js';
 import {currentPhysics} from '../demo/current-physics.js';
 import {currentMesh} from '../demo/current-mesh.js';
+
+test('the HUD puts the chord between bumpers without remapping saved slots',async()=>{
+  const html=await readFile(new URL('../demo/index.html',import.meta.url),'utf8');
+  const slots=Array.from(html.matchAll(/data-power="(\d+)"/g),m=>Number(m[1]));
+  assert.deepEqual(slots.map(i=>bindings[i]),['LB','LB + RB','RB']);
+  assert.deepEqual(slots.map(i=>powerKeys[i]),['KeyE','KeyZ','KeyF']);
+  const saved=loadSlots([0,1,3]);
+  equip(saved,slots[1],5);
+  assert.deepEqual(saved,[0,1,5]);
+});
 
 test('saved slots are unique and assigning another equipped power swaps them',()=>{
   const s=loadSlots([0,0,6]);

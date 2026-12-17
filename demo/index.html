@@ -7,14 +7,17 @@
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAATklEQVR42mPkF1ZmIAWwYAp1zNgBZ1dkeKDJMjGQCGivgZEcT4vlxcD5ryYtSXmzC86dI+ImmugP576ev3G4eBoNKMfEw9l3lywchjENAB8bEDdwzcfsAAAAAElFTkSuQmCC">
 <style>
 :root {
-  --void: #101519;
-  --slate: #1b2429;
+  --void: #070707;
+  --line: #404040;
+  --panel-radius: 20px;
+  --control-radius: 9px;
+  --slate: #171717;
   --ink: #f3f5f4;
   --dim: #b1bcc0;
-  --glow: #9ddbe3;
+  --glow: #a1d7e2;
   --warn: #ffbd87;
-  --glass: #151d21e0;
-  --edge: #6f84976e;
+  --glass: #080808e8;
+  --edge: #ffffff38;
   --display: "Syne", "Avenir Next", "Segoe UI", sans-serif;
   --body: "Figtree", "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
@@ -28,7 +31,7 @@ body { margin: 0; background: var(--void); color: var(--ink); font-family: var(-
 #hud {
   box-sizing: border-box;
   position: fixed; z-index: 10; top: calc(env(safe-area-inset-top, 0px) + 12px); left: max(12px, env(safe-area-inset-left, 0px));
-  width: min(22rem, calc(100vw - 24px)); padding: 10px 12px; border-radius: 2px 2px 10px 2px;
+  width: min(22rem, calc(100vw - 24px)); padding: 10px 12px; border-radius: var(--control-radius);
   background: var(--glass); border: 1px solid var(--edge); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   font-family: var(--mono); font-size: 11.5px; line-height: 1.5; font-variant-numeric: tabular-nums; pointer-events: none;
 }
@@ -41,8 +44,8 @@ body { margin: 0; background: var(--void); color: var(--ink); font-family: var(-
 #hud .mode.dense + .bar i { background: var(--warn); }
 #hud .note { color: var(--dim); font-family: var(--body); font-size: 11.5px; margin-top: 4px; line-height: 1.4; }
 
-#stick { pointer-events: none; position: fixed; z-index: 9; left: max(18px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); width: 120px; height: 120px; border-radius: 50%; border: 1px solid var(--edge); background: #10151980; display: none; }
-#stick i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: #9ddbe333; border: 1px solid #9ddbe382; }
+#stick { pointer-events: none; position: fixed; z-index: 9; left: max(18px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); width: 120px; height: 120px; border-radius: 50%; border: 1px solid var(--edge); background: #00000094; display: none; }
+#stick i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: #a1d7e233; border: 1px solid #a1d7e282; }
 body.touch #stick { display: block; }
 html.intro #hud, html.intro #pad, html.intro #stick, html.intro #cross { display: none !important; }
 #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #f3f5f49c; z-index: 5; pointer-events: none; }
@@ -110,7 +113,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     </defs>
   </svg>
   <section id="fieldTask" class="field-instrument" aria-label="Trail destination">
-    <div class="field-wordmark" aria-label="Tarn">T<span>A</span>RN</div>
+    <div class="field-wordmark">Lakeshore Valley</div>
     <div class="trail-entry"><span class="trail-diamond" aria-hidden="true"></span><div>
       <strong id="waypointName"></strong>
       <div class="trail-caption"><span id="waypointHint"></span><span id="waypointDistance"></span></div>
@@ -128,33 +131,48 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     <div><strong id="fieldSpecies"></strong><span id="fieldGait"></span></div>
   </section>
   <div class="field-actions" role="group" aria-label="Field actions">
-    <button id="bJump" type="button" title="Jump">
-      <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="M3 23C13 2 23 1 38 9 25 5 17 10 9 23Z"/><path d="M4 22C14 5 24 3 36 9m-5-4 7 5-8 2M9 24c4-6 7-9 12-12"/><path class="skill-faint" d="m3 16 5-5m12-6 5-2"/></svg>
-      <span>Jump</span><kbd class="input-key" aria-hidden="true" data-pad="A">Space</kbd>
-    </button>
-    <div class="power-bar">
+    <div class="power-bar" role="group" aria-label="Equipped powers">
+      <button type="button" data-power="0"></button>
+      <button type="button" data-power="2"></button>
+      <button type="button" data-power="1"></button>
+    </div>
+    <div class="utility-bar">
       <button type="button" id="freeBend" title="Hold to bend freely. Drag up or down to resize.">
         <svg viewBox="0 0 36 24" aria-hidden="true"><path d="M18 2C15 7 10 11 10 15a8 7 0 0 0 16 0c0-4-5-8-8-13ZM3 14q13 8 30-2M6 9l-3 5 5 1"/></svg>
         <span>Bend</span><kbd class="input-key" data-pad="LT">B</kbd>
       </button>
-      <button type="button" data-power="0"></button>
-      <button type="button" data-power="1"></button>
-      <button type="button" data-power="2"></button>
+      <button id="bJump" type="button" title="Jump">
+        <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="M3 23C13 2 23 1 38 9 25 5 17 10 9 23Z"/><path d="M4 22C14 5 24 3 36 9m-5-4 7 5-8 2M9 24c4-6 7-9 12-12"/><path class="skill-faint" d="m3 16 5-5m12-6 5-2"/></svg>
+        <span>Jump</span><kbd class="input-key" aria-hidden="true" data-pad="A">Space</kbd>
+      </button>
+      <button id="bSlide" type="button" title="Hold to surf forward" aria-pressed="false">
+        <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="M4 21 15 6l9 1 5 8 12 6Z"/><path d="M4 21h35M7 17l8-10 9 1 5 8m-3 0h14"/></svg>
+        <span>Surf</span><kbd class="input-key" aria-hidden="true" data-pad="B">C</kbd>
+      </button>
+      <button id="menuOpen" type="button" aria-haspopup="dialog" aria-label="Field menu" title="Field menu">
+        <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="m6 6 10-3 11 4 10-3-1 17-10 3-10-4-11 3Z"/><path d="m6 6 10-3 11 4 10-3-1 17-10 3-10-4-11 3Zm10-3v17m11-13-1 17"/><path class="skill-faint" d="m8 15 4-4m7 2 4 2m7-4 3-3"/></svg>
+        <span>Menu</span><kbd class="input-key" aria-hidden="true" data-pad="☰">Q</kbd>
+      </button>
     </div>
-    <button id="bSlide" type="button" title="Hold to surf forward" aria-pressed="false">
-      <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="M4 21 15 6l9 1 5 8 12 6Z"/><path d="M4 21h35M7 17l8-10 9 1 5 8m-3 0h14"/></svg>
-      <span>Slide</span><kbd class="input-key" aria-hidden="true" data-pad="B">C</kbd>
-    </button>
-    <button id="menuOpen" type="button" aria-haspopup="dialog" aria-label="Field menu" title="Field menu">
-      <svg viewBox="0 0 44 26" aria-hidden="true"><path class="skill-wash" d="m6 6 10-3 11 4 10-3-1 17-10 3-10-4-11 3Z"/><path d="m6 6 10-3 11 4 10-3-1 17-10 3-10-4-11 3Zm10-3v17m11-13-1 17"/><path class="skill-faint" d="m8 15 4-4m7 2 4 2m7-4 3-3"/></svg>
-      <span>Menu</span><kbd class="input-key" aria-hidden="true" data-pad="Menu">Q</kbd>
-    </button>
   </div>
 </div>
 <dialog id="fieldMenu" aria-labelledby="fieldTitle">
-  <header><div><div class="wordmark" aria-hidden="true">T<span>A</span>RN</div><h2 id="fieldTitle">Field menu</h2></div><button id="menuClose" autofocus>Resume</button></header>
+  <header>
+    <div class="wordmark" aria-hidden="true">T<span>A</span>RN</div>
+    <h2 id="fieldTitle">Lakeshore Valley</h2>
+    <div class="tab-hint" aria-hidden="true"><kbd>LB</kbd> Tabs <kbd>RB</kbd></div>
+    <button id="menuClose" autofocus>Resume</button>
+  </header>
+  <div role="tablist" aria-label="Field menu">
+    <button role="tab" id="tabTraveler" aria-controls="pageTraveler">Traveler</button>
+    <button role="tab" id="tabPowers" aria-controls="pagePowers">Powers</button>
+    <button role="tab" id="tabWorld" aria-controls="pageWorld">World</button>
+    <button role="tab" id="tabSettings" aria-controls="pageSettings">Settings</button>
+    <button role="tab" id="tabControls" aria-controls="pageControls">Controls</button>
+  </div>
+  <section role="tabpanel" id="pageTraveler" aria-labelledby="tabTraveler" hidden>
   <fieldset id="playerSettings"><legend>Traveler</legend>
-    <div class="settings-row animal-row">
+    <div class="animal-row">
       <img id="morphPortrait" width="320" height="180" alt="" hidden>
       <div class="morph-selection">
         <label for="animalChoice">Play as</label><span id="morphAffinity"></span>
@@ -169,13 +187,17 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     <div class="settings-row" id="animalGestures" hidden><span>Gestures</span><div><button type="button" id="bTalk" title="Talk (Y)">Talk</button> <button type="button" id="bWag" title="Wag (U)">Wag</button> <button type="button" id="bTail" title="Gather Aven’s plumes (J)" aria-pressed="false" hidden>Gather tail</button></div></div>
     <span id="animalStatus" role="status"></span>
   </fieldset>
+  </section>
+  <section role="tabpanel" id="pagePowers" aria-labelledby="tabPowers" hidden>
   <fieldset id="powers"><legend>Elemental powers</legend>
-    <div class="free-guide">Free bend · Hold B or LT and look to steer. Resize with the wheel, + / − or D-pad ↑ / ↓. Adjust reach with [ / ] or D-pad ← / →. Release to send.</div>
+    <div class="free-guide">Free bend · Hold B on keyboard or LT on controller and look to steer. Resize with the wheel, + / − or D-pad ↑ / ↓. Adjust reach with [ / ] or D-pad ← / →. Release to send.</div>
     <div class="sockets" role="group" aria-label="Select a slot"></div>
-    <output>Select a slot, then choose a power. Equipped powers swap slots.</output>
+    <output aria-live="polite">Choose a slot above, then equip a power below. Equipped powers swap places.</output>
     <div class="branch"><b>Water</b></div>
     <div class="branch"><b>Ice</b></div>
   </fieldset>
+  </section>
+  <section role="tabpanel" id="pageWorld" aria-labelledby="tabWorld" hidden>
   <fieldset><legend>Explore</legend><div class="settings-row destination-row"><label for="fieldDestination">Guide to</label><select id="fieldDestination"><option value="">Valley survey</option></select></div></fieldset>
   <fieldset class="weather-settings"><legend>Sky &amp; weather</legend>
     <button id="bNight" type="button" aria-pressed="false">Night</button>
@@ -184,22 +206,45 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     <button id="bRain" type="button" aria-pressed="false">Spore rain</button>
     <button id="bStorm" type="button" aria-pressed="false">Storm</button>
   </fieldset>
-  <fieldset class="display-settings"><legend>Display</legend>
-    <div class="settings-row"><label for="frameLimit">Frame rate</label><select id="frameLimit"><option value="0">Display refresh (auto)</option><option value="30">30 fps</option><option value="40">40 fps</option><option value="60">60 fps</option></select></div>
-    <button id="fieldDisplay" type="button" aria-pressed="true">Field HUD</button>
-    <button id="bMode" type="button" title="Switch the surface field engine">boxel</button>
-    <button id="bHud" type="button" aria-pressed="false">Readout</button>
-  </fieldset>
   <fieldset><legend>Clips</legend>
     <button id="capture-record" type="button" aria-pressed="false" title="Start or stop recording (backtick)">Record</button>
     <button id="capture-gallery" type="button" title="Open clip gallery (G)">Gallery</button>
   </fieldset>
-  <details class="controls"><summary>Controls</summary>
-    <p class="desktop-guide">WASD to walk · Shift to run · Space to jump · hold to charge with Aven<br>Hold E, F or Z · Look to guide · Release to cast<br>Hold C to surf forward · A/D to steer<br>Drag or two-finger scroll to look<br>Right-click for free look · Esc to release · Q for menu</p>
-    <p class="touch-guide">Push the left stick farther to run. Hold Bend and drag vertically for size or horizontally for reach. Hold a power to draw or generate water. Look to guide it and release to send it back. Hold Slide to surf forward and steer with the left stick. Drag the right side to look.</p>
-    <p class="controller-guide">Left stick to move · Right stick to look · RT to run<br>A to jump · hold A to charge with Aven · LT to bend freely · D-pad ↑ / ↓ to resize · Hold LB, RB or both for powers · Hold B to slide · Y for camera<br>Menu to open · D-pad to browse · B to return</p>
-    <p>Move into deep water to swim. Keep moving up a steep slope to scramble.</p>
-  </details>
+  </section>
+  <section role="tabpanel" id="pageSettings" aria-labelledby="tabSettings" hidden>
+  <fieldset><legend>Camera &amp; sound</legend>
+    <label>Look sensitivity<select id="lookSpeed"></select></label>
+    <label>Vertical look<select id="lookAxis"><option value="1">Normal</option><option value="-1">Inverted</option></select></label>
+    <label>Master volume<select id="soundLevel"></select></label>
+  </fieldset>
+  <fieldset><legend>Display</legend>
+    <div class="settings-row"><label for="frameLimit">Frame rate</label><select id="frameLimit"><option value="0">Auto (display)</option><option value="30">30 fps</option><option value="40">40 fps</option><option value="60">60 fps</option></select></div>
+    <label id="promptLabel">Action prompts<select id="promptMode"><option value="compact">Compact</option><option value="minimal">Menu only</option></select></label>
+    <button id="fieldDisplay" type="button" aria-pressed="true">Field instruments</button>
+  </fieldset>
+  <fieldset><legend>Diagnostics</legend>
+    <button id="bMode" type="button" title="Switch the surface field engine">Boxel</button>
+    <button id="bHud" type="button" aria-pressed="false">Performance readout</button>
+  </fieldset>
+  </section>
+  <section role="tabpanel" tabindex="0" id="pageControls" aria-labelledby="tabControls" hidden>
+  <table><thead><tr><th>Action</th><th>Keyboard &amp; mouse</th><th>Controller</th></tr></thead>
+  <tbody>
+<tr><td>Move / run</td><td>WASD / Shift</td><td>Left stick / RT</td></tr>
+<tr><td>Look</td><td>Drag or scroll</td><td>Right stick</td></tr>
+<tr><td>Switch view</td><td>P</td><td>Y</td></tr>
+<tr><td>Jump</td><td>Space</td><td>A</td></tr>
+<tr><td>Surf</td><td>Hold C</td><td>Hold B</td></tr>
+<tr><td>Powers</td><td>E · Z · F</td><td>LB · LB + RB · RB</td></tr>
+<tr><td>Free bend</td><td>Hold B</td><td>Hold LT</td></tr>
+<tr><td>Size / reach</td><td>Wheel / [ ]</td><td>D-pad ↕ / ↔</td></tr>
+<tr><td>Menu</td><td>Q</td><td>Menu</td></tr>
+<tr><td>Change tab</td><td>← / → on tabs</td><td>LB / RB</td></tr>
+<tr><td>Back</td><td>Esc</td><td>B</td></tr>
+  </tbody></table>
+  <p>Hold a power to draw, aim with the camera and release to cast. Aven can charge a jump by holding the jump button.</p>
+    <p class="touch-guide">Push the left stick farther to run. Hold Bend and drag vertically for size or horizontally for reach. Hold a power to draw or generate water. Look to guide it and release to send it back. Hold Surf to ride forward and steer with the left stick. Drag the right side to look.</p>
+  </section>
 </dialog>
 
 <div id="capture-status" role="status"></div>
@@ -234,7 +279,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
       </div>
       <details class="controls"><summary>Controls</summary>
         <div class="keys" id="keys">
-          <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump · Hold B to bend freely · Scroll to resize · Hold E, F or Z for powers · Hold C to slide</span>
+          <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump · Hold B to bend freely · Scroll to resize · Hold E, Z or F for powers · Hold C to slide</span>
           <b>Mouse / pad</b><span>Drag or two-finger scroll to look</span>
           <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump · hold A to charge with Aven · LT to bend freely · D-pad ↑ / ↓ to resize · Hold LB, RB or both for powers · Hold B to slide</span>
         </div>

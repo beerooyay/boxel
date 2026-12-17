@@ -47,9 +47,26 @@ export function foxController() {
       } else if (gallery.open || menu.open) {
         const dialog = gallery.open ? gallery : menu;
         if (hit(1) || hit(9)) { dialog.close(); return; }
-        const items = Array.from(dialog.querySelectorAll('button:not(:disabled), select:not(:disabled), a[href], summary, video[controls]')).filter(el => el.getClientRects().length);
+        if(dialog===menu && (hit(4)||hit(5))){
+          const tabs=[...menu.querySelectorAll('[role=tab]')];
+          const current=tabs.indexOf(menu.querySelector('[role=tab][aria-selected=true]'));
+          tabs[(current+tabs.length+(hit(5)?1:-1))%tabs.length]?.click();
+          return;
+        }
+        const guide = dialog.querySelector('#pageControls:not([hidden])');
+        if (guide && (hit(12) || hit(13)) && guide.scrollHeight > guide.clientHeight) {
+          const delta = hit(12) ? -1 : 1;
+          const before = guide.scrollTop;
+          guide.scrollTop += delta * guide.clientHeight * .75;
+          if (guide.scrollTop !== before) return;
+        }
+        const items = Array.from(dialog.querySelectorAll('button:not(:disabled), select:not(:disabled), a[href], summary, video[controls]')).filter(el => el.getClientRects().length && el.tabIndex!==-1);
         const i = items.indexOf(document.activeElement);
         const item = items[i];
+        if(item?.getAttribute('role')==='tab' && (hit(14)||hit(15))){
+          item.dispatchEvent(new KeyboardEvent('keydown',{key:hit(14)?'ArrowLeft':'ArrowRight'}));
+          return;
+        }
         if (item?.tagName === 'SELECT' && (hit(14) || hit(15) || hit(0))) {
           const n = item.options.length;
           item.selectedIndex = (item.selectedIndex + (hit(14) ? -1 : 1) + n) % n;

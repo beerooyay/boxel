@@ -123,18 +123,21 @@ export function explorerMotion(){
     clips.update(cycle,paceBlend,flight,lead,jumpWeight);
     const body=ground+jumpWeight;
     const stanceY=mix(.907,.866,run)+pose[0]*(1.25-.46*run)-.012*jog;
-    const hipY=mix(.893,stanceY,ground)-.26*surf-(.19-.079*ground*run)*load
-      +.022*surf*sin(time*5)+.003*sin(time*2.7);
+    // Rest just below full reach (.091 boot + .86 leg). Keep the
+    // deeper action poses as the character leaves the standing stance.
+    const rest=(1-ground)*(1-surf)*(1-air)*(1-swim)*(1-load);
+    const hipY=.051*rest+mix(.893,stanceY,ground)-.26*surf-(.19-.079*ground*run)*load
+      +.022*surf*sin(time*5)+.0015*sin(time*2.7);
     const water=world?.bend;
     const draw=(water?.pose||0)*(1-.73*swim)*(1-.55*air);
     const cast=draw>0?castPose(water,yaw):null;
     const base=draw*(1-moving)*(1-surf)*(1-air)*(1-swim)*(1-load);
     const torsoWeight=draw*(1-.66*surf)*(1-.37*moving);
-    const hip=[1.6*ground*pose[1]-.066*bank,mix(hipY,.905+.012*sin(2*beat-.78),swim),-.065*(load+surf)];
+    const hip=[rest*(.012+.005*sin(time*1.38))+1.6*ground*pose[1]-.066*bank,mix(hipY,.905+.012*sin(2*beat-.78),swim),-.065*(load+surf)];
     if(cast){
       hip[0]+=cast.x*base;hip[1]-=cast.drop*base;hip[2]+=cast.z*base;
     }
-    const pitch=.045+body*(pose[5]+.14-.07*run)+.26*load+.27*surf+.012*accel+.12*grade;
+    const pitch=.045-.028*rest+body*(pose[5]+.14-.07*run)+.26*load+.27*surf+.012*accel+.12*grade;
     for(let k=0;k<2;k++){
       const sign=k?-1:1,foot=feet[k],phase=(cycle+.5*k)%1;
       const swing=clamp((phase-duty)/(1-duty)),track=8+12*k;
@@ -156,7 +159,10 @@ export function explorerMotion(){
       let y=.091+moving*lift*(.021+.86*sole);
       // Reach the measured apex, then keep clearance until the actual
       // strike instead of letting an overlong target lift the knee again.
-      const arc=4*swing*(1-swing);
+      // Zero vertical velocity at contact without a mid-swing plateau.
+      const parabola=4*swing*(1-swing);
+      // Keep the quicker clearance at sprint toe-off.
+      const arc=mix(parabola*parabola*(2-parabola),parabola,smooth(paceBlend-1));
       y=Math.max(y,.091+moving*arc*(.085+.082*run));
       foot.pole=clamp((pose[track+4]-sign*.085)*3,-.18,.18)*body;
       // A planted sole retains its world position while the hips turn.
@@ -182,7 +188,7 @@ export function explorerMotion(){
       // allowing the pelvis to settle before the leg reaches its limit.
       foot.approach=smooth((swing-.72)/.28)*(1-smooth(paceBlend-1))*ground;
       x=mix(x,sign*.165-.045*bank,surf);
-      z=mix(z,sign*.286,surf);
+      z=mix(z,sign*.286,surf)+sign*.036*rest;
       y=mix(y,.091-.025*Number(!!ride?.water),surf);
       const leadFoot=sign===lead;
       const landingZ=moving*(leadFoot ? strike : mix(-.33,-.44,run));
@@ -194,7 +200,7 @@ export function explorerMotion(){
       const kick=sign*sin(beat*3);
       foot.target=[x,follow(channel,mix(mix(y,jumpY,airborne),.64+.12*kick,swim),dt,launch||landing),
         follow(channel+1,mix(mix(z,jumpZ,airborne),-.76,swim),dt,launch||landing)];
-      foot.yaw=mix(0,.88-.22*sign,surf)+turn*.48;
+      foot.yaw=-sign*.10*rest+mix(0,.88-.22*sign,surf)+turn*.48;
       foot.pitch=follow(channel+2,mix(bootPitch,jumpPitch,airborne)+1.13*swim,dt,launch||landing);
       if(cast && sign===cast.lead){
         const step=cast.plant*(1-moving)*(1-surf)*(1-air)*(1-swim)*(1-load);
@@ -203,7 +209,9 @@ export function explorerMotion(){
         foot.target[2]+=cast.stride*step;
         foot.yaw-=sign*cast.toe*step;
       }
-      if(flying||swimming||sliding)foot.height=foot.slope=0;
+      foot.riding=sliding && !ride.water;
+      foot.rest=rest;
+      if(flying||swimming||ride?.water)foot.height=foot.slope=foot.bank=0;
     }
     const split=Math.tanh(1.46*(feet[0].target[2]-feet[1].target[2]))*1.21;
     const driveTwist=-split*ground*(1-surf)*(1-swim);
@@ -248,13 +256,13 @@ export function explorerMotion(){
       const protract=sign*pose[track+7]*body;
       socket(m[18+k],m[1],sign*.068,.413,chestYaw+.15*protract,lean,
         tilt+weightShift+sign*.095*(1+pose[track+6])*body);
-      const shoulder=at(m[18+k],sign*.207,.42);
+      const shoulder=at(m[18+k],sign*.215,.42);
       const balance=sign*(.64+.10*sin(4*time))+.45*bank;
-      const reach=balance*surf-.38*gather+.34*impact;
-      const spread=.115+surf*(.69+.17*sign*bank+.11*sign)+.02*sin(time*2+sign);
+      const reach=rest*(-.11+.036*sign)+balance*surf-.38*gather+.34*impact;
+      const spread=.115+.035*rest+surf*(.69+.17*sign*bank+.11*sign)+.02*sin(time*2+sign);
       const elbowFlex=mix(.25+.29*load,.31,surf);
       const upper=[sign*sin(spread),-cos(reach)*cos(spread),sin(reach)*cos(spread)];
-      const fore=unit([sign*(.04+surf*.71),-cos(reach+elbowFlex),sin(reach+elbowFlex)]);
+      const fore=unit([sign*(.04-.135*rest+surf*.71),-cos(reach+elbowFlex),sin(reach+elbowFlex)]);
       const weight=(ground+air)*(1-surf)*(1-swim);
       // Restore arm drive relative to the wider suit shoulders.
       // The source is a theatrical leap. Bend the arms toward the ribs
@@ -302,7 +310,10 @@ export function explorerMotion(){
     const p=foot.target.slice();
     p[1]+=foot.height||0;
     const ankle=leg(m,j,foot.hip,p,foot.yaw,foot.yaw-foot.pole);
-    torso(m[j+2],ankle,foot.yaw,foot.pitch+(foot.slope||0));
+    // Bank about the boot's own heading, including the turned-out surf stance.
+    const a=foot.pitch+(foot.slope||0),g=foot.bank||0;
+    const c=cos(foot.yaw),s=sin(foot.yaw);
+    frame(m[j+2],ankle,unit([-s*sin(a)-c*g*cos(a),cos(a),c*sin(a)-s*g*cos(a)]),[c,g,s]);
   }
   const shadow={heading:new Float32Array(2),paws:new Float32Array(16),length:.46,width:.29};
   function sampleGroundShadow(x,y,z,b){
@@ -325,26 +336,34 @@ export function explorerMotion(){
     let drop=0;
     for(let i=0;i<2;i++){
       const f=feet[i],old=f.height||0;
-      const stance=f.support ? 1 : 1-smooth((f.target[1]-.095)/.14);
+      const stance=f.support ? 1 : Math.max(f.approach,1-smooth((f.target[1]-.095)/.19));
       // Sample both sole ends relative to the already banked player
       // basis. Only residual grade should reach the boot joint.
-      const gapAt=reach=>{
-        // Compare terrain to the uncorrected support plane. Measuring
-        // the airborne sole here feeds swing height back into IK.
-        const p=[f.target[0]-sin(f.yaw)*reach,0,f.target[2]+cos(f.yaw)*reach];
-        const gx=x+b[0]*p[0]+b[3]*p[1]+b[6]*p[2];
-        const gz=z+b[2]*p[0]+b[5]*p[1]+b[8]*p[2];
-        return ground(gx,gz)-(y+b[1]*p[0]+b[4]*p[1]+b[7]*p[2]);
+      const s=sin(f.yaw),c=cos(f.yaw);
+      const gapAt=(reach,side=0)=>{
+        const u=f.target[0]-s*reach+c*side,v=f.target[2]+c*reach+s*side;
+        return ground(x+b[0]*u+b[6]*v,z+b[2]*u+b[8]*v)-(y+b[1]*u+b[7]*v);
       };
       const heel=gapAt(-.09),toe=gapAt(.19);
-      const gap=mix(heel,toe,.5+.5*f.toe);
-      const slope=f.slope||0;
+      const across=(gapAt(0,.065)-gapAt(0,-.065))/.13;
+      // A vertical height error converts to local lift via the projection
+      // of the terrain normal onto the player's tilted up vector.
+      const along=(toe-heel)/.28;
+      const projection=b[4]/Math.max(.65,1+b[1]*(c*across-s*along)+b[7]*(s*across+c*along));
       const flat=stance*(1-smooth(Math.abs(f.pitch)/.28));
-      f.slope=mix(slope,flat*clamp(-Math.atan2(toe-heel,.28),-.33,.33),response);
-      f.height=mix(old,clamp(gap+Math.sin(f.slope)*(.05+.14*f.toe),-.15,.24)*stance,response);
-      if(f.support){
+      const rate=f.riding ? -Math.expm1(-64*dt) : response;
+      f.slope=mix(f.slope||0,flat*clamp(-Math.atan(along*projection),-.46,.46),rate);
+      f.bank=mix(f.bank||0,flat*clamp(across*projection,-.48,.48),rate);
+      // Sample inside the footprint too. The surf trench curves across
+      // the boot, so interpolating between its two edges leaves it floating.
+      const center=f.riding ? (gapAt(.05)-along*.05)*projection : mix(heel,toe,.09/.28)*projection;
+      const ankle=.091*(hypot(1,Math.tan(f.slope),f.bank)-1);
+      const lift=mix(center+ankle,toe*projection+.19*sin(f.slope),f.toe);
+      f.height=mix(old,clamp(lift,-.18,.24)*stance,rate);
+      if(f.support || f.riding || f.rest>.01){
         const dx=f.target[0]-f.hip[0],dz=f.target[2]-f.hip[2];
-        drop=Math.min(drop,f.target[1]+f.height+Math.sqrt(Math.max(.49,.855**2-dx*dx-dz*dz))-f.hip[1]);
+        const limit=f.target[1]+f.height+Math.sqrt(Math.max(.49,.855**2-dx*dx-dz*dz));
+        drop=Math.min(drop,(limit-f.hip[1])*(f.support||f.riding ? 1 : f.rest));
       }
     }
     // Lower the pelvis and all its descendants together for downhill

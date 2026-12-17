@@ -162,7 +162,7 @@ export function drumcapColonies(items,heightAt) {
 }
 
 export function fieldSpecimens(items,heightAt) {
-  const pos=[], material=[], pattern=[], normals=[], roots=[], indices=[], batches=[];
+  const pos=[], material=[], pattern=[], normals=[], roots=[], indices=[], farIndices=[], batches=[];
   const shoots=drumcapColonies(items,heightAt);
   function stack(item,offsetX,offsetZ,steps,profile,angle) {
     const first=pos.length/3;
@@ -194,6 +194,16 @@ export function fieldSpecimens(items,heightAt) {
         indices.push(a-steps,a,b-steps,b-steps,a,b);
       }
     }
+    // Reuse the same skin, normals and wind anchors at distance. Retain
+    // the lip and stalk silhouette even for the smallest satellites.
+    const rows=item.cap?[0,2,4,6,7]:[0,2,3,4,6,8,10];
+    const sides=Math.max(6,Math.ceil(steps/2));
+    const vertex=(row,i)=>first+row*steps+Math.round(i*steps/sides)%steps;
+    for(let j=1;j<rows.length;j++)for(let i=0;i<sides;i++){
+      const a=vertex(rows[j-1],i),b=vertex(rows[j-1],i+1);
+      const c=vertex(rows[j],i),d=vertex(rows[j],i+1);
+      farIndices.push(a,c,b,b,c,d);
+    }
   }
   function grow(item){
     if(item.cap){
@@ -214,7 +224,7 @@ export function fieldSpecimens(items,heightAt) {
   // One indexed draw per visible colony. A shared ring vertex carries
   // one normal and one wind/contact lookup across all six incident faces.
   function batch(group,reach){
-    const first=indices.length,start=pos.length;
+    const first=indices.length,farFirst=farIndices.length,start=pos.length;
     if(!group.length)return;
     for(const item of group) grow(item);
     let x0=Infinity,z0=Infinity,y0=Infinity,x1=-Infinity,z1=-Infinity,y1=-Infinity;
@@ -223,7 +233,7 @@ export function fieldSpecimens(items,heightAt) {
       y0=Math.min(y0,pos[i+1]); y1=Math.max(y1,pos[i+1]);
       z0=Math.min(z0,pos[i+2]); z1=Math.max(z1,pos[i+2]);
     }
-    batches.push({first,count:indices.length-first,x:(x0+x1)/2,z:(z0+z1)/2,reach,
+    batches.push({farFirst,farCount:farIndices.length-farFirst,first,count:indices.length-first,x:(x0+x1)/2,z:(z0+z1)/2,reach,
       x0,z0,y0:y0-1,y1:y1+1,width:x1-x0,depth:z1-z0,pad:1});
   }
   batch(items.slice(0,3),50);
@@ -246,6 +256,6 @@ export function fieldSpecimens(items,heightAt) {
     const k=127/(Math.hypot(normals[i],normals[i+1],normals[i+2])||1);
     for(let j=i;j<i+3;j++)normals[j]=Math.round(normals[j]*k);
   }
-  return {batches,indices:new Uint32Array(indices),roots:new Float32Array(roots),normals:new Int8Array(normals),
+  return {batches,farIndices:new Uint32Array(farIndices),indices:new Uint32Array(indices),roots:new Float32Array(roots),normals:new Int8Array(normals),
     pattern:new Float32Array(pattern),pos:new Float32Array(pos),material:new Float32Array(material)};
 }

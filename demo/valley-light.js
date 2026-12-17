@@ -1,5 +1,5 @@
 // Sky occlusion, ground height and water level share a half-metre texel. Only
-// static geometry is baked. Moisture, glow and the light in the air stay live.
+// static geometry is baked. Moisture and the light in the air stay live.
 export function groundAtlas(size, extent, groundAt, waterAt, addOccluders) {
   const step = extent / size, ground = new Float32Array(size * size);
   const water = new Float32Array(ground.length);
@@ -166,11 +166,10 @@ void main(){
     vec3 incident=vec3(.021,.040,.068);
     if(uNight<.999) incident=mix(vec3(.10,.14,.17)+uStarTint*vec3(3.95,3.03,2.02)*phase*directSun(wp)*daylight*(1.-.88*uStorm)*smoothstep(.01,.18,uStarDir.y),incident,uNight);
     if (uNight > 0.001) {
-      float glow = glowI(textureLod(uGlow, uv, 0.).r);
+      // Contact glow is a surface field. Sampling it along a vertical
+      // column of mist turns every footprint into a shaft of light.
       vec3 colony = textureLod(uFloraSpill, uv, 0.).rgb;
-      float strength = max(max(colony.r, colony.g), colony.b);
-      vec3 hue = mix(glowCol(wp.xz), colony / max(strength, 0.001), smoothstep(0.02, 0.16, strength));
-      incident += uNight * uNight * (0.42 * colony + 3.8 * glow * hue);
+      incident += uNight*uNight*.64*colony*exp(-max(0.,above)*.74);
     }
     light += transmission * scatter * incident;
     transmission *= 1.-scatter;

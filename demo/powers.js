@@ -61,7 +61,8 @@ export function powerMenu(read,save){
   try{saved=JSON.parse(read('powers'));}catch{}
   const slots=loadSlots(saved),root=document.getElementById('powers');
   const icons=powers.map(([, ,path])=>`<svg viewBox="0 0 36 24" aria-hidden="true"><path d="${path}"/></svg>`);
-  const actions=Array.from(document.querySelectorAll('[data-power]'));
+  // DOM order is left, chord, right. Persisted indices and inputs remain left, right, chord.
+  const actions=[],sockets=[];
   let selected=0,touch=-1,last=-1;
   const control=bendControls(),free=document.getElementById('freeBend');
   const readout=free.querySelector('span');
@@ -91,7 +92,9 @@ export function powerMenu(read,save){
     root.querySelectorAll('.branch')[id<3?0:1].append(button);
     return button;
   });
-  const sockets=actions.map((a,i)=>{
+  for(const a of document.querySelectorAll('[data-power]')){
+    const i=Number(a.dataset.power);
+    actions[i]=a;
     const b=document.createElement('button');
     b.type='button';row.append(b);
     b.onclick=()=>{selected=i;refresh();hint.textContent='Choose a power for '+bindings[i]+'.';};
@@ -105,13 +108,14 @@ export function powerMenu(read,save){
       e.preventDefault();e.stopPropagation();
       if(type==='keydown'){touch=i;if(!e.repeat)control.press(i);}else stop();
     });
-    return b;
-  });
+    sockets[i]=b;
+  }
   function refresh(){
     slots.forEach((id,i)=>{
       const [name,info]=powers[id];
-      sockets[i].innerHTML='<small>'+bindings[i]+' · '+powerKeys[i].slice(-1)+'</small>'+name;
+      sockets[i].innerHTML=icons[id]+'<small>'+bindings[i]+' · '+powerKeys[i].slice(-1)+'</small>'+name;
       sockets[i].setAttribute('aria-pressed',String(i===selected));
+      actions[i].dataset.element=id<3?'water':'ice';
       actions[i].title=info;
       actions[i].innerHTML=icons[id]+'<span>'+name+'</span><kbd class="input-key" data-pad="'+bindings[i]+'">'+powerKeys[i].slice(-1)+'</kbd>';
     });

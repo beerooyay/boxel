@@ -176,12 +176,21 @@ void main() {
     vec3 local=vCoatPosition*.01;
     vec2 uv=vec2(local.x+.73*local.z,local.y);
     float cloth=1.-step(.947,vCoat), metal=1.-step(.002,abs(vCoat-.953));
-    float weave=vnoise(uv*570.);
+    // Staggered twill follows bind space. Fade yarn and finer fibres
+    // independently before they shimmer at gameplay distance.
+    float footprint=length(fwidth(uv));
+    float yarn=1.-smoothstep(.001,.005,footprint);
+    float fibre=1.-smoothstep(.0004,.0018,footprint);
     float wear=vnoise(uv*68.);
-    float resolved=1.-smoothstep(.001,.004,length(fwidth(uv)));
-    vec3 base=vFur*(.93+.14*wear+.23*cloth*resolved*(weave-.5));
+    vec2 threads=vec2(uv.x+uv.y*.65,uv.y-uv.x*.65);
+    float weave=sin(threads.x*1120.+.72*sin(threads.y*1470.));
+    float nap=vnoise(uv*490.)-.5;
+    vec3 base=vFur*(1.+(.11+.12*cloth)*(wear-.5)
+      +cloth*(yarn*(.105*weave+.28*nap)+fibre*.085*sin(threads.y*3100.)));
     float wet=max(uAnimalWet,.85*(1.-smoothstep(-.03,.07,-vWaterLight.x)) * step(.01,uAnimalWet));
     vec3 lit=pbr(base*(1.-.24*wet),mix(.49+.34*cloth-.14*metal,.28,wet),.53*metal,N,V,vWP);
+    float grazing=pow(1.-clamp(dot(N,V),0.,1.),3.);
+    lit+=sqrt(base)*ambient(N)*(.42+.92*grazing)*cloth*(1.-wet);
     o=vec4(tonemap(fogged(lit,vWP)),0.);
     return;
   }

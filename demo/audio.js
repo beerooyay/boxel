@@ -5,12 +5,12 @@
 
 const SPEED_OF_SOUND = 343;
 
-export function createAudio() {
+export function createAudio(volume = 1) {
   const Context = window.AudioContext || window.webkitAudioContext;
   if (!Context) return null;
   const ctx = new Context();
   const master = ctx.createGain();
-  master.gain.value = 0.85;
+  master.gain.value = 0.85 * volume;
   const limiter = ctx.createDynamicsCompressor();
   limiter.threshold.value = -10; limiter.ratio.value = 6;
   master.connect(limiter).connect(ctx.destination);
@@ -71,7 +71,7 @@ export function createAudio() {
     o.start(at); o.stop(at + decay + 0.05);
   };
 
-  let nextChirp = 0, muted = false;
+  let nextChirp = 0;
   return {
     resume() { if (ctx.state !== 'running') ctx.resume().catch(() => {}); },
     suspend() { if (ctx.state === 'running') ctx.suspend().catch(() => {}); },
@@ -80,7 +80,7 @@ export function createAudio() {
       limiter.connect(output);
       return { track: output.stream.getAudioTracks()[0], disconnect: () => limiter.disconnect(output) };
     },
-    toggle() { muted = !muted; smooth(master.gain, muted ? 0 : 0.85, 0.08); return !muted; },
+    setVolume(level) { smooth(master.gain, .85*level, .08); },
     /** Once a frame: the weather, the night, and how far the water is, with its bearing (radians, 0 ahead, + right). */
     update({ wind: strength, gust, height, night, storm, falls: [fallDistance,fallBearing], river: [riverDistance, riverBearing], lake: [lakeDistance, lakeBearing] }) {
       const g = Math.max(0, gust);
