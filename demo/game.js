@@ -1,3 +1,4 @@
+import { mobileCamera } from './mobile-camera.js';
 import {elementContacts} from './element-contact.js';
 import {createFields} from './elements.js';
 import {elementRenderer} from './element-renderer.js';
@@ -272,6 +273,14 @@ async function loadEngine() {
 const canvas = document.getElementById('gl');
 const gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: TEST, powerPreference: 'high-performance' });
 if (!gl) fail('WebGL2 is not available in this browser.');
+const cameraQueue = touch && !TEST ? mobileCamera(gl,window) : null;
+const recovering = cameraQueue?.recovery;
+if (recovering) {
+  const notice = document.createElement('div');
+  notice.className = 'status';
+  notice.textContent = 'Previous turn interrupted · using lower memory graphics this session';
+  document.getElementById('status').after(notice);
+}
 function fail(msg) { const el = document.getElementById('err'); el.hidden = false; el.textContent = msg; throw new Error(msg); }
 
 // Shaders compile in the GPU process, on worker threads where the driver allows it. Every program is queued here
@@ -2006,6 +2015,9 @@ void main(){
   vWP = vec3(aXZ.x, aWater.x + vWave, aXZ.y); vDepth = aWater.y; vCurrent = aWater.zw; gl_Position = project(vWP);
 }`;
 const waterFragment = bendField + plungeGLSL + `uniform sampler2D uRefl, uUnder; uniform vec2 uRes, uRightXZ; uniform float uMirrorLevel;
+uniform mat4 uPreviousMirror;
+uniform vec4 uMirrorBounds;
+uniform bool uReuseMirror;
 in vec3 vWP; in float vDepth, vWave, vGust; in vec2 vCurrent; in vec2 vBedSlope; out vec4 o;
 #ifdef LIFTED_WATER
 in vec3 vSkin;
@@ -2139,6 +2151,14 @@ void main(){
   float frame = smoothstep(0., 0.06, min(min(suv.x, suv.y), min(1. - suv.x, 1. - suv.y)));
   vec2 warped = suv + distortion * mix(0.095, 0.22, NdV) * frame;
   float planar = 1. - smoothstep(0.08, 0.85, abs(level - uMirrorLevel));
+  // Project the water into the cached view as the camera turns. Fade
+  // newly revealed edges to sky rather than sampling outside its scissor.
+  if (uReuseMirror) {
+    vec4 q = uPreviousMirror * vec4(vWP,1.);
+    warped += q.xy / max(q.w,.001) * .5 + .5 - suv;
+    vec2 margin = min(warped-uMirrorBounds.xy,uMirrorBounds.zw-warped);
+    planar *= smoothstep(0.,.035,min(margin.x,margin.y));
+  }
   vec3 refl = texture(uRefl, clamp(warped, 0., 1.)).rgb;
   if (planar < 1.) {
     vec3 ray = reflect(-V, N), sky = skyBase(ray);
@@ -4071,6 +4091,7 @@ const reflectionVP = new Float32Array(16);
 // devices reuse the last reflection briefly while the view is steady.
 // Water normals, wakes and refraction still run at display cadence.
 let lastReflection=-Infinity;
+const mirrorView=new Float32Array(16), mirrorBounds=new Float32Array(4);
 const reflectedEye=new Float32Array(3), reflectedForward=new Float32Array(3);
 function refreshReflection(eye,forward,t,w,h) {
   // At a slow cadence a fixed 24 Hz threshold can trigger the expensive
@@ -4078,7 +4099,7 @@ function refreshReflection(eye,forward,t,w,h) {
   const interval=renderScale<.9 ? 1/14 : 1/24;
   if (!touch || TEST || w!==reflW || h!==reflH || t<lastReflection || t-lastReflection>=interval) return true;
   for(let i=0;i<3;i++)
-    if(Math.abs(eye[i]-reflectedEye[i])>.04 || Math.abs(forward[i]-reflectedForward[i])>.005) return true;
+    if(Math.abs(eye[i]-reflectedEye[i])>.55 || Math.abs(forward[i]-reflectedForward[i])>.17) return true;
   return false;
 }
 function ensureRefl(w, h) {
@@ -4837,7 +4858,7 @@ async function chooseAnimal(species, seed=individualSeed(species,readPreference)
   if (fox?.species === species && fox.seed === seed) return;
   status.textContent = 'Loading ' + species.label + '…';
   try {
-    const next = await loadPlayerAnimal(gl, ANIMAL, species, seed);
+    const next = await loadPlayerAnimal(gl, ANIMAL, species, seed, recovering ? 1024 : 0);
     if (version !== selection) { next.dispose(); return; }
     const previous = fox;
     fox = next;
@@ -4894,7 +4915,7 @@ let stick = { x: 0, y: 0, id: null }, lookLast = null;
 // A pointer capture can end independently of a finger still on the screen.
 // Mouse handlers must never clear the position of an active camera touch.
 const cameraTouch = { id:null, x:0, y:0 };
-let checkSwipe=false, checkCameraFrame=false;
+
 
 function camBasis(yaw, pitch) {
   const f = [Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), -Math.cos(pitch) * Math.cos(yaw)];
@@ -5514,7 +5535,7 @@ function common(p, eye, VP, mirror, t) {
   gl.uniform1f(p.u('uLocalAirReach'), mirror > 0 ? localAirReach : 0);
   gl.uniform1f(p.u('uMirror'), mirror); gl.uniform1f(p.u('uClip'), mirror < 0 ? reflectionLevel - 0.02 : -1e9);
 }
-const indexedMultiDraw = gl.getExtension('WEBGL_multi_draw');
+const indexedMultiDraw = !recovering && gl.getExtension('WEBGL_multi_draw');
 function drawIndexedPatches(mesh, planes, eye, focalPixels, waterRegion, useWater) {
   const { drawCounts, byteOffsets } = mesh;
   let runs = 0, end = -1, activeShader;
@@ -5678,7 +5699,7 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   // Don't supersample a large desktop past 5.3 MP. With 4x HDR MSAA,
   // each extra megapixel alone costs 48 MB for multisample colour/depth.
   const pixels = Math.max(1, canvas.clientWidth * canvas.clientHeight);
-  const budget = lightMode ? 450_000 : touch ? 900_000 : Math.max(pixels,5_300_000);
+  const budget = lightMode || recovering ? 450_000 : touch ? 900_000 : Math.max(pixels,5_300_000);
   const pixelCap = TEST ? 2 : Math.sqrt(budget / pixels);
   const dpr = Math.min(devicePixelRatio || 1, touch ? 1.5 : 2, pixelCap) * renderScale;
   const outputWidth = Math.max(1, Math.floor(canvas.clientWidth * dpr));
@@ -5756,6 +5777,8 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
       channelLevel * (1 - sm(metres(5), metres(14), Math.abs(cam.eye[0] - channelX))));
     const outlet=outletAt(cam.eye[0],cam.eye[2]);
     if(outlet) reflectionLevel=outlet.level*(1-sm(outlet.width,outlet.width+metres(8),outlet.d));
+    mirrorView.set(VP);
+    mirrorBounds.set(waterInView);
     reflectionVP.set(VP);
     for (let i = 0; i < 4; i++) reflectionVP[12 + i] += 2 * reflectionLevel * VP[4 + i];
     ensureRefl(rw, rh);
@@ -5790,6 +5813,11 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
       gl.uniform2f(shader.u('uRes'), w, h);
       gl.uniform2f(shader.u('uRightXZ'), b.r[0], b.r[2]);
       gl.uniform1f(shader.u('uMirrorLevel'), reflectionLevel);
+      gl.uniform1i(shader.u('uReuseMirror'), !refresh);
+      if (!refresh) {
+        gl.uniformMatrix4fv(shader.u('uPreviousMirror'),false,mirrorView);
+        gl.uniform4fv(shader.u('uMirrorBounds'),mirrorBounds);
+      }
     }
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, reflTex);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -5915,6 +5943,7 @@ function adaptDensity(rawDt) {
 let capture, updateFieldHud;
 function frame(now) {
   requestAnimationFrame(frame);
+  if (started && cameraQueue && !cameraQueue.ready(now)) return;
   if (frameLimit) {
     const interval = 1000 / frameLimit;
     if (now + .5 < nextFrameAt) return;
@@ -5946,13 +5975,8 @@ function frame(now) {
   wind.update(dt, storm);
   const weatherSun = day === 'still' ? starDirection[1] : starAt(dayAngle)[1];
   clouds.advance(skyDt, sm(0, 0.41, weatherSun), storm, simT + weatherLead, terrainState.moisture.sheet);
-  if (checkCameraFrame) window.cameraCheck('Rendering camera turn');
   render(simT, undefined, texGlow, dt);
-  if (checkCameraFrame) {
-    checkCameraFrame=false;
-    window.cameraCheck('Turn submitted to GPU');
-    requestAnimationFrame(()=>window.cameraCheck('Next frame reached'));
-  }
+  if (started) cameraQueue?.submit(now);
   capture?.frame(now);
   if (!started) return;
   if (!GRASS_LAB && !TEST && !menu.open && !gallery.open) {
@@ -6136,10 +6160,6 @@ function bindInput() {
       if (stick.id === null && t.clientX < innerWidth * 0.45 && t.clientY > innerHeight * 0.35) { stick.id = t.identifier; stick.cx = sr.left + sr.width / 2; stick.cy = sr.top + sr.height / 2; moveStick(t); }
       else if (cameraTouch.id === null) {
         cameraTouch.id=t.identifier;
-        if (window.cameraCheck) {
-          window.cameraCheck('Camera touch began');
-          checkSwipe=true;
-        }
         cameraTouch.x=t.clientX;
         cameraTouch.y=t.clientY;
       }
@@ -6150,11 +6170,7 @@ function bindInput() {
     for (const t of e.changedTouches) {
       if (t.identifier === stick.id) moveStick(t);
       else if (t.identifier === cameraTouch.id) {
-        if (checkSwipe) {
-          window.cameraCheck('First camera movement');
-          checkSwipe=false;
-          checkCameraFrame=true;
-        }
+        if (started) cameraQueue?.turn(performance.now());
         look(t.clientX-cameraTouch.x,t.clientY-cameraTouch.y,.006);
         cameraTouch.x=t.clientX;
         cameraTouch.y=t.clientY;
