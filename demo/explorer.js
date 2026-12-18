@@ -1,3 +1,4 @@
+import { pivotSteps } from './aven-pivot.js';
 import { jumpDrive } from './aven-motion.js';
 import { walkSpeed,runSpeed } from './fox-motion.js';
 import { groundTravel } from './tarnid-locomotion.js';
@@ -81,6 +82,8 @@ export function explorerMotion(){
   const m=Array.from({length:20},(_,i)=>matrices.subarray(i*16,i*16+16));
   const feet=[{},{}],clips=motionClips(),follow=inertialChannels();
   const {pose,leap}=clips;
+  const pivotBoots=pivotSteps([[.118,0,.036],[-.118,0,-.036]],1);
+  const ankles=[m[5].subarray(12,15),m[11].subarray(12,15)];
   let paddle=0,look=0,time=0,cycle=0,moving=0,run=0,turn=0,bank=0,load=0,surf=0,swim=0,air=0,speed=0,accel=0;
   let ribTurn=0,paceBlend=0,terrainDrop=0,extensionDrop=0;
   let gait='Idle',lastYaw=null,lead=1;
@@ -92,6 +95,8 @@ export function explorerMotion(){
     const yaw=world?.yaw??0,dyaw=lastYaw===null?0:Math.atan2(sin(yaw-lastYaw),cos(yaw-lastYaw));
     lastYaw=yaw;
     const travel=world ? Math.sign(distance||1)*Math.max(Math.abs(distance),.20*Math.abs(dyaw)) : distance;
+    const steps=pivotBoots(dt,world,ankles,!flying && !swimming && !sliding && !scramble && push<0);
+    const pivotWeight=steps?.[0].weight??0;
     // Carry the forward knee into flight, including during leg recovery.
     const launch=flying && gait!=='Leap';
     if(launch)lead=m[4][14]>=m[10][14]?1:-1;
@@ -135,7 +140,7 @@ export function explorerMotion(){
     const airborne=air*(flying?1:0);
     const jumpWeight=airborne*(1-.55*land);
     clips.update(cycle,paceBlend,flight,lead,jumpWeight);
-    const body=ground+jumpWeight;
+    const body=ground*(1-.68*pivotWeight)+jumpWeight;
     const compression=mix(.044,.085,run)-pose[0]*(1.25-.46*run)+.012*jog;
     // Share the landing load across both legs before the leading boot
     // plants. The window straddles the cyclic clip boundary.
@@ -160,6 +165,11 @@ export function explorerMotion(){
     const hip=[.025*stanceShift+1.6*ground*pose[1]-.066*bank,mix(hipY,.905+.012*sin(2*beat-.78),swim),-.065*(load+surf)];
     if(cast){
       hip[0]+=cast.x*base;hip[1]-=cast.drop*base;hip[2]+=cast.z*base;
+    }
+    // Transfer weight onto the supporting side before the free leg opens.
+    if(steps){
+      hip[0]=mix(hip[0],.37*(steps[1].lift-steps[0].lift),pivotWeight);
+      hip[1]=mix(hip[1],.882+.09*(steps[0].lift+steps[1].lift)-.18*load,pivotWeight);
     }
     const pitch=.045-.028*rest-.017*inhale+body*(pose[5]+.14-.07*run)+.26*load+.27*surf+.012*accel+.12*grade;
     for(let k=0;k<2;k++){
@@ -196,6 +206,7 @@ export function explorerMotion(){
         const s=sin(yaw),c=cos(yaw);
         if(!foot.lock){
           foot.wx=world.x-c*x+s*z;foot.wz=world.z-s*x-c*z;
+          foot.bearing=yaw+turn*.48;
         }
         const dx=foot.wx-world.x,dz=foot.wz-world.z;
         // A planted boot can be half a metre behind the body when
@@ -245,6 +256,13 @@ export function explorerMotion(){
       foot.target=[x,follow(channel,mix(mix(y,jumpY,airborne),.64+.12*kick,swim),dt,launch||landing),
         follow(channel+1,mix(mix(z,jumpZ,airborne),-.76*span/.86,swim),dt,launch||landing)];
       foot.yaw=-sign*.10*rest+mix(0,.88-.22*sign,surf)+turn*.48;
+      // Keep the planted boot's bearing as well as its position. Let the
+      // heel swivel into the next stride as it rolls off the toe.
+      if(world && support){
+        const delta=foot.bearing-yaw-foot.yaw;
+        const twist=clamp(Math.atan2(sin(delta),cos(delta)),-.38,.38);
+        foot.yaw+=twist*(1-rollOff)*smooth(moving)*(1-pivotWeight);
+      }
       foot.pitch=follow(channel+2,mix(bootPitch,jumpPitch,airborne)+1.13*swim,dt,launch||landing);
       if(cast && sign===cast.lead){
         const step=cast.plant*(1-moving)*(1-surf)*(1-air)*(1-swim)*(1-load);
@@ -252,6 +270,22 @@ export function explorerMotion(){
         foot.target[1]+=.064*4*step*(1-step);
         foot.target[2]+=cast.stride*step;
         foot.yaw-=sign*cast.toe*step;
+      }
+      if(steps){
+        const step=steps[k];
+        const gap=hypot(foot.target[0]-step.x,foot.target[2]-step.z);
+        const clear=.075*4*pivotWeight*(1-pivotWeight)*smooth(gap/.18);
+        foot.target[0]=mix(foot.target[0],step.x,pivotWeight);
+        foot.target[1]=mix(foot.target[1],.091+step.lift,pivotWeight)+clear;
+        foot.target[2]=mix(foot.target[2],step.z,pivotWeight);
+        foot.pitch*=1-pivotWeight;
+        foot.toe*=1-pivotWeight;
+        foot.yaw=mix(foot.yaw,-step.twist-sign*.10,pivotWeight);
+        if(pivotWeight>.5){
+          foot.lock=false;
+          foot.support=step.lift<.006;
+          foot.approach=1-smooth(step.lift/.06);
+        }
       }
       foot.riding=sliding && !ride.water;
       foot.rest=rest;

@@ -4830,7 +4830,7 @@ const contactGrid = TEST ? null : contactVolume();
 const bladeContact = TEST ? null : createBladeContact(gl,solveBlades,stampBlades,contactGrid);
 let contactOn = true, coupled = true, markContacts = false, stillGrass = true, labView = 0;
 // At the shore the animal is already looking up the eastern side of the lake.
-const foxPose = { yaw: player.yaw + (GRASS_LAB ? 0 : 0.65), turn: 0, bend: 0, backing: false, reverseYaw: null, pitch: 0, roll: 0, height: player.y, impact: 0, landingTime: 1 };
+const foxPose = { yaw: player.yaw + (GRASS_LAB ? 0 : 0.65), turn: 0, bend: 0, turnRate: 0, pitch: 0, roll: 0, height: player.y, impact: 0, landingTime: 1 };
 function indexBoulders(sc) {
   const cells = new Map();
   function insert(x,y,z,sx,sy,sz,yaw) {
@@ -4917,7 +4917,7 @@ function climbingSupport(x, z, terrain = H(x,z)) {
 }
 
 const rideContact={};
-function updateFox(dt, ground, distance, alongBody, running, groundRise) {
+function updateFox(dt, ground, distance, running, groundRise) {
   const ease = -Math.expm1(-15*dt);
   const x = player.x, z = player.z, size = Math.sqrt((fox?.contactScale ?? 1)*(fox?.bodyScale ?? 1));
   const f = Math.sin(foxPose.yaw), g = -Math.cos(foxPose.yaw);
@@ -4970,8 +4970,7 @@ function updateFox(dt, ground, distance, alongBody, running, groundRise) {
     const follow = player.swimming || skimming || player.onStone ? player.y : ground + 0.65*Math.max(0, player.y-ground);
     chase.height += (follow - chase.height) * -Math.expm1(-10*dt);
   }
-  const reverse = Math.abs(alongBody) > 0.0001 ? alongBody < 0 : foxPose.backing;
-  const stride = Math.max(distance, Math.abs(foxPose.turn)*0.33) * (reverse ? -1 : 1);
+  const stride = Math.max(distance, Math.abs(foxPose.turn)*0.33);
   const phase = player.grounded || player.swimming ? -1 : Math.min(0.94, 0.24 + 0.70*player.flight/(player.flightDuration ?? jumpDuration));
   const grade = skimming ? .38*waterPitch : player.grounded ? Math.max(-1, Math.min(1, (front-rear)/(2*span))) * sm(0.1,0.6,distance/dt) : 0;
   const travelSpeed = flying ? Math.hypot(player.vx,player.vz) : distance/dt;
@@ -5289,7 +5288,7 @@ function stepPlayer(dt) {
   }
   const ground = H(player.x, player.z), level = waterLevel(player.x, player.z);
   const draft = fox?.draft ?? 0.42, depth = Math.max(0, level - player.y);
-  const run = controller.input.run || keys.ShiftLeft || keys.ShiftRight || (stick.id !== null && len > 0.92 && mz >= -0.24);
+  const run = controller.input.run || keys.ShiftLeft || keys.ShiftRight || (stick.id !== null && len > 0.92);
   const moveYaw = GRASS_LAB && labView ? (labView === 2 ? 0 : -1.30) : player.yaw;
   const slideHeld=!!(keys.KeyC || controller.input.slide || touchSlide);
   const ride=slide.ride, wasSliding=ride.active;
@@ -5306,16 +5305,11 @@ function stepPlayer(dt) {
   if(usingSlide){
     const delta=Math.atan2(Math.sin(slide.yaw-foxPose.yaw),Math.cos(slide.yaw-foxPose.yaw));
     foxPose.turn=delta*-Math.expm1(-8*dt);foxPose.yaw+=foxPose.turn;
-    foxPose.bend=ride.lean*.24;foxPose.backing=false;foxPose.reverseYaw=null;
+    foxPose.bend=ride.lean*.24;foxPose.turnRate=0;
   }
-  let speedLimit = usingSlide ? 0 : steerFox(foxPose,mx,mz,moveYaw,run,dt,!player.grounded&&!player.swimming,true,player.swimming);
-  // While stationary, let the shoulders follow the sightline around
-  // instead of asking the arms to reach behind the character.
-  if(!usingSlide && len<.05 && bend.state.power>=6 && !bend.state.fall){
-    const delta=moveYaw-foxPose.yaw;
-    foxPose.turn=Math.atan2(Math.sin(delta),Math.cos(delta))*-Math.expm1(-10*dt);
-    foxPose.yaw+=foxPose.turn;
-  }
+  const aiming=!usingSlide && len<.05 && bend.state.power>=6 && !bend.state.fall;
+  const desired=usingSlide ? 0 : steerFox(foxPose,mx,aiming?1:mz,moveYaw,run,dt,!player.grounded&&!player.swimming,true,player.swimming);
+  let speedLimit=aiming ? 0 : desired;
   if (fox?.walk) {
     const eligible=thirdPerson && player.grounded && !player.swimming && !usingSlide && !player.scrambling;
     speedLimit=fox.walk.speed(dt,speedLimit,eligible,Math.hypot(player.vx,player.vz),len>.05);
@@ -5412,8 +5406,7 @@ function stepPlayer(dt) {
     player.stroke=(player.stroke+dt*(0.50+0.52*Math.min(2.5,travel/dt)))%1;
   }
   const speed = distance / dt, strideLen = 0.48 + 0.49 * sm(1.9, 4.2, speed);
-  const alongBody = (player.x-oldX)*Math.sin(foxPose.yaw) - (player.z-oldZ)*Math.cos(foxPose.yaw);
-  updateFox(dt,skimming?player.y:target,skimming?travel:distance,alongBody,run,
+  updateFox(dt,skimming?player.y:target,skimming?travel:distance,run,
     wasGrounded && player.grounded && ((!wasSliding && !ride.active) || (fox?.species.human && wasSliding && ride.active && !skimming)) ? rise : 0);
   if (fox) {
     const basis=foxBasis();
@@ -6705,7 +6698,7 @@ function scripted(m, frames = 900, view = 'shore') {
       if (fox && level-climbingSupport(player.x,player.z,terrain)>fox.draft+0.08) {
         player.y=level-fox.draft; player.swimming=true; player.grounded=false;
       }
-      foxPose.yaw = player.yaw; foxPose.reverseYaw = null; foxPose.pitch = foxPose.roll = 0;
+      foxPose.yaw = player.yaw; foxPose.turnRate = foxPose.turn = foxPose.bend = 0; foxPose.pitch = foxPose.roll = 0;
       jumpBuffer = 0; fox?.jump?.reset(); fox?.walk?.reset(); touchJump=false; slide.reset(); swimFromSlide=0;
       foxPose.impact = 0; foxPose.landingTime = 1;
       foxPose.height = chase.height = player.swimming ? player.y : terrain;

@@ -34,33 +34,41 @@ test('flight lands on the current support after crossing a ledge in either direc
   }
 });
 
-test('backing preserves heading and a sprint reversal turns before accelerating', () => {
-  for (const fps of [30, 60, 120]) {
-    const dt = 1/fps, pose = {yaw: 0};
-    const back = steerFox(pose, 0, -1, 0, false, dt, false);
-    assert(back < 0 && pose.backing);
-    assert.equal(pose.yaw, 0);
-    assert(steerFox(pose, 0, -1, 1.2, false, dt, false) < 0);
-    assert.equal(pose.yaw, 0, 'orbiting the camera must not redirect a backstep');
-    assert.equal(steerFox(pose, 0, -1, 0, true, dt, false), 0);
-    assert(Math.abs(pose.bend) > 0.1);
-    let speed = 0;
-    for (let i = 0; i < fps*1.5; i++) {
-      const prior = pose.yaw;
-      speed = steerFox(pose, 0, -1, 0, true, dt, false);
-      assert(Math.abs(pose.yaw-prior) <= 4.6*dt + 1e-8);
+test('back input plants and turns into forward travel, with or without sprint',()=>{
+  for(const fps of [24,30,60,120])for(const sprint of [false,true]){
+    const dt=1/fps,pose={yaw:0};
+    let speed=0;
+    for(let i=0;i<fps*1.5;i++){
+      const prior=pose.yaw;
+      speed=steerFox(pose,0,-1,0,sprint,dt,false,true);
+      assert.ok(speed>=0 && pose.yaw>=prior);
+      if(pose.yaw<Math.PI/2)assert.equal(speed,0);
+      if(!i)assert.ok(pose.bend>.1 && pose.turn<3.75*dt);
+      assert.ok(pose.turn<=3.75*dt+1e-8);
     }
-    assert(speed > 4 && Math.abs(Math.abs(pose.yaw)-Math.PI) < 0.001);
-    const prior = pose.yaw;
-    steerFox(pose, 1, 0, 0, false, dt, true);
-    assert(Math.abs(pose.yaw-prior) <= 1.7*dt + 1e-8);
+    assert.ok(Math.abs(pose.yaw-Math.PI)<.001);
+    assert.ok(Math.abs(speed-(sprint?4.8:1.8))<.001);
+    steerFox(pose,0,1,0,false,dt,true,true);
+    assert.ok(Math.abs(pose.turn)<=1.7*dt+1e-8);
   }
 });
 
-test('a running about-face finishes opposite the original heading as the camera orbits', () => {
-  const initial = -1.26, pose = {yaw: initial};
-  for (let i=0; i<120; i++) steerFox(pose, 0, -1, i/40, true, 1/60, false);
-  assert(Math.cos(pose.yaw-initial) < -0.9999);
-  assert(steerFox(pose, 0.65, -1, 2.6, false, 1/60, false) < 0);
-  assert(pose.turn < 0, 'right input steers the tail right in reverse');
+test('an about-face ignores stick jitter, then tracks diagonals and a moving camera',()=>{
+  for(const side of [-1,1]){
+    const pose={yaw:0};
+    for(let i=0;i<12;i++){
+      steerFox(pose,side*(i%2?-.015:.015),-1,0,false,1/60,false,true);
+      assert.ok(pose.turn*side>0);
+    }
+    for(let i=0;i<105;i++)steerFox(pose,side,-1,side*.35,i<40,1/60,false,true);
+    assert.ok(Math.abs(pose.yaw-side*(Math.PI*.75+.35))<.001);
+  }
+});
+
+test('releasing midway through a pivot settles without completing an unwanted turn',()=>{
+  const pose={yaw:0};
+  for(let i=0;i<10;i++)steerFox(pose,0,-1,0,false,1/60,false,true);
+  const last=pose.yaw;
+  for(let i=0;i<60;i++)assert.equal(steerFox(pose,0,0,0,false,1/60,false,true),0);
+  assert.ok(pose.yaw-last<.11 && Math.abs(pose.turn)<.0001);
 });

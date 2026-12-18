@@ -38,27 +38,29 @@ export function followFlightHeight(previous, y, vy, dt) {
 }
 
 export function steerFox(pose, mx, forward, cameraYaw, sprint, dt, airborne, steppingPivot=false, swimming=false) {
-  const strength = Math.min(1, Math.hypot(mx, forward));
-  const reverse = forward < -0.24 && -forward > Math.abs(mx)*0.9;
-  pose.backing = reverse && !sprint;
-  // When backing, the fox keeps its own heading even if the camera orbits.
-  // Lateral input steers the haunches. Commit a running about-face once per press.
-  if (reverse && sprint) pose.reverseYaw ??= pose.yaw + Math.PI;
-  else pose.reverseYaw = null;
-  let desired = cameraYaw + Math.atan2(mx, forward);
-  if (pose.backing) desired = pose.yaw - 0.42*mx;
-  else if (pose.reverseYaw !== null) desired = pose.reverseYaw + Math.atan2(-mx,-forward);
-  const error = strength > 0.04 ? Math.atan2(Math.sin(desired-pose.yaw), Math.cos(desired-pose.yaw)) : 0;
-  // Bleed speed in a tight switchback. The paws can step through the turn
-  // while the hindquarters catch up and the chest starts the new heading.
-  const freeRate=sprint ? 4.6 : 5.6;
-  const edge=Math.min(1,Math.max(0,(Math.abs(error)-.22)/.62));
-  const groundRate=steppingPivot ? freeRate+(2.65-freeRate)*edge*edge*(3-2*edge) : freeRate;
-  const rate=airborne ? 1.7 : pose.backing ? 2.4 : groundRate;
-  const turn = Math.max(-rate*dt, Math.min(rate*dt, error * -Math.expm1(-10*dt)));
-  pose.yaw += turn;
-  pose.turn = turn;
-  pose.bend = Math.max(-0.36, Math.min(0.36, 0.32*error + 0.038*turn/dt));
-  const alignment = Math.max(0, Math.cos(error-turn));
-  return strength * (pose.backing ? -1.24 : swimming ? (sprint ? 4.2 : 1.9) : sprint ? runSpeed : walkSpeed) * alignment;
+  // Every stick direction is camera-relative. Near an exact about-face,
+  // stay on the chosen side of the angle seam through small input noise.
+  const strength=Math.min(1,Math.hypot(mx,forward));
+  const directed=strength>.04;
+  const delta=cameraYaw+Math.atan2(mx,forward)-pose.yaw;
+  let error=directed ? Math.atan2(Math.sin(delta),Math.cos(delta)) : 0;
+  const prior=pose.turnRate||0;
+  if(Math.abs(error)>Math.PI-.14 && Math.abs(prior)>.15 && error*prior<0)
+    error+=Math.sign(prior)*2*Math.PI;
+
+  // Lead with the gaze, then accelerate the body through the pivot.
+  // Ease the last fraction of the arc and let go promptly on interruption.
+  const limit=airborne ? 1.7 : steppingPivot && !swimming ? 3.75 : sprint ? 4.6 : 5.6;
+  const goal=Math.max(-limit,Math.min(limit,10*error));
+  const response=directed && Math.abs(goal)>Math.abs(prior) && goal*prior>=0 ? 17 : 32;
+  const rate=goal+(prior-goal)*Math.exp(-response*dt);
+  let turn=Math.max(-limit,Math.min(limit,rate))*dt;
+  if(directed && turn*error>=0 && Math.abs(turn)>=Math.abs(error))turn=error;
+  pose.turnRate=dt>0 ? turn/dt : 0;
+  pose.yaw+=turn;
+  pose.turn=turn;
+  pose.bend=Math.max(-.36,Math.min(.36,.32*error+.038*pose.turnRate));
+  const alignment=Math.max(0,Math.cos(error-turn));
+  const speed=swimming ? (sprint ? 4.2 : 1.9) : sprint ? runSpeed : walkSpeed;
+  return directed ? strength*speed*alignment : 0;
 }

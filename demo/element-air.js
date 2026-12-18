@@ -70,8 +70,8 @@ export function windDebris(bed,level,tread,wind,windAt,limit=320){
     const pick=random();
     const kind=wet?(pick<.22?'spindrift':'drop'):pick<(bare?.83:.17)?'dust':pick<.65?'blade':'leaf';
     const size=random(),light=kind==='dust'||kind==='spindrift',drop=kind==='drop';
-    const radius=drop?.007+.014*size:wet?.072+.168*size:light?.062+.114*size:
-      kind==='blade'?.033+.066*size:.028+.054*size;
+    const radius=drop?.005+.011*size:wet?.061+.124*size:light?.08+.15*size:
+      kind==='blade'?.028+.048*size:.026+.046*size;
     const spin=(random()-.5)*15,spinAngle=random()*6.283;
     const strength=Math.min(1,Math.abs(g.force));
     const loft=Math.min(4,.5+g.lift*.65+g.r*.19);

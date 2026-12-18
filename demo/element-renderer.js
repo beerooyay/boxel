@@ -65,28 +65,33 @@ export function elementRenderer(gl,program,wind,windAt){
           if(kind<14.5)base=mix(base,vec3(.43,.135,.031),.54);
           float lit=abs(dot(N,uSunDir));
           float rib=1.-smoothstep(.0,.17,abs(p.y));
-          c=tonemap(base*(.84+.16*rib)*(ambient(N)+sun*uSunCol*(.22+.57*lit+.6*back)));
+          c=tonemap(base*(.84+.16*rib)*(ambient(N)+sun*uSunCol*(.22+.57*lit+.51*back)));
+          a*=kind<14.5?.88:.74;
         }else{
-          float edge=max(0.,1.-dot(p,p));
-          if(kind<16.5){
-            float strand=vnoise(p*3.2+wp.xz*1.67);
-            c=tonemap(vec3(.30,.192,.089)*(ambient(vec3(0.,1.,0.))+sun*uSunCol*(.47+back)));
-            a*=edge*edge*(.14+.6*strand);
-          }else{
-            vec3 sky=ambient(vec3(0.,1.,0.));
-            if(kind>17.5){
-              // Thin sheared veils of lake spray. Let the background
-              // show through and light the margins when looking into sun.
-              float spray=vnoise(p*vec2(4.,1.6)+wp.xz*2.);
-              c=tonemap(sky+sun*uSunCol*(.14+.47*back));
-              a*=edge*edge*(.14+.6*spray);
+          vec3 sky=ambient(vec3(0.,1.,0.));
+          if(kind<16.5 || kind>17.5){
+            // Rip the edges of each drifting patch apart in two dimensions.
+            // The large eddies follow the patch, the fine breakup slips through it.
+            vec2 q=p*2.4+wp.xz*1.57;
+            vec2 curl=vec2(vnoise(q),vnoise(q.yx+5.4))-.5;
+            vec2 eddy=p+.48*curl;
+            float edge=max(0.,1.-dot(eddy,eddy))*(1.-smoothstep(.52,1.,dot(p,p)));
+            float grain=vnoise(q*2.9+1.9*curl-vec2(.6,.8)*clockTime);
+            float density=edge*edge*smoothstep(.20,.81,.58*grain+.42*curl.x+.21);
+            if(kind<16.5){
+              c=tonemap(vec3(.32,.26,.19)*(sky+sun*uSunCol*(.38+.6*back)));
+              a*=density;
             }else{
-              vec3 right=normalize(vec3(V.z,0.,-V.x)+vec3(.00001,0.,0.));
-              vec3 normal=normalize(V+.55*(right*p.x+cross(V,right)*p.y));
-              float glint=pow(max(0.,dot(reflect(-V,normal),uSunDir)),12.);
-              c=tonemap(.92*sky+sun*uSunCol*(.11+.31*back*back+.7*glint));
-              a*=edge*edge;
+              c=tonemap(vec3(.39,.56,.65)*sky+sun*uSunCol*(.055+.21*back*back));
+              a*=density;
             }
+          }else{
+            float edge=max(0.,1.-dot(p,p));
+            vec3 right=normalize(vec3(V.z,0.,-V.x)+vec3(.00001,0.,0.));
+            vec3 normal=normalize(V+.55*(right*p.x+cross(V,right)*p.y));
+            float glint=pow(max(0.,dot(reflect(-V,normal),uSunDir)),12.);
+            c=tonemap(.92*sky+sun*uSunCol*(.11+.31*back*back+.7*glint));
+            a*=edge*edge;
           }
         }
       }else if(kind<2.5){
@@ -209,23 +214,28 @@ export function elementRenderer(gl,program,wind,windAt){
   function debris(m){
     const u=m.age/m.life,fade=ramp(u*10)*ramp((1-u)*3);
     const {x,y,z,radius:w,spinAngle:a}=m;
-    if(m.drop||m.light){
-      // Fine spray and loose silt stretch in the direction of travel.
+    if(m.light){
+      // Mists and dust expand as they disperse. Only individual droplets
+      // get a short velocity streak, even in the strongest vortex.
+      const spray=m.kind==='spindrift',size=w*(.77+.68*u);
+      sprite(x,y,z,size,size*(.86+.16*sin(a)),spray?18:16,
+        fade*(spray?.24:.26),.32*size*cos(a));
+      return;
+    }
+    if(m.drop){
       const {r,u:v}=basis;
       const dx=m.vx*r[0]+m.vy*r[1]+m.vz*r[2],dy=m.vx*v[0]+m.vy*v[1]+m.vz*v[2];
-      const k=1/Math.max(.001,Math.hypot(dx,dy)),h=w*(1.3+Math.min(2,.54/k));
+      const k=1/Math.max(.001,Math.hypot(dx,dy)),h=w*(1+Math.min(.64,.11/k));
       const corner=(s,t)=>{
         const i=(s*w*dy+t*h*dx)*k,j=(t*h*dy-s*w*dx)*k;
         return [x+i*r[0]+j*v[0],y+i*r[1]+j*v[1],z+i*r[2]+j*v[2]];
       };
-      const spray=m.kind==='spindrift';
-      quad(corner(-1,-1),corner(-1,1),corner(1,-1),corner(1,1),
-        m.drop?17:spray?18:16,fade*(m.drop?.72:spray?.28:.32));
+      quad(corner(-1,-1),corner(-1,1),corner(1,-1),corner(1,1),17,fade*.56);
       return;
     }
     const blade=m.kind==='blade',b=m.flutter+.53*a;
     const dx=cos(a)*cos(b),dy=sin(a),dz=cos(a)*sin(b);
-    const width=w*(blade?.104:.38),fold=.16*w;
+    const width=w*(blade?.133:.38),fold=.16*w;
     // Two tapered halves share a curled midrib.
     const tip=[x+w*dx,y+w*dy,z+w*dz],base=[x-w*dx,y-w*dy,z-w*dz];
     const rib=[x-fold*sin(a)*cos(b),y+fold*cos(a),z-fold*sin(a)*sin(b)];

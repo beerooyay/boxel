@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {explorerMotion} from '../demo/explorer.js';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {playableAnimals,explorer} from '../demo/animal-catalog.js';
@@ -46,6 +47,37 @@ test('shared traversal preserves the ground stride through a moving charge on ev
       assert.equal(launched,1);
       assert.ok(p.grounded);
       assert.ok(Math.abs(peak-(charge?5.066:3.85))<.005);
+    }
+  }
+});
+
+test('both boots and all four paws take turns lifting and holding ground through a pivot',async t=>{
+  t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
+  for(const species of [explorer,...playableAnimals]){
+    const actor=species.human ? explorerMotion() :
+      await loadPlayerAnimal(new Proxy({},{get:()=>()=>{}}),{},species);
+    if(actor.dispose)t.after(()=>actor.dispose());
+    for(const side of [-1,1]){
+      const dt=1/60, feet=species.human?2:4;
+      const lift=Array(feet).fill(0),plants=Array(feet).fill(0);
+      let previous,yaw=0;
+      for(let i=-45;i<48;i++){
+        const angle=i<0?0:side*3.75*dt;
+        yaw+=angle;
+        const c=Math.cos(yaw),s=Math.sin(yaw);
+        actor.advance(dt,Math.abs(angle)*.33,false,i<0?0:side*.36,-1,false,false,0,
+          0,0,0,-1,null,0,{x:0,z:0,yaw});
+        const pads=actor.sampleGroundShadow(0,0,0,[-c,0,-s,0,1,0,s,0,-c]).paws;
+        if(i>=0)for(let k=0;k<feet;k++){
+          const j=k*4;
+          lift[k]=Math.max(lift[k],pads[j+2]);
+          if(Math.max(pads[j+2],previous[j+2])<.02 &&
+             Math.hypot(pads[j]-previous[j],pads[j+1]-previous[j+1])<.003)plants[k]++;
+        }
+        previous=pads.slice();
+      }
+      assert.ok(lift.every(h=>h>.04),species.id+' clearance '+lift);
+      assert.ok(plants.every(n=>n>=8),species.id+' planted frames '+plants);
     }
   }
 });

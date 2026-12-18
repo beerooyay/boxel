@@ -36,7 +36,7 @@ export function groundTravel(walkSpeed, stride=0, authoredSteps=false) {
   function speed(dt,target,eligible,actual,moving=target>.02){
     if(!eligible){reset();return target;}
     if(!active){active=true;value=actual;}
-    if(target<-.02){ramp.clip='';driven=true;value=0;return target;}
+    target=Math.max(0,target);
     if(authoredSteps){
       if(moving && !driven && (ramp.clip==='Walk_Stop'||(target>.09&&actual<.16))){
         ramp.phase=ramp.clip?1-ramp.phase:0;
@@ -51,7 +51,10 @@ export function groundTravel(walkSpeed, stride=0, authoredSteps=false) {
     // Respond quickly to first input and soften the last part of braking.
     const limit=value<walkSpeed && target>value ? 13 : 6.6;
     const change=(target-value)*-Math.expm1(-21*dt);
-    value+=clamp(change,-7*dt,limit*dt);
+    // Opposing input asks for a plant and redirection. A normal release
+    // still coasts through the closing stride.
+    const brake=moving && target<.1 ? 12 : 7;
+    value+=clamp(change,-brake*dt,limit*dt);
     if(value<.015 && target<.015)value=0;
     if(ramp.clip==='Walk_Stop'){
       // The stride shortens under braking. Unwind the remaining step

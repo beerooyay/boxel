@@ -273,7 +273,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   }
   probeFeet();
   const capture=quadrupedCapture(species,profile,shoulderHeight,padCentres);
-  const pivot=aven && pivotSteps(padCentres.map(p=>p.slice()),bodyScale);
+  const pivot=pivotSteps(padCentres.map(p=>p.slice()),bodyScale);
   const stepThroughTurn=movingTurnSteps(bodyScale,aven ? 0 : .88);
   let pivotTargets=null, movingTurnFrame=null, movingTurnDt=0;
   // Keep the two last displayed poses, including interrupted blends. Velocity
@@ -416,32 +416,31 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         tilt(m,2,0,-.35*bow);
       }
       if(i===head)tilt(m,1,2,-.66*neckPitch);
-      if(aven){
-        // Local +X points left. In a right turn the hips trail toward +X
-        // while the shoulders and gaze lead toward -X. Each child inherits
-        // its parent’s yaw, so distribute only the difference down the chain.
-        if(i===pelvis)tilt(m,2,0,hipLag);
-        if(spine.includes(i))tilt(m,2,0,(-shoulderTurn-hipLag)/spine.length);
-        if(i===neck || i===upperNeck || i===nape){
-          tilt(m,2,0,-(i===nape ? .19 : .305)*(gazeTurn-shoulderTurn));
-          tilt(m,1,2,surfPosture*(i===neck ? .15 : i===upperNeck ? .085 : .035));
-        }
-        if(i===head)tilt(m,1,2,-.10*surfPosture);
-        if(i===jaw)tilt(m,1,2,.54*voice.jaw);
-        if(i===head)tilt(m,2,0,-.20*(gazeTurn-shoulderTurn));
+      // Local +X points left. In a right turn the hips trail toward +X
+      // while the shoulders and gaze lead toward -X. Each child inherits
+      // its parent’s yaw, so distribute only the difference down the chain.
+      if(i===pelvis)tilt(m,2,0,hipLag);
+      if(spine.includes(i))tilt(m,2,0,(-shoulderTurn-hipLag)/spine.length);
+      if(!aven && i===neck)tilt(m,2,0,-.80*(gazeTurn-shoulderTurn));
+      if(aven && (i===neck || i===upperNeck || i===nape)){
+        tilt(m,2,0,-(i===nape ? .19 : .305)*(gazeTurn-shoulderTurn));
+        tilt(m,1,2,surfPosture*(i===neck ? .15 : i===upperNeck ? .085 : .035));
       }
+      if(aven && i===head)tilt(m,1,2,-.10*surfPosture);
+      if(aven && i===jaw)tilt(m,1,2,.54*voice.jaw);
+      if(i===head)tilt(m,2,0,-.20*(gazeTurn-shoulderTurn));
       if(i===pelvis){tilt(m,0,1,rearRoll);tilt(m,1,2,.025*skim*swell);}
       if(spine.includes(i)) {
-        tilt(m,2,0,(.052*step*wave+(aven ? 0 : .075*turn+.13*curve))*axial/spine.length);
+        tilt(m,2,0,.052*step*wave*axial/spine.length);
         tilt(m,1,2,(.030*step*lag-.041*load)*axial/spine.length);
       }
-      if(i===chest){tilt(m,0,1,frontRoll);tilt(m,2,0,aven ? 0 : -.051*axial*turn);}
+      if(i===chest)tilt(m,0,1,frontRoll);
       if(i===head)tilt(m,1,2,-.64*nod);
       if(i===neck){
         tilt(m,1,2,nod);
         tilt(m,0,1,-.44*frontRoll);
         tilt(m,1,2,.047*step*lag+.063*load+voice.nod);
-        tilt(m,2,0,aven ? 0 : .22*curve-.12*lean);
+        if(!aven)tilt(m,2,0,-.12*lean);
       }
       if(load>.001 && braceJoints.has(i)){
         const leg=braceJoints.get(i);
@@ -594,7 +593,9 @@ function poseController(rig,shader,species,seed,profile,padBytes){
           tilt(m,2,0,angle);
           m[12]=pad[0]+c*dx+s*dz;m[14]=pad[2]+c*dz-s*dx;
         }
-        return [mix(pad[0],p.x,w),mix(pad[1],p.lift-bodyLift,w),mix(pad[2],p.z,w)];
+        const gap=Math.hypot(pad[0]-p.x,pad[2]-p.z);
+        const clear=pivotTargets ? .084*4*w*(1-w)*smooth(clamp(gap/.24)) : 0;
+        return [mix(pad[0],p.x,w),mix(pad[1],p.lift-bodyLift,w)+clear,mix(pad[2],p.z,w)];
       });
       for(let pass=0;pass<2;pass++){
         const offsets=targets.map((p,i)=>p.map((v,j)=>v-padCentres[i][j]));
@@ -713,13 +714,12 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     const helm=isSliding ? ride.lean : swimming ? turning*2 : 0;
     chestLead=mix(chestLead,helm,-Math.expm1(-12*dt));
     hipFollow=mix(hipFollow,chestLead,-Math.expm1(-4*dt));
-    if(aven){
-      const steering=isSliding ? .32*ride.lean : swimming ? .78*turning : grounded && !scrambling ? turning : 0;
-      gazeTurn=mix(gazeTurn,1.13*steering,-Math.expm1(-20*dt));
-      shoulderTurn=mix(shoulderTurn,.46*steering,-Math.expm1(-11*dt));
-      hipLag=mix(hipLag,.54*steering,-Math.expm1(-8*dt));
-    }
-    if(expressions)expressions.advance(dt,pace,aven ? -turn : turn,swimming,isSliding,grounded,lean,strokeAngle);
+    const steering=isSliding ? (aven ? .32*ride.lean : 0) : swimming ? (aven ? .78*turning : 0) :
+      grounded && !scrambling ? turning*(aven?1:.82) : 0;
+    gazeTurn=mix(gazeTurn,1.13*steering,-Math.expm1(-20*dt));
+    shoulderTurn=mix(shoulderTurn,.46*steering,-Math.expm1(-11*dt));
+    hipLag=mix(hipLag,.54*steering,-Math.expm1(-8*dt));
+    if(expressions)expressions.advance(dt,pace,-turn,swimming,isSliding,grounded,lean,strokeAngle);
     landingLag=mix(landingLag,settle,-Math.expm1(-13*dt));
     // Let the nose respond to the slope before the hindquarters. On water
     // load the outside legs as the rider banks into a carve.
@@ -776,7 +776,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
         next=groundGaits[current+clamp(wanted-current,-1,1)];
       }
     }
-    pivotTargets=pivot && pivot(dt,groundFrame,padCentres,grounded && !isSliding && !scrambling && !jumpPose && push<0);
+    pivotTargets=pivot(dt,groundFrame,padCentres,grounded && !isSliding && !scrambling && !jumpPose && push<0);
     movingTurnFrame=groundFrame && !pivotTargets && grounded && !isSliding && !scrambling &&
       push<0 && travelSpeed>.45 && travelGait(next) ? groundFrame : null;
     movingTurnDt=dt;
@@ -859,7 +859,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     // Keep the supporting paws near the ground without muffling the lift of
     // the other pair. On water they yield against the surface as their load shifts.
     const bearings=padCentres.filter((_,i)=>
-      walkRamp || outgoing || jumpPose || (phase+moveProfile.phase[i])%1<moveProfile.duty[i] || gait==='Slide');
+      pivotTargets || walkRamp || outgoing || jumpPose || (phase+moveProfile.phase[i])%1<moveProfile.duty[i] || gait==='Slide');
     const sole=bearings.length?Math.min(...bearings.map(p=>p[1])):0;
     const skimmingSink=.045+.020*Math.sin(flexCycle*4*Math.PI);
     const support=isSliding ? (ride.rise??1)*(-skim*skimmingSink-sole) :
