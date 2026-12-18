@@ -129,8 +129,7 @@ export function currentPhysics(boxel,floor,impact){
         lateral=(u-.5)*2.94;
         const lip=ramp(v);
         up=.24*cos(3.2*u+wave)+width*.94-.24+.12*sin(u*10+wave);
-        forward+=.3*lip*lip;
-        forward=.31*cos(lateral*1.8)+.09*sin(wave+u*6.28);
+        forward=.31*cos(lateral*1.8)+.09*sin(wave+u*6.28)+.18*lip*lip;
       }
       if(power===2){
         const r=.27+.67*v+.07*sin(3*a+wave);

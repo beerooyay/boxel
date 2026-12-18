@@ -126,7 +126,7 @@ export function createWind(boxel, heightAt) {
       return f*f*(3-2*f);
     },
     update(dt, storm) {
-      travel = (travel + dt * speed * (1.18 + 1.58 * storm)) % (SIZE * metres[0]);
+      travel = (travel + dt * speed * (1.34 + 1.42 * storm)) % (SIZE * metres[0]);
       elapsed += dt;
       while (elapsed >= STEP) {
         elapsed -= STEP;
@@ -179,3 +179,78 @@ float tipFlutter(vec2 root, float travel, float seed){
   float along = (dot(root,WIND_DIR)-travel) * ${(2*Math.PI/(SIZE*metres[0])).toFixed(9)};
   return sin(17.*along + 0.61*dot(root,vec2(-WIND_DIR.y,WIND_DIR.x)) + seed*4.);
 }`;
+
+// Local air impulses. RG follows the leaves, BA is the slower response
+// of wood. The moving window shifts by whole cells to keep the springs
+// attached to the landscape when the caster runs through a gust.
+export function canopyWind(){
+  const size=80, count=size*size*2;
+  const pixels=new Uint8Array(count*2),centre=new Float32Array(3);
+  const target=new Float32Array(count);
+  let state=new Float32Array(count*3),previous=state.slice(),remaining=0;
+  function update(dt,x,z,gusts){
+    if(!gusts.length&&!remaining)return;
+    remaining=gusts.length?1.25:Math.max(0,remaining-dt);
+    if(!remaining){
+      state.fill(0);centre[2]=0;
+      return;
+    }
+    const cx=Math.round(x),cz=Math.round(z);
+    const dx=(cx-centre[0])*2,dz=(cz-centre[1])*2;
+    if(dx||dz){
+      [state,previous]=[previous,state];
+      state.fill(0);
+      const left=Math.max(0,-dx),right=Math.min(size,size-dx);
+      if(right>left)for(let j=Math.max(0,-dz);j<Math.min(size,size-dz);j++){
+        const from=6*((j+dz)*size+left+dx);
+        state.set(previous.subarray(from,from+6*(right-left)),6*(j*size+left));
+      }
+    }
+    centre.set([cx,cz,1]);
+    target.fill(0);
+    for(const g of gusts){
+      const a=2*(g.x-cx)+size/2-.5,b=2*(g.z-cz)+size/2-.5,r=g.r*2;
+      const fx=Math.sin(g.heading),fz=-Math.cos(g.heading);
+      const phase=g.age*5.2,eddy=.36*g.turn;
+      const along=.48*(1-g.turn);
+      const hx=fx*along+eddy*Math.sin(phase),hz=fz*along+eddy*Math.cos(phase);
+      for(let j=Math.max(0,Math.ceil(b-r));j<=Math.min(size-1,b+r);j++){
+        for(let i=Math.max(0,Math.ceil(a-r));i<=Math.min(size-1,a+r);i++){
+          const u=(i-a)/r,v=(j-b)/r,d=u*u+v*v;
+          if(d>=1)continue;
+          const k=2*(j*size+i),q=g.force*(1-d)*(1+.23*Math.sin(8*u-5*v-phase));
+          target[k]+=q*(hx+1.85*(u*(1-g.turn)-v*g.turn));
+          target[k+1]+=q*(hz+1.85*(v*(1-g.turn)+u*g.turn));
+        }
+      }
+    }
+    // Exact damped spring step for a constant target between samples.
+    const fast=-Math.expm1(-21*dt),decay=Math.exp(-5*dt);
+    const c=decay*Math.cos(9*dt),s=decay*Math.sin(9*dt)/9;
+    for(let i=0;i<count;i++){
+      const k=3*i,to=Math.max(-1,Math.min(1,target[i]));
+      const dist=state[k+1]-to,v=state[k+2];
+      state[k]+=fast*(to-state[k]);
+      state[k+1]=to+c*dist+s*(v+5*dist);
+      state[k+2]=c*v-s*(106*dist+5*v);
+      const at=2*(i&~1)+(i&1);
+      pixels[at]=Math.round(128+126*state[k]);
+      pixels[at+2]=Math.round(128+97*state[k+1]);
+    }
+  }
+  return {update,size,pixels,centre};
+}
+
+export const canopyWindShader=`
+uniform sampler2D uBranchWind;
+uniform vec3 uBranchCentre;
+vec4 localWind(vec2 p){
+  vec2 delta=(p-uBranchCentre.xy)/40.;
+  if(uBranchCentre.z<.5 || max(abs(delta.x),abs(delta.y))>.49)return vec4(0.);
+  return (textureLod(uBranchWind,delta+.5,0.)*255.-128.)/vec4(126.,126.,97.,97.);
+}
+vec2 ruffle(vec2 w,vec2 p,float seed){
+  float phase=dot(p,vec2(3.3,2.1))+seed*3.8-uTime*14.;
+  return w*(1.+.24*sin(phase))+vec2(-w.y,w.x)*(.32*cos(phase*1.37));
+}
+`;

@@ -1,9 +1,10 @@
+import {walkSpeed,runSpeed} from './fox-motion.js';
 import { surfRiseSeconds } from './tarnid-slide.js';
 import { quadrupedCapture } from './tarnid-mocap.js';
 import { pivotSteps, movingTurnSteps } from './aven-pivot.js';
 import { interpolate, loadAnimal } from './animal-rig.js';
 import { rigURL } from './tarnids.js';
-import { avenClips, avenJump, brackenClips, brackenJump } from './aven-motion.js';
+import { avenClips, avenJump, jumpDrive, brackenClips, brackenJump } from './aven-motion.js';
 import { groundTravel, matchFootfalls } from './tarnid-locomotion.js';
 import { loadFlex, loadPawPlacement, strideCarriage } from './tarnid-flex.js';
 import { tarnidExpressions } from './tarnid-expressions.js';
@@ -113,9 +114,8 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const tail=plumes.size ? [node('TailBase'),...plumes.keys()] :
     ['TailBase','Tail1','UpperTail1','LowerTail1'].map(node).filter(i=>i>=0);
   // Gait changes and procedural step sway can be tuned per creature.
-  const gaitSpeed=profile.gaits ?? (species.id==='Basko'
-    ? {trot:1.02,canter:1.59,bound:2.19}
-    : {trot:1.42,canter:2.2,bound:3.15});
+  // Leave room for each stride to finish between changes of gait.
+  const gaitSpeed={trot:1.89,canter:2.32,bound:2.85};
   const sway=profile.sway??1;
   const bracken=rig.clips.Jump_Start && profile.jump;
   const aven=plumes.size>0;
@@ -135,13 +135,10 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   }[species.rigId];
   const absorb=loadFlex(node,aven,proportions);
   const expressions=(bracken || aven) && tarnidExpressions(aven,node,tilt);
-  const jump=rig.clips.Jump_Start && (bracken ? brackenJump(rig.clips,bracken) : avenJump(rig.clips,profile.launches));
+  const authored=!!rig.clips.Jump_Start;
+  const jump=authored ? (bracken ? brackenJump(rig.clips,bracken) : avenJump(rig.clips,profile.launches)) : jumpDrive();
   const bodyScale=proportions.scale;
-  // Basko and Selka had no travel profile. Their old capped animation
-  // clock could travel much less than the controller in a single frame.
-  const walkSpeed=profile.walkSpeed ?? (species.id==='Basko' ? .91 : 1.26);
-  const runSpeed=aven ? 4.45 : profile.runSpeed ?? (species.id==='Basko' ? 2.8 : 3.95);
-  const walk=walkSpeed && groundTravel(walkSpeed,bodyScale*profile.clips.Walk.stride,!!rig.clips.Walk_Start,aven ? 8 : 0);
+  const walk=groundTravel(walkSpeed,bodyScale*profile.clips.Walk.stride,!!rig.clips.Walk_Start);
   // Bracken's diagonal and rotary gaits can have the same loaded foot but
   // opposite knee folds. Score the limb pose as well as its contact clock.
   const matchJoints=!aven ? ['L','R'].flatMap(side=>
@@ -324,27 +321,28 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     return padCentres.map(p=>[p[1]-low,p[2]]);
   }
   function beginJump(){
-    const inStride=gait==='Bound' || (aven && travelGait(gait) && pace>gaitSpeed.trot);
-    if(aven && inStride && !jump.pending && priorDt>0){
+    jump.begin(travelGait(gait) && pace>.25,phase,prepareLaunch);
+  }
+  function prepareLaunch(entry,duration){
+    if(aven && priorDt>0){
       const start=padCentres.map(p=>[p[1]+bodyLift,p[2]]);
-      jump.begin(true,phase);
-      const entry=jump.sample(true,0).time;
       const takeoff=profile.launches?.Gallop_Leap.takeoff ?? .7755;
       const foreTime=takeoff-.137;
       const fore=sampleLaunchPads(foreTime), rear=sampleLaunchPads(takeoff);
       const speed=priorDistance/priorDt;
       launchSupport=start.map((p,i)=>{
         const hind=i%2===0;
-        const span=(hind ? takeoff-.103 : foreTime)-entry;
-        const target=(hind ? rear : fore)[i][1]+speed*((hind ? takeoff : foreTime)-entry);
+        const scale=duration/(takeoff-entry);
+        const span=hind ? duration-.107 : (foreTime-entry)*scale;
+        const target=(hind ? rear : fore)[i][1]+speed*((hind ? takeoff : foreTime)-entry)*scale;
         const dz=target-p[1], drift=clamp(pawVelocity[i],-3,7);
         const tangent=Math.sign(dz)*Math.min(Math.abs(dz),Math.max(0,Math.sign(dz)*drift)*span);
         const toeOff=dz<-.025 ? .28*(1-clamp(p[0]/.10)) : 0;
         return {start:p,dz,span,tangent,toeOff,height:Math.min(.17,.70*Math.abs(dz)),
-          release:hind ? takeoff-entry : span+.026};
+          release:hind ? duration : span+.026};
       });
       poseDirty=true;
-    }else jump.begin(inStride,phase);
+    }
   }
   function palette(){
     if(!poseDirty) return;
@@ -742,11 +740,12 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       const [yaw,dip,brace,swing]=accents[cast?.power]||accents[0];
       const thrust=smooth(clamp((cast?.fall||0)*((cast?.power===3||cast?.power===4)?48:5)));
       const loadCast=weight*(1-1.68*thrust);
+      const spring=jump.tension*(jump.crouching?0:1);
       coil=mix(coil,yaw*loadCast,response);
       nose=mix(nose,dip*loadCast,response);
       counter=mix(counter,-Math.sign(yaw)*swing*loadCast,-Math.expm1(-7*dt));
-      foreLoad=mix(foreLoad,scale*(brace*weight*(.6+.4*thrust)+.057*settle+.028*braking+.020*Math.abs(corner)+foreRide*slipLoad),response);
-      rearLoad=mix(rearLoad,scale*(brace*weight*(1-.7*thrust)+.036*settle+.030*driving+.012*braking+rearRide*slipLoad),response);
+      foreLoad=mix(foreLoad,scale*(.026*spring+brace*weight*(.6+.4*thrust)+.057*settle+.028*braking+.020*Math.abs(corner)+foreRide*slipLoad),response);
+      rearLoad=mix(rearLoad,scale*(.052*spring+brace*weight*(1-.7*thrust)+.036*settle+.030*driving+.012*braking+rearRide*slipLoad),response);
       sideLoad=mix(sideLoad,-.055*corner+(.075*slipLoad*lean),response);
     }
     lean=mix(lean,isSliding?ride.lean:0,-Math.expm1(-7*dt));
@@ -759,9 +758,12 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     // On deceleration the remaining speed still belongs to the running gait,
     // even if Shift has been released or the movement input is now zero.
     const walkingOnly=walk ? distance<0 : !running;
+    // Crossing a lip at speed already carries the walk stride of Scramble.
+    // Lead the filtered pace by one step to avoid replaying that walk.
+    const exitPace=gait==='Scramble' ? mix(pace,travelSpeed,.25) : pace;
     const gaitOnLand=ramp?.clip==='Walk_Start'?'Walk':ramp?.clip==='Walk_Stop'?'Idle':
-      pace<.11 && (!walk || speed<.16)?'Idle':walkingOnly?'Walk':pace>gaitSpeed.bound?'Bound':
-      pace>gaitSpeed.canter?'Canter':pace>gaitSpeed.trot?'Trot':'Walk';
+      pace<.11 && (!walk || speed<.16)?'Idle':walkingOnly?'Walk':exitPace>gaitSpeed.bound?'Bound':
+      exitPace>gaitSpeed.canter?'Canter':exitPace>gaitSpeed.trot?'Trot':'Walk';
     if(swimming || isSliding)jump?.reset();
     const jumpPose=jump?.sample(grounded,(jumpPhase-.24)/.70);
     let next=isSliding?'Slide':swimming?'Swim':jumpPose||push>=0||jumpPhase>=0?'Leap':scrambling?'Scramble':gaitOnLand;
@@ -842,7 +844,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     }
     if(outgoing)outgoing.phase=rollPhase(outgoing.phase,distance,profile.clips[outgoing.clip].stride);
     const groundBlend=walk && gait!=='Idle' ? (outgoing && selectedBlend ? selectedBlend : movingBlendSeconds) : .24;
-    const leapBlend=outgoing && bracken ? .15 : jump ? .08 : .13;
+    const leapBlend=outgoing && bracken ? .15 : authored ? .08 : .13;
     const blendSeconds=gait==='Slide'?(ride.rise<1?surfRiseSeconds:.29):gait==='Swim'?.47:gait==='Leap'?leapBlend:groundBlend;
     elapsed+=dt;
     distanceSinceSwitch+=distance;
@@ -924,8 +926,8 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   }
   return {shader,species,seed,bodyScale,eyeHeight:eyeHeight*bodyScale,shoulderHeight:shoulderHeight*bodyScale,silhouette,sampleGroundShadow,fitTerrain,draft:draft*bodyScale,
     swimPitch:.032,waterline,contactScale:contactScale*bodyScale,emote:action=>voice.trigger(action),advance,draw,contactSurfaces,waterContacts,
-    jump, walk, walkSpeed, runSpeed,
+    jump, walk, walkSpeed, runSpeed, get stridePhase(){return phase;},
     toggleTail:aven?expressions.toggle:undefined,
-    beginJump:jump?beginJump:undefined,
+    beginJump,
     dispose:rig.dispose,get gait(){return gait;},get clip(){return active;}};
 }

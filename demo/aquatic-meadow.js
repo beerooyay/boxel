@@ -50,6 +50,7 @@ void main(){
   vec2 oscillation=vec2(sin(swell-1.65*u),cos(swell+.8-1.65*u));
   vec2 lean=radial*(.12*u+(.21+.21*hue)*flex)+aLeaf.yz*flex*.68;
   lean+=oscillation*(.13+.075*speed)*flex;
+  lean+=.26*localWind(aRoot.xz).zw*flex;
   float broad=smoothstep(.54,.91,hue);
   // Spoon-shaped leaves open above a narrow stalk among the ribbon grass.
   float ribbon=.021*(.61+.39*sin(3.14159*u))*(1.-.67*u);

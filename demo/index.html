@@ -266,7 +266,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
 <tr><td>Change tab</td><td>← / → on tabs</td><td>LB / RB</td></tr>
 <tr><td>Back</td><td>Esc</td><td>B</td></tr>
   </tbody></table>
-  <p>Hold a power to draw, aim with the camera and release to cast. Aven can charge a jump by holding the jump button.</p>
+  <p>Hold a power to draw, aim with the camera and release to cast. Hold jump for 0.6 seconds and release for a higher leap, even while running.</p>
     <p class="touch-guide">Push the left stick farther to run. Pick your free element in Powers. Hold its icon and drag vertically for size or horizontally for reach. Hold a power to gather it. Look to aim and release to cast. Hold Surf to ride forward and steer with the left stick. Drag the right side to look.</p>
   </section>
 </dialog>
@@ -303,9 +303,9 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
       </div>
       <details class="controls"><summary>Controls</summary>
         <div class="keys" id="keys">
-          <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump · X to cycle elements · Hold B to bend freely · Scroll to resize · Hold E, Z or F for powers · Hold C to slide</span>
+          <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump or hold and release to charge · X to cycle elements · Hold B to bend freely · Scroll to resize · Hold E, Z or F for powers · Hold C to slide</span>
           <b>Mouse / pad</b><span>Drag or two-finger scroll to look</span>
-          <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump · hold A to charge with Aven · X to cycle elements · LT to bend freely · D-pad ↑ / ↓ to resize · Hold LB, RB or both for powers · Hold B to slide</span>
+          <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump · hold and release A to charge · X to cycle elements · LT to bend freely · D-pad ↑ / ↓ to resize · Hold LB, RB or both for powers · Hold B to slide</span>
         </div>
       </details>
       <div class="status" role="status" id="status">Downloading the game…</div>
@@ -326,10 +326,10 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     if (HTMLScriptElement.supports?.('importmap')) {
       const imports = {};
       for (const name of [
-        'water-bend','water-surface','current-mesh','current-physics','fire-current','elements',
+        'wind','aquatic-meadow','water-bend','water-surface','current-mesh','current-physics','fire-current','elements',
         'element-air','element-contact','element-renderer','powers','power-rules',
         'gamepad','audio','fox','animal-rig','authored-tarnid','tarnid-flex',
-        'tarnid-mocap','explorer-cast','explorer','sojourn'
+        'tarnid-mocap','aven-motion','fox-motion','tarnid-locomotion','tarnid-slide','explorer-motion','explorer-cast','explorer','sojourn'
       ]) {
         const path = './' + name + '.js';
         imports[path] = path + revision;

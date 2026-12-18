@@ -3,10 +3,9 @@ import {gesture} from './elements.js';
 import {parcelSurface} from './current-mesh.js';
 const ease=t=>t<=0?0:t>=1?1:t*t*(3-2*t);
 const mix=(a,b,t)=>a+(b-a)*t;
-// Keep the water solver primed while aiming. Only free bending exposes
-// that moving surface and its intake to the world before release.
+// Liquid gathers visibly. Frozen constructs only materialize on release.
 export function visibleCurrent(s){
-  return !!s.source && s.power<6 && (s.free || s.fall>0);
+  return !!s.source && s.power<6 && (s.power<3 || s.free || s.fall>0);
 }
 export function chargeLight(s){
   if(!s.source || s.free)return 0;
@@ -108,7 +107,7 @@ export function createBend(level,bed,impact,connected=()=>true,generate=false,fi
       s.aim[0]=ax;s.aim[2]=az;
       s.aim[1]=Math.max(mix(s.aim[1],height,follow),level(ax,az)+.15,bed(ax,az)+.2);
       s.yaw=yaw;s.pose=ease(s.age/.35);
-      s.field.set([x,z,.86*s.scale,s.free?-.18*s.pose*(1-s.carry):0]);
+      s.field.set([x,z,.86*s.scale,s.power<3?-.18*s.pose*(1-s.carry):0]);
     }else{
       const before=s.fall;
       const frozen=s.power===3||s.power===4;
@@ -192,7 +191,7 @@ void main(){
     }
     const frozen=particles.reduce((v,p)=>v+(p.ice||0),0)/particles.length;
     gl.uniform3fv(shader.u('uRoot'),s.source);
-    const onset=s.free?1:ease(s.fall*(s.power===3||s.power===4?iceLife(s.power):1.05)/.095);
+    const onset=s.power<3?ease(s.age/.18):ease(s.fall*(s.power===3||s.power===4?iceLife(s.power):1.05)/.095);
     gl.uniform2f(shader.u('uPhase'),onset*(s.power>=3?1:1-ease((s.fall-.78)/.22)),frozen);
     gl.uniform1f(shader.u('uGenerated'),s.carry);
     gl.uniform1f(shader.u('uFracture'),s.power===4||s.power===3?ease((s.fall-.48)/.43):0);

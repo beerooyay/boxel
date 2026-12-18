@@ -60,7 +60,7 @@ for(const species of playableAnimals){
     const actor=await loadPlayerAnimal(new Proxy({},{get:()=>()=>{}}),{},species);
     t.after(()=>actor.dispose());
     assert.equal(actor.bodyScale,{Aven:.81,Bracken:1.5,Selka:1.05,Basko:1.1}[species.id]);
-    const speed=actor.runSpeed*1.392;
+    const speed=7.2;
     for(const lean of [.8,-.8]){
       const ride={active:true,lean,water:false,speed,dig:0};
       for(let i=0;i<120;i++){

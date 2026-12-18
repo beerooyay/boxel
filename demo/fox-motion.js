@@ -1,5 +1,8 @@
 // Movement uses metres and seconds. The rendered skeleton consumes the same
 // heading and flight phase as the collision body, independently of the camera.
+// Travel is a property of the controller. Rig stride lengths only set cadence.
+export const walkSpeed=1.8, runSpeed=4.8, surfSpeed=7.2;
+export const chargeSeconds=.6, chargedRatio=.50/.38, pushSeconds=.20;
 export const JUMP_HEIGHT = 3.85, GRAVITY = 12.4;
 const launchSpeed = Math.sqrt(2 * GRAVITY * JUMP_HEIGHT);
 export const jumpDuration = 2 * launchSpeed / GRAVITY;
@@ -34,7 +37,7 @@ export function followFlightHeight(previous, y, vy, dt) {
   return previous + (target - previous) * -Math.expm1(-22 * dt);
 }
 
-export function steerFox(pose, mx, forward, cameraYaw, sprint, dt, airborne, steppingPivot=false) {
+export function steerFox(pose, mx, forward, cameraYaw, sprint, dt, airborne, steppingPivot=false, swimming=false) {
   const strength = Math.min(1, Math.hypot(mx, forward));
   const reverse = forward < -0.24 && -forward > Math.abs(mx)*0.9;
   pose.backing = reverse && !sprint;
@@ -57,5 +60,5 @@ export function steerFox(pose, mx, forward, cameraYaw, sprint, dt, airborne, ste
   pose.turn = turn;
   pose.bend = Math.max(-0.36, Math.min(0.36, 0.32*error + 0.038*turn/dt));
   const alignment = Math.max(0, Math.cos(error-turn));
-  return strength * (pose.backing ? -1.24 : sprint ? 4.2 : 1.9) * alignment;
+  return strength * (pose.backing ? -1.24 : swimming ? (sprint ? 4.2 : 1.9) : sprint ? runSpeed : walkSpeed) * alignment;
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { load } from '../ffi/boxel.js';
-import { createWind, windDirection } from '../demo/wind.js';
+import { canopyWind, createWind, windDirection } from '../demo/wind.js';
 
 test('a gust travels downwind, shelters behind a ridge and evolves in storms', async () => {
   const boxel = await load(await readFile(new URL('../demo/boxel.wasm', import.meta.url)));
@@ -54,5 +54,34 @@ test('a passing front keeps open meadow patches moving smoothly between field up
     assert.ok(patches.some(p => p.high - p.low > 0.3) && patches.every(p => p.low < 0.15), 'a meadow patch held still through the front');
   } finally {
     wind.free();
+  }
+});
+
+test('leaves lead boughs and settle at their world roots as a caster moves away',()=>{
+  for(const hz of [30,60,120]){
+    const field=canopyWind();
+    const gust={x:.25,z:.25,r:3,heading:0,turn:0,force:1,age:0};
+    const at=(x,z)=>{
+      const i=Math.floor((x-field.centre[0])*2+field.size/2);
+      const j=Math.floor((z-field.centre[1])*2+field.size/2);
+      const k=4*(i+field.size*j);
+      return [field.pixels[k+1]-128,field.pixels[k+3]-128];
+    };
+    for(let n=0;n<hz/30;n++)field.update(1/hz,0,0,[gust]);
+    const [leaf,branch]=at(.25,.25);
+    assert.ok(leaf<-20 && branch<0 && Math.abs(branch)<Math.abs(leaf)/3);
+    assert.deepEqual(at(5,5),[0,0]);
+    for(let n=0;n<hz;n++)field.update(1/hz,0,0,[gust]);
+    const pulled=at(.25,.25);
+    field.update(1/hz,9,-7,[gust]);
+    assert.deepEqual(at(.25,.25),pulled);
+    assert.deepEqual(at(9.25,-6.75),[0,0]);
+    for(let n=0;n<hz/10;n++)field.update(1/hz,9,-7,[]);
+    const [tip,wood]=at(.25,.25);
+    assert.ok(Math.abs(wood)>Math.abs(tip));
+    for(let n=0;n<hz*1.3;n++)field.update(1/hz,9,-7,[]);
+    assert.equal(field.centre[2],0);
+    field.update(1/hz,0,0,[{...gust,x:7}]);
+    assert.deepEqual(at(.25,.25),[0,0]);
   }
 });

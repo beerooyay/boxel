@@ -1,9 +1,20 @@
 // Retarget CMU world-space landmarks to the suit. Metres, radians and
 // unit vectors, stored in thousandths. Left strike is phase zero.
-import {walk,run,sprint,jump} from './explorer-clips.js';
+import {walk as walking,run as jogging,sprint as running,jump} from './explorer-clips.js';
 
 const width=32;
 const mix=(a,b,t)=>a+(b-a)*t;
+// Smooth the cyclic root channel across the strike, with equal weight
+// on either side. This adds no playback lag or change to the foot clock.
+function softenRoot(data){
+  const out=Float32Array.from(data);
+  const window=[1,4,6,4,1];
+  for(let i=0;i<48;i++){
+    out[i*width]=window.reduce((v,w,j)=>v+w*data[((i+j+46)%48)*width],0)/16;
+  }
+  return out;
+}
+const walk=softenRoot(walking),run=softenRoot(jogging),sprint=softenRoot(running);
 function sample(data,u,out){
   const t=u*48,i=Math.floor(t),k=i*width;
   const next=data===jump ? Math.min(k+width,width*48) : (k+width)%(width*48);

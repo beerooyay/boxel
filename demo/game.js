@@ -2,7 +2,7 @@ import { mobileCamera } from './mobile-camera.js';
 import {rules} from './power-rules.js';
 import {atmosphere,windDebris} from './element-air.js';
 import {elementContacts,contactMap} from './element-contact.js';
-import {createFields,PATH,TEMPEST,LANCE,SKIP} from './elements.js';
+import {createFields,PATH,TEMPEST,LANCE,SKIP,settledStone} from './elements.js';
 import {elementRenderer} from './element-renderer.js';
 import {bindFieldMenu} from './field-menu.js';
 import {powerMenu,powerKeys,FREE_BEND} from './powers.js';
@@ -15,7 +15,7 @@ import { bootPivots, createPawContacts, createPawTracks, pawImpulse, skidGLSL, s
 import { pawToeCount } from './tarnid-limbs.js';
 import { createWaterSpray } from './water-spray.js?bursts=2';
 import { createSwimWake, swimmerWakeGLSL } from './swim-wake.js';
-import { advanceFlight, followFlightHeight, jumpDuration, requestJump, steerFox } from './fox-motion.js';
+import { walkSpeed, runSpeed, surfSpeed, advanceFlight, followFlightHeight, jumpDuration, requestJump, steerFox } from './fox-motion.js';
 import { tarnidSlide } from './tarnid-slide.js';
 import { foxController } from './gamepad.js';
 import { specimenCount, caveDrumcaps, drumcapBeds, amberStones, clearingAt, fieldActivities, fieldSpecimens } from './field-sites.js';
@@ -29,7 +29,7 @@ import { explorer, playableAnimals, playableById, primaryAnimal, individualSeed 
 import { DAY_RATE, TIMELAPSE_SECONDS, timelapseTravel } from './sky-clock.js';
 import { bindCapture } from './capture.js';
 import { floraPalette, understoryPigment, writeMeadowColour } from './flora-palette.js';
-import { createWind, windDirection, windShader } from './wind.js';
+import { createWind, windDirection, windShader, canopyWind, canopyWindShader } from './wind.js';
 import { bakeTrailMaterial } from './trail-material.js';
 import { loadLeafSprays, uploadLeafSprays, sprayGLSL, STRAP_ASPECT } from './leaf-spray.js';
 import { barkTile, loadSurface, uploadSurface } from './surface-texture.js';
@@ -699,7 +699,7 @@ void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)
   vec3 d = uF + (p.x - uJitter.x) * uTan.x * uR + (p.y - uJitter.y) * uTan.y * uU; d.y *= uMirror; vDir = d; gl_Position = vec4(p, 1., 1.); }`,
 `in vec3 vDir; out vec4 o; void main(){ vec3 sky = skyColor(normalize(vDir)); o = vec4(tonemap(sky), starTransmission); }`);
 
-const WATER_GRASS = GRASS_LAB ? null : program(WORLD_VS + aquaticVertex, aquaticFragment);
+const WATER_GRASS = GRASS_LAB ? null : program(WORLD_VS + canopyWindShader + aquaticVertex, aquaticFragment);
 const OCEAN_ATLAS = lightMode ? null : program(FSQ,oceanAtlasFragment);
 const BRUSH_VS = `
 uniform sampler2D uBendTex;
@@ -737,7 +737,7 @@ void main(){
   vec3 lit=leaf*(ambient(vec3(0.,1.,0.))*2.2+uSunCol*(0.13+0.42*vLight)*max(uSunDir.y,0.));
   o=vec4(tonemap(lit*vAir.a+vAir.rgb),0.);
 }`);
-const CANOPY = program(WORLD_VS + BRUSH_VS + valleyAir + canopyShelter + `
+const CANOPY = program(WORLD_VS + canopyWindShader + BRUSH_VS + valleyAir + canopyShelter + `
 uniform int uTreeFields; uniform bool uNearLeaves;
 in vec3 aPos, aNor, aStalk, aBlade; in float aTissue; in vec4 aSite, aHabit; in float aGraft; in vec2 aSlope;
 centroid out vec2 vBlade; centroid out vec3 vWP, vNormal, vAcross;
@@ -782,9 +782,13 @@ void main(){
         gust=mix(load,windWave(root)*uWind,local);
         flutter=0.08*local*tipFlutter(root,uWindFrame.x,aTissue)*min(gust,1.);
       }
-      float a=leafBend(gust*(0.30+0.26*aTissue))+flutter;
+      vec2 rush=ruffle(localWind(root).xy,root,aTissue);
+      vec2 flow=WIND_DIR*gust+1.85*rush;
+      float power=length(flow);
+      vec3 hinge=power>.001?vec3(flow.y,0.,-flow.x)/power:vec3(1.,0.,0.);
+      float a=leafBend(power*(0.30+0.26*aTissue))+flutter
+             +.18*length(rush)*sin(19.*uTime+dot(root,vec2(3.7,5.1))+aTissue*4.);
       vec2 swivel=vec2(cos(a),sin(a));
-      vec3 hinge=vec3(WIND_DIR.y,0.,-WIND_DIR.x);
       p=stalk+rotateFoliage(p-stalk,hinge,swivel);
       vNormal=rotateFoliage(vNormal,hinge,swivel);
       vAcross=rotateFoliage(vAcross,hinge,swivel);
@@ -806,6 +810,17 @@ void main(){
     vBarkSpace=vec4(aSite.xyz+p*aSite.w,aGraft);
   }
   p+=boughOffset(load,stalk.y,1.)*min(1.,length(stalk.xz)*3.4);
+  // Evaluate the same displacement at each branch and its leaf anchor.
+  // Roots stay planted. The crown takes the larger part of the load.
+  if(uBranchCentre.z>.5){
+    vec2 trunk=localWind(aSite.xz).zw;
+    vec2 limb=localWind(aSite.xz+stalk.xz*aSite.w).zw;
+    float flex=smoothstep(.05,1.,stalk.y);
+    vec2 bow=(.067*trunk+.087*limb*flex)*flex;
+    p.xz+=bow;
+    p.y-=.58*dot(bow,bow);
+    vNormal.y-=dot(vNormal.xz,bow)*1.7;
+  }
   float foot=1.-smoothstep(0.,0.18,aPos.y);
   p.y += dot(p.xz,aSlope)*foot;
   vNormal.xz -= aSlope*(vNormal.y*foot);
@@ -1400,11 +1415,14 @@ void main(){
 }`);
 
 const ROCK = program(WORLD_VS + `
+uniform bool uBentRock;
 in vec3 aPos, aPos1, aPos2, aNor, aNor1, aNor2; in vec4 aI, aS, aBed;
 flat out vec4 vBed; flat out vec3 vAlong, vUp;
 out vec3 vWP, vLoc, vNl; out float vH, vToe, vCurv;
 void main(){
-  float form = min(aS.w * 3., 2.999999), w = fract(form);
+  // Moving stones carry a shape offset in the unused ground-cover
+  // channel. Keep mineral UVs pinned to the original rock seed.
+  float form = fract(aS.w + (uBentRock ? aBed.z : 0.)) * 3., w = fract(form);
   vec3 rp, rn;
   if (form < 1.) { rp = mix(aPos, aPos1, w); rn = mix(aNor, aNor1, w); }
   else if (form < 2.) { rp = mix(aPos1, aPos2, w); rn = mix(aNor1, aNor2, w); }
@@ -1416,7 +1434,8 @@ void main(){
   mat3 frame = mat3(vAlong, vUp, cross(vAlong,vUp));
   vLoc = rp * aS.xyz; vNl = normalize(rn / aS.xyz); vH = aS.w;
   vWP = aI.xyz + frame * vLoc;
-  vBed = vec4(max(0.,aBed.z),aBed.w,max(aS.x,aS.z),max(0.,-aBed.z)); vToe = rp.y;
+  float cover=uBentRock?0.:aBed.z;
+  vBed = vec4(max(0.,cover),aBed.w,max(aS.x,aS.z),max(0.,-cover)); vToe = rp.y;
   gl_Position = project(vWP);
 }`,
 animalShade + `uniform float uClip; uniform sampler2D uRockSurface, uFloorScan;
@@ -1510,7 +1529,7 @@ void main(){
 }`);
 
 // Interpolate at a covered sample on thin foliage. A pixel center can fall far outside a subpixel triangle.
-const JLEAF = program(WORLD_VS + BRUSH_VS + `
+const JLEAF = program(WORLD_VS + canopyWindShader + BRUSH_VS + `
 uniform float uNight; uniform bool uSimpleLeaf; in vec4 aR; in vec4 aD; in vec4 aM; in vec4 aB;
 centroid out vec3 vWP, vN;
 centroid out vec2 vBlade; flat out vec4 vLeaf; flat out vec3 vAcross; centroid out vec3 vTan;
@@ -1532,6 +1551,10 @@ void main(){
   // Swivel the whole spray at its stalk. The same angle drives both the
   // shape and normals so the leaf veins stay fixed to the leaf.
   vec2 push = normalize(WIND_DIR + sd.xz * ((seed - 0.5) * 0.61));
+  vec2 rush=ruffle(localWind(aR.xz).xy,aR.xz,seed);
+  vec2 air=push*gust+1.92*rush;
+  gust=length(air);
+  if(gust>.001) push=air/gust;
   vec3 hinge = vec3(push.y,0.,-push.x);
   float a = leafBend(gust * (0.38 + 0.40 * seed));
   a += 0.095 * ripple * min(gust, 1.25) * (0.55 + 0.45 * abs(dot(dir.xz, WIND_DIR)));
@@ -1898,7 +1921,7 @@ const stampBlades = TEST ? null : program(grassHeader + '#define STAMP_BLADE\n' 
 // leaflets in the fragment shader), glow tubes (capsules whose tips are lamps), coilferns (stalks that roll their tips
 // into spirals) and lantern bells (arching stems that nod a glowing bulb). Each blade follows a centreline in its own
 // plane; veins brighten at night and when you stir the ground beside them.
-const PLANT = GRASS_LAB ? null : program(WORLD_VS + BRUSH_VS + `
+const PLANT = GRASS_LAB ? null : program(WORLD_VS + canopyWindShader + BRUSH_VS + `
 uniform float uNight;
 in vec4 aP; in vec4 aF; in vec4 aS2;
 centroid out vec3 vWP; centroid out float vU; centroid out float vSide; centroid out vec3 vN; centroid out float vType; centroid out float vStir; centroid out float vSeed; centroid out float vHue;
@@ -1941,7 +1964,11 @@ void main(){
     vec3 p = along*L*(0.11*u+aS2.x*blade) + up*L*(aS2.y*u+aS2.z*sin(u*3.14159)-0.56*blade*blade)
       + width*(across*side + upper*fold*abs(side));
     float gust = windWave(aP.xz+along.xz*blade*L)*uWind;
-    p.xz += WIND_DIR * gust * L * 0.30*u*u;
+    vec2 rush=ruffle(localWind(aP.xz).xy,aP.xz,seed);
+    vec2 windOffset=WIND_DIR*gust*.30+.58*rush;
+    p.xz+=windOffset*L*u*u;
+    p.y-=.19*dot(rush,rush)*L*u*u;
+    upper.y-=dot(upper.xz,windOffset)*u;
     p += brushBend(aP.xyz+up*L*0.48)*L*0.57*u*u;
     vN = normalize(upper - across*side*fold);
     vWP=p+aP.xyz; vU=u; vSide=side; vType=type; vSeed=seed; vHue=aS2.w;
@@ -1957,6 +1984,8 @@ void main(){
   float load = windWave(aP.xz + dir.xz*c.x*flutter)*uWind;
   vec3 windBend = vec3(WIND_DIR.x,-0.16*abs(load),WIND_DIR.y) * (0.34*load)
                 + sd * (0.046*load*flutter*tipFlutter(aP.xz,uWindFrame.x,seed));
+  vec2 rush=ruffle(localWind(aP.xz).xy,aP.xz,seed);
+  windBend+=vec3(rush.x,-.36*length(rush),rush.y)*.52;
   p += windBend * (u*u*L*flex);
   float w;
   if (type < 0.5) w = W * sin(min(1., u * 2.4) * 1.5708) * (1. - 0.6 * u * u);
@@ -2431,7 +2460,7 @@ const current=createCurrent(gl,program,WORLD_VS,waterFragment);
 const WATERP = program(waterVertex, waterFragment);
 const WAKE_WATER = program(waterVertex, '#define SWIM_WAKE\n' + swimmerWakeGLSL + waterFragment);
 
-const SPECIMEN = GRASS_LAB || TEST ? null : program(WORLD_VS + BRUSH_VS + `
+const SPECIMEN = GRASS_LAB || TEST ? null : program(WORLD_VS + canopyWindShader + BRUSH_VS + `
 in vec4 aRoot; in vec3 aPos; in vec2 aMaterial; in vec3 aPattern, aFleshNormal; out vec3 vFleshNormal; out vec3 vPattern; flat out vec4 vFront; uniform vec4 uFront[${specimenCount}]; uniform int uPicked;
 out vec3 vWP; out float vTissue; flat out int vItem;
 void main(){
@@ -2441,6 +2470,7 @@ void main(){
     float h=clamp(aPattern.z/1.48,0.,1.);
     vec3 bend=brushBend(aRoot.xyz+vec3(0.,.61*aRoot.w,0.))*.29;
     bend.xz+=WIND_DIR*windWave(aRoot.xz)*uWind*.047;
+    bend.xz+=localWind(aRoot.xz).zw*.16;
     vWP+=bend*h*h*aRoot.w;
     vFleshNormal.y-=dot(bend.xz,vFleshNormal.xz)*1.35*h;
   }
@@ -4061,7 +4091,9 @@ function movingBoulders(batch){
     draw(){
       if(!count)return;
       gl.bindVertexArray(mesh);
+      gl.uniform1i(ROCK.u('uBentRock'),1);
       gl.drawElementsInstanced(gl.TRIANGLES,lod.count,gl.UNSIGNED_SHORT,lod.offset,count);
+      gl.uniform1i(ROCK.u('uBentRock'),0);
     }
   };
 }
@@ -4641,6 +4673,10 @@ function savePreference(key, value) {
 let fox, thirdPerson = readPreference('camera') !== 'first', selection = 0;
 const slide=tarnidSlide();
 const intakeSample={};
+const branches=canopyWind(),branchTexture=gl.createTexture();
+gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,branchTexture);
+gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,branches.size,branches.size);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
 const scars=contactMap(),scarTexture=gl.createTexture();
 gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,scarTexture);
 gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,scars.size,scars.size);
@@ -4687,7 +4723,7 @@ const fields=createFields(groundOrWater,(x,y,z,size,id,yaw)=>{
     surface.touch(x,z,size*.69,.42*size);
   }else contacts.stamp(x,z,id,size,yaw);
   sailwings.startle(x,y,z,simT,size);
-});
+},terrainFloor);
 const makeBend=()=>createBend(waterLevel,terrainFloor,(x,y,z,power)=>{
   wetContact(x,z,power,.84);
   terrainState.moisture.contact(x,z,.34*power);
@@ -4763,6 +4799,15 @@ function advanceCurrent(dt){
 }
 function floeSupport(x,z,terrain){
   if(contacts.marks.length && terrain<=terrainFloor(x,z)+.015)terrain+=contacts.offset(x,z);
+  for(const f of fields.active)if(f.free && f.id===SKIP && f.t>f.travel){
+    const d=Math.hypot(x-f.x,z-f.z);
+    if(d>f.scale)continue;
+    const stone=settledStone(f);
+    if(stone.width>0 && d<stone.width){
+      const cap=stone.y+stone.height*Math.sqrt(1-(d/stone.width)**2);
+      terrain=Math.max(terrain,cap);
+    }
+  }
   for(const f of fields.active)if(f.id===PATH)for(const b of f.sites){
     const d=Math.hypot(x-b.x,z-b.z);
     if(d<.86)terrain=Math.max(terrain,terrain+(b.y+.21-terrain)*sm(0,.19,f.t-b.start)*(1-sm(.6,.86,d))*sm(0,.57,f.end-f.t));
@@ -4930,7 +4975,7 @@ function updateFox(dt, ground, distance, alongBody, running, groundRise) {
   const phase = player.grounded || player.swimming ? -1 : Math.min(0.94, 0.24 + 0.70*player.flight/(player.flightDuration ?? jumpDuration));
   const grade = skimming ? .38*waterPitch : player.grounded ? Math.max(-1, Math.min(1, (front-rear)/(2*span))) * sm(0.1,0.6,distance/dt) : 0;
   const travelSpeed = flying ? Math.hypot(player.vx,player.vz) : distance/dt;
-  fox?.advance(dt,stride,running && (!!fox?.jump || distance/dt>2),foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle, pushTime > 0 ? 1-pushTime/pushDuration : -1,slide.ride,travelSpeed,{x,z,yaw:foxPose.yaw,bend:bend.state});
+  fox?.advance(dt,stride,running,foxPose.bend,phase,player.swimming,player.scrambling,player.stroke,grade,diagonal,settle,fox.jump.push,slide.ride,travelSpeed,{x,z,yaw:foxPose.yaw,bend:bend.state,charge:fox.jump.tension});
 }
 
 const CHASE_FOV = 1.04;
@@ -5028,9 +5073,9 @@ async function chooseAnimal(species, seed=individualSeed(species,readPreference)
       portrait.alt = species.id==='Aven' ? 'Aven in the valley' : species.label + ' in the Tarn class codex';
     }
     document.getElementById('morphAffinity').textContent = species.affinity;
-    slide.reset(); swimFromSlide=0;
+    slide.reset(); jumpBuffer=0; swimFromSlide=0;
     document.getElementById('bSlide').disabled=!(species.tarnid || species.human);
-    document.getElementById('bJump').title=next.jump?'Tap to jump · hold and release to charge':'Jump';
+    document.getElementById('bJump').title='Tap to jump · hold and release to charge';
     document.getElementById('animalGestures').hidden=!species.tarnid;
     const tail=document.getElementById('bTail');
     tail.hidden=!next.toggleTail;
@@ -5125,8 +5170,8 @@ function crossSlope(dx, dz, draft) {
   player.x=x+dx*fraction; player.z=z+dz*fraction;
 }
 
-const pushDuration = 0.15;
-let jumpBuffer = 0, pushTime = 0, touchJump = false;
+
+let jumpBuffer = 0, touchJump = false;
 function traceSkid(paws,dt){
   const {water,dig,speed}=slide.ride;
   if(speed<.04)return;
@@ -5231,20 +5276,17 @@ function stepPlayer(dt) {
     else if (player.grounded) { jumpBuffer = 0; jump(); }
     else jumpBuffer -= dt;
   }
-  if (pushTime > 0) {
-    pushTime = player.grounded ? Math.max(0,pushTime-dt) : 0;
-    if (pushTime === 0 && player.grounded) requestJump(player,fox?.species.human ? .372 : 1);
-  }
-  if (fox?.jump) {
-    if (player.swimming || slide.ride.active) fox.jump.reset();
-    const heightRatio = fox.jump.step(dt, !!(keys.Space || touchJump || controller.input.jump));
-    if (heightRatio) requestJump(player,heightRatio);
-  }
   let mx = controller.input.x, mz = controller.input.forward;
   if (keys.KeyW || keys.ArrowUp) mz += 1; if (keys.KeyS || keys.ArrowDown) mz -= 1;
   if (keys.KeyA || keys.ArrowLeft) mx -= 1; if (keys.KeyD || keys.ArrowRight) mx += 1;
   if (stick.id !== null) { mx += stick.x; mz += -stick.y; }
   const len = Math.hypot(mx, mz);
+  if(fox){
+    if(player.swimming || slide.ride.active)fox.jump.reset();
+    const moving=len>.05 || Math.hypot(player.vx,player.vz)>.32;
+    const lift=fox.jump.step(dt,!!(keys.Space||touchJump||controller.input.jump),moving,fox.stridePhase);
+    if(lift)requestJump(player,lift);
+  }
   const ground = H(player.x, player.z), level = waterLevel(player.x, player.z);
   const draft = fox?.draft ?? 0.42, depth = Math.max(0, level - player.y);
   const run = controller.input.run || keys.ShiftLeft || keys.ShiftRight || (stick.id !== null && len > 0.92 && mz >= -0.24);
@@ -5253,20 +5295,20 @@ function stepPlayer(dt) {
   const ride=slide.ride, wasSliding=ride.active;
   let slideExit='';
   if((slideHeld || wasSliding) && (fox?.species.tarnid || fox?.species.human)){
-    slideExit=slide.step(player,{dt,held:slideHeld,enabled:pushTime===0 && !fox?.jump?.pending,
-      forward:mz,steer:Math.max(-1,Math.min(1,mx)),yaw:foxPose.yaw,runSpeed:fox.runSpeed ?? 4.2,
+    slideExit=slide.step(player,{dt,held:slideHeld,enabled:!fox.jump.pending,
+      forward:mz,steer:Math.max(-1,Math.min(1,mx)),yaw:foxPose.yaw,
       immersion:depth,depth:level-climbingSupport(player.x,player.z,ground)});
   }
   if(slideExit==='swim')swimFromSlide=0.90;
   const usingSlide=ride.active||wasSliding;
-  const speedEffect=ride.active ? sm(0,1.392*(fox.runSpeed ?? 4.2),ride.speed) : 0;
+  const speedEffect=ride.active ? sm(0,surfSpeed,ride.speed) : 0;
   surfCamera+=(speedEffect-surfCamera)*-Math.expm1(-4*dt);
   if(usingSlide){
     const delta=Math.atan2(Math.sin(slide.yaw-foxPose.yaw),Math.cos(slide.yaw-foxPose.yaw));
     foxPose.turn=delta*-Math.expm1(-8*dt);foxPose.yaw+=foxPose.turn;
     foxPose.bend=ride.lean*.24;foxPose.backing=false;foxPose.reverseYaw=null;
   }
-  let speedLimit = usingSlide ? 0 : steerFox(foxPose,mx,mz,moveYaw,run,dt,!player.grounded&&!player.swimming,fox?.species.id==='Aven'||fox?.species.human);
+  let speedLimit = usingSlide ? 0 : steerFox(foxPose,mx,mz,moveYaw,run,dt,!player.grounded&&!player.swimming,true,player.swimming);
   // While stationary, let the shoulders follow the sightline around
   // instead of asking the arms to reach behind the character.
   if(!usingSlide && len<.05 && bend.state.power>=6 && !bend.state.fall){
@@ -5274,20 +5316,17 @@ function stepPlayer(dt) {
     foxPose.turn=Math.atan2(Math.sin(delta),Math.cos(delta))*-Math.expm1(-10*dt);
     foxPose.yaw+=foxPose.turn;
   }
-  if (!run && fox?.walkSpeed && !player.swimming) speedLimit *= fox.walkSpeed/1.9;
-  if (run && fox?.runSpeed && !player.swimming) speedLimit *= fox.runSpeed/4.2;
-  const wasStarting=fox?.walk?.ramp.clip==='Walk_Start';
   if (fox?.walk) {
-    const eligible=thirdPerson && player.grounded && !player.swimming && !usingSlide && !player.scrambling && !fox.jump?.pending;
+    const eligible=thirdPerson && player.grounded && !player.swimming && !usingSlide && !player.scrambling;
     speedLimit=fox.walk.speed(dt,speedLimit,eligible,Math.hypot(player.vx,player.vz),len>.05);
   }
-  if (fox?.jump?.crouching) speedLimit=0;
+
   const waterDrag = player.swimming ? 0.69 : 1 - 0.40 * sm(0.02, draft + 0.08, depth);
   const pace = speedLimit * waterDrag;
   let vx = Math.sin(foxPose.yaw)*pace, vz = -Math.cos(foxPose.yaw)*pace;
   if (!thirdPerson || !fox) {
-    const moveSpeed = run ? fox?.runSpeed ?? 4.2 : player.swimming ? 1.9 : fox?.walkSpeed ?? 1.9;
-    const scale = (fox?.jump?.crouching ? 0 : moveSpeed)*waterDrag / Math.max(1, len);
+    const moveSpeed = player.swimming ? (run?4.2:1.9) : run ? runSpeed : walkSpeed;
+    const scale = moveSpeed*waterDrag / Math.max(1, len);
     const sy = Math.sin(moveYaw), cy = Math.cos(moveYaw);
     vx = (sy*mz+cy*mx)*scale; vz = (-cy*mz+sy*mx)*scale;
   }
@@ -5295,8 +5334,7 @@ function stepPlayer(dt) {
     const [cx,cz]=riverCurrent(player.x,player.z,level,[0,0]);
     vx+=.34*cx; vz+=.34*cz;
   }
-  const firstStep=thirdPerson && fox?.species.id==='Aven' && (wasStarting || fox.walk.ramp.clip==='Walk_Start') && len>.05;
-  const rate = swimFromSlide>0?1.9:player.swimming ? 3.5 : !player.grounded ? 2.4 : firstStep ? 38 : len > 0.05 ? 10 : 17;
+  const rate = swimFromSlide>0?1.9:player.swimming ? 3.5 : !player.grounded ? 2.4 : len > 0.05 ? 21 : 24;
   const blend = usingSlide?0:-Math.expm1(-rate * dt);
   let dx = usingSlide?player.vx*dt:vx * dt + (player.vx - vx) * blend / rate;
   let dz = usingSlide?player.vz*dt:vz * dt + (player.vz - vz) * blend / rate;
@@ -5305,6 +5343,7 @@ function stepPlayer(dt) {
   contacts.tick(dt);
   fields.tick(dt,player,bend.state);
   for(const g of fields.gusts)surface.gust(g,dt);
+  branches.update(dt,player.x,player.z,fields.gusts);
   debris.advance(dt,fields.gusts);
   touchBend(dt,bend.state);
   air.advance(dt,fields.gusts);
@@ -5434,8 +5473,8 @@ function jump() {
   if (!started || menu.open || capture?.viewing || player.swimming || slide.ride.water) return;
   if (slide.ride.active && player.grounded) slide.reset();
   if (player.grounded) {
-    if (fox?.beginJump) fox.beginJump();
-    else if (pushTime === 0) pushTime = pushDuration;
+    if (fox) fox.beginJump();
+    else requestJump(player);
   }
   else if (player.vy < 0) jumpBuffer = 0.12;
 }
@@ -5665,9 +5704,13 @@ function updateAmbientLight(skyFlash) {
     ambientLight[6+i] = sunwardFill[i] * starTint[i] * daylight * (1 - storm);
   }
 }
-function windStrength() { return (rain && !TEST ? 1.18 : 1.0) + 0.7 * storm; }
+function windStrength() { return (rain && !TEST ? 1.18 : 1.12) + 0.7 * storm; }
 function common(p, eye, VP, mirror, t) {
   gl.useProgram(p);
+  if(p===CANOPY||p===JLEAF||p===PLANT||p===SPECIMEN||p===WATER_GRASS){
+    gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,branchTexture);
+    gl.uniform1i(p.u('uBranchWind'),5);gl.uniform3fv(p.u('uBranchCentre'),branches.centre);
+  }
   if(p===GRASS||p===TERRAIN||p===WATERP||p===WAKE_WATER||p===solveBlades||p===stampBlades){
     gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,scarTexture);
     gl.uniform1i(p.u('uScars'),5);gl.uniform3fv(p.u('uScarCentre'),scars.centre);
@@ -5926,6 +5969,10 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
     gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,wind.size,wind.size,gl.RGBA,gl.UNSIGNED_BYTE,wind.bytes);
     gl.generateMipmap(gl.TEXTURE_2D);
     uploadedWind = wind.version;
+  }
+  if(branches.centre[2]){
+    gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,branchTexture);
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,branches.size,branches.size,gl.RGBA,gl.UNSIGNED_BYTE,branches.pixels);
   }
   if(contacts.marks.length||fields.gusts.length){
     if(scars.paint(contacts.marks,player.x,player.z,fields.gusts)){
@@ -6254,7 +6301,7 @@ function resetMovement() {
   castSlot=shatterSlot=queuedSlot=-1;
   bend.reset(); fluid?.reset(); loadout.reset(); controller.resetPowers();
   slide.reset(); touchSlide=touchJump=false; fox?.walk?.reset();
-  jumpBuffer=pushTime=0; fox?.jump?.reset();
+  jumpBuffer=0; fox?.jump?.reset();
   document.getElementById('bSlide').setAttribute('aria-pressed','false');
   stick = { x: 0, y: 0, id: null };
   cameraTouch.id = lookLast = null;
@@ -6659,7 +6706,7 @@ function scripted(m, frames = 900, view = 'shore') {
         player.y=level-fox.draft; player.swimming=true; player.grounded=false;
       }
       foxPose.yaw = player.yaw; foxPose.reverseYaw = null; foxPose.pitch = foxPose.roll = 0;
-      jumpBuffer = pushTime = 0; fox?.jump?.reset(); fox?.walk?.reset(); touchJump=false; slide.reset(); swimFromSlide=0;
+      jumpBuffer = 0; fox?.jump?.reset(); fox?.walk?.reset(); touchJump=false; slide.reset(); swimFromSlide=0;
       foxPose.impact = 0; foxPose.landingTime = 1;
       foxPose.height = chase.height = player.swimming ? player.y : terrain;
       chase.arm = 3.55; chase.bankTilt = 0; swimmerWake.reset(); spray.reset(); pawContacts.reset(); pivots.reset(); post.previous = null;

@@ -272,3 +272,35 @@ test('resting Sojourn stands tall with unlocked knees and both soles planted',()
     }
   }
 });
+
+test('a planted boot can release into idle at any stride phase without snapping the pelvis up',()=>{
+  const dt=1/60;
+  for(const pace of [1.8,4.8])for(let offset=0;offset<48;offset+=2){
+    const actor=explorerMotion();
+    let speed=0,target=0,z=0;
+    for(let i=0;i<190+offset;i++){
+      const braking=i>=110+offset,hip=actor.m[0][13];
+      target+=Math.min(.18,Math.max(-7*dt,(braking?0:pace)-target));
+      speed+=(target-speed)*.3;
+      z-=speed*dt;
+      actor.advance(dt,speed*dt,pace>2,0,-1,false,false,0,0,0,0,-1,null,speed,{x:0,z,yaw:0});
+      actor.fitTerrain(0,0,z,[-1,0,0,0,1,0,0,0,-1],()=>0,dt);
+      if(i>85)assert.ok(Math.abs(actor.m[0][13]-hip)<(pace>2?.019:.010),pace+' m/s, phase offset '+offset);
+    }
+    assert.equal(actor.gait,'Idle');
+  }
+});
+
+test('resting weight moves from side to side without pulling the feet along',()=>{
+  const actor=explorerMotion(),hips=[],chest=[];
+  for(let i=0;i<600;i++){
+    actor.advance(1/60,0,false,0,-1,false,false,0);
+    hips.push(actor.m[0][12]);chest.push(actor.m[1][2]);
+    for(const j of [5,11]){
+      assert.ok(Math.abs(Math.abs(actor.m[j][12])-.106)<.001);
+      assert.ok(Math.abs(Math.abs(actor.m[j][14])-.036)<.001);
+    }
+  }
+  assert.ok(Math.max(...hips)-Math.min(...hips)>.035);
+  assert.ok(Math.max(...chest)-Math.min(...chest)>.06);
+});

@@ -84,7 +84,7 @@ test('Bracken holds his crouch, launches on release and catches on his forepaws'
     assert.equal(pushes,1);
     assert.ok(landed);
     assert.equal(heldCrouch,mode==='charged');
-    assert.ok(Math.abs(peak-JUMP_HEIGHT*(mode==='charged'?1.24:1))<.01);
+    assert.ok(Math.abs(peak-JUMP_HEIGHT*(mode==='charged'?.50/.38:1))<.01);
     assert.equal(a.clip,mode==='running'?'Bound':'Idle');
   }
 });

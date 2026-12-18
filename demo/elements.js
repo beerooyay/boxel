@@ -19,12 +19,19 @@ function trailFlame(state,previous,next,dt){
   const x=drag*(state.lagX+previous[0]-next[0]),z=drag*(state.lagZ+previous[2]-next[2]);
   const weight=limit/Math.max(limit,hypot(x,z));
   state.lagX=x*weight;state.lagZ=z*weight;
+  // A second, slower layer trails the waist even after a direction change.
+  // Limit vertical strain so looking up never turns the plume inside out.
+  const follow=-Math.expm1(-9*dt);
+  state.curlX+=follow*(state.lagX-state.curlX);
+  state.curlZ+=follow*(state.lagZ-state.curlZ);
+  state.lagY=Math.max(-.27*state.scale,Math.min(.36*state.scale,
+    drag*(state.lagY+previous[1]-next[1])));
 }
 export function gesture(s,dt,p,held,power,floor,release,reset,scale=null,reach=3.2){
   if(!s.source){
     s.generated=true;s.power=power;
     s.free=scale!=null;
-    if(s.free){s.scale=scale;s.reach=reach;s.lagX=s.lagZ=0;}
+    if(s.free){s.scale=scale;s.reach=reach;s.lagX=s.lagY=s.lagZ=s.curlX=s.curlZ=0;}
   }
   if(!s.fall){
     s.pending||=!held;
@@ -60,7 +67,8 @@ export function gesture(s,dt,p,held,power,floor,release,reset,scale=null,reach=3
   }
 }
 
-export function createFields(floor,impact){
+export const stoneLife=18;
+export function createFields(floor,impact,bed=floor){
   const active=[],light=new Float32Array(4),gusts=[];
   function release(s,p){
     const id=s.power,yaw=s.yaw, dx=sin(yaw),dz=-cos(yaw);
@@ -81,8 +89,10 @@ export function createFields(floor,impact){
     if(s.free){
       const [X,Y,Z]=s.target;
       const travel=.21+Math.hypot(X-s.source[0],Z-s.source[2])*.034+(id===SKIP?.12:0);
-      Object.assign(f,{free:true,lagX:s.lagX??0,lagZ:s.lagZ??0,phase:s.age,from:s.source.slice(),x:X,y:Y,z:Z,scale:s.scale,travel,
-        end:travel+(id===LANCE?1.25:id===TEMPEST?.81:.42)});
+      Object.assign(f,{free:true,lagX:s.lagX??0,lagY:s.lagY??0,lagZ:s.lagZ??0,
+        curlX:s.curlX??0,curlZ:s.curlZ??0,phase:s.age,from:s.source.slice(),x:X,y:Y,z:Z,scale:s.scale,travel,
+        end:travel+(id===LANCE?1.25:id===TEMPEST?.81:stoneLife)});
+      if(id===SKIP)f.bed=bed(X,Z);
       f.sites.push({x:X,y:Y,z:Z,start:travel,size:s.scale*(id===SKIP?1.94:1.32)});
       active.push(f);return;
     }
@@ -150,9 +160,17 @@ export function createFields(floor,impact){
   }
   function tick(dt,p,held){
     light.fill(0);gusts.length=0;
+    // An aimed breeze moves loose material without spending the attack or
+    // triggering its impact, dash or fire interaction before release.
+    if(held?.source && !held.free && !held.fall && rules[held.power].element==='air'){
+      const [x,y,z]=held.power===EYE?held.aim:held.source;
+      const turn=held.power===TEMPEST?.91:held.power===CROSS?.65:.53;
+      const force=(held.power===EYE?-.77:.84)*held.pose;
+      gust(held.power,x,z,1.36+held.pose*.87,turn,force,held.yaw,held.age,Math.max(2.35,y-floor(x,z)));
+    }
     if(held?.free && !held.fall && held.source){
       const [x,y,z]=held.source;
-      if(held.power===TEMPEST)gust(TEMPEST,x,z,2.25*held.scale,.83,held.pose,held.yaw,held.age,y-floor(x,z));
+      if(held.power===TEMPEST)gust(TEMPEST,x,z,2.25*held.scale,.83,1.07*held.pose,held.yaw,held.age,y-floor(x,z));
       if(held.power===LANCE)light.set([x,z,0,held.scale*held.pose*.84]);
     }
     for(let i=active.length-1;i>=0;i--){
@@ -176,19 +194,20 @@ export function createFields(floor,impact){
         impact(b.x,b.y,b.z,b.size*(a.fanned?1.35:1),a.id,Math.atan2(a.dx,-a.dz));
       }
       if(a.free){
+        if(a.id===SKIP && old>=a.travel)continue;
         const previous=a.centre||a.from;
         a.centre=flightPoint(a);
         if(a.id===LANCE)trailFlame(a,previous,a.centre,dt);
         if(a.id===LANCE&&light[3]<a.scale)light.set([a.centre[0],a.centre[2],0,a.scale*ease((a.end-a.t)/.68)]);
         if(a.id===TEMPEST)gust(a.id,a.centre[0],a.centre[2],2.25*a.scale,
-          .84*(1-ease((a.t-a.travel)/.31)),ease((a.end-a.t)/.47),Math.atan2(a.dx,-a.dz),
+          .84*(1-ease((a.t-a.travel)/.31)),(1.07+.14*ease((.27-a.t)/.27))*ease((a.end-a.t)/.47),Math.atan2(a.dx,-a.dz),
           a.phase+a.t,Math.max(0,a.centre[1]-floor(a.centre[0],a.centre[2])));
         continue;
       }
       if(rules[a.id].element==='air'){
         const front=(u,v,r,turn,force)=>gust(a.id,a.x+a.dx*u-a.dz*v,a.z+a.dz*u+a.dx*v,
           r,turn,force,Math.atan2(a.dx,-a.dz),a.t,a.id===SKYBREAK?3.6:1.5);
-        const force=ease(a.t/.09)*ease((a.end-a.t)/.27);
+        const force=(1.06+.13*ease((.34-a.t)/.23))*ease(a.t/.07)*ease((a.end-a.t)/.27);
         if(a.id===EYE)front(0,0,3.4,.22,a.t<1.48?-force*ease((1.48-a.t)/.23):1.7*force);
         else if(a.id===CROSS){
           const t=Math.min(1,a.t/.74);
@@ -239,4 +258,19 @@ export function columnHeight(f,b){
 export function flightPoint(f){
   const u=Math.min(1,f.t/f.travel),v=1-u;
   return [v*f.from[0]+u*f.x,v*f.from[1]+u*f.y+u*v*(f.id===SKIP?3.4:1.18),v*f.from[2]+u*f.z];
+}
+
+// Keep one worn boulder. Its mass compresses on contact, rolls to a stop
+// and sinks at the end. Footing and the visible crown use the same clock.
+export function settledStone(f){
+  const age=Math.max(0,f.t-f.travel),settle=ease(age/.32);
+  const sink=ease((f.end-f.t)/1.6);
+  const k=f.scale,press=.085*sin(PI*settle);
+  const width=k*(.59+.016*settle+press);
+  const height=k*(.79-.22*settle-press);
+  const spin=.86*(f.phase+Math.min(f.t,f.travel)+.16*(1-(1-Math.min(1,age/.32))**2));
+  const landing=ease((f.t/f.travel-.55)/.45);
+  const y=(f.centre??f.from)[1]+(f.bed-f.y)*ease(age/.56)
+    +k*(-.26+.39*landing-.19*settle-.36*press-.64*(1-sink));
+  return {y,width,height,spin,settle};
 }

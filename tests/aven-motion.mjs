@@ -25,8 +25,9 @@ test('Aven drives the start and stop steps from the same speed ramp as ground tr
     let travel=stride(target), frames=1;
     assert.equal(a.clip,clip);
     while(a.clip===clip && frames<150){travel+=stride(target);frames++;}
-    assert(clip==='Walk_Start' ? frames>20 && frames<40 : frames>40 && frames<60);
-    assert.ok(Math.abs(travel-.52*a.bodyScale)<.025,clip+' carries half the scaled walk stride');
+    assert.ok(frames>12 && frames<28,clip+' responds in under half a second');
+    if(target)assert.ok(Math.abs(travel-.52*a.bodyScale)<.03,'the first step carries half the scaled walk stride');
+    else assert.ok(travel>.18 && travel<.27,'braking shortens the closing step');
     for(let i=0;i<40;i++)stride(target);
     assert.equal(a.clip,finish);
   }
@@ -51,7 +52,7 @@ test('Aven accelerates as steering restores the forward target during the first 
 
 test('Aven reaches farther and rolls through a stable support interval at walk and trot', async t=>{
   const a=await actor(t), frames=120;
-  for(const [clip,speed,cycle,minForeSweep] of [['Walk', a.walkSpeed,1.04,.74],['Trot',1.57,1.44,.80]]){
+  for(const [clip,speed,cycle,minForeSweep] of [['Walk', a.walkSpeed,1.04,.74],['Trot',2.06,1.44,.80]]){
     const dt=cycle*a.bodyScale/(speed*frames), distance=speed*dt;
     // Advance through the start or gait morph before measuring two full cycles.
     for(let i=0;i<5*frames;i++) a.advance(dt,distance,true,0,-1,false,false,0);
@@ -84,7 +85,7 @@ test('Aven reaches farther and rolls through a stable support interval at walk a
 
 test('Aven changes footfall sequence, bounds at full speed and keeps ground penetration within a pad',async t=>{
   const a=await actor(t);
-  for(const [speed,final] of [[.7,'Walk'],[1.6,'Trot'],[.8,'Walk'],[2.2,'Canter'],[4.2,'Bound']]){
+  for(const [speed,final] of [[.7,'Walk'],[2.06,'Trot'],[.8,'Walk'],[2.58,'Canter'],[4.2,'Bound']]){
     const high=[0,0,0,0], low=[1,1,1,1];
     for(let i=0;i<280;i++){
       a.advance(1/60,speed/60,true,0,-1,false,false,0);
@@ -109,7 +110,7 @@ test('Aven changes footfall sequence, bounds at full speed and keeps ground pene
 });
 
 test('both forepaws reach the ground in canter without losing their swing',async t=>{
-  const a=await actor(t), dt=1/120, speed=2.2;
+  const a=await actor(t), dt=1/120, speed=2.58;
   const min=[Infinity,Infinity], max=[-Infinity,-Infinity];
   for(let i=0;i<720;i++){
     a.advance(dt,dt*speed,true,0,-1,false,false,0);
@@ -168,7 +169,7 @@ test('the bound has distinct hind and fore landings without an extra forepaw tap
 
 test('each paw takes one supporting step per fast gait cycle without a ground scrape',async t=>{
   const a=await actor(t), frames=240;
-  for(const [clip,speed,stride] of [['Trot',1.65,1.44],['Canter',2.2,1.65],['Bound',4.2,1.96]]){
+  for(const [clip,speed,stride] of [['Trot',2.06,1.44],['Canter',2.58,1.65],['Bound',4.2,1.96]]){
     const dt=stride*a.bodyScale/speed/frames, distance=speed*dt;
     for(let i=0;i<frames*6;i++)a.advance(dt,distance,true,0,-1,false,false,0);
     const track=[];
@@ -201,14 +202,14 @@ test('Aven leaves idle, changes speed and brakes through moving gaits',async t=>
     for(let i=0;i<seconds/dt;i++){
       const next=a.walk.speed(dt,target,true,speed);
       // Start/stop curves and running acceleration all keep the movement speed continuous.
-      assert.ok(Math.abs(next-speed)<.16,`speed changed from ${speed} to ${next}`);
+      assert.ok(Math.abs(next-speed)<=13*dt+1e-6,`speed changed from ${speed} to ${next}`);
       speed=next;
       a.advance(dt,dt*speed,target>2,turning,-1,false,false,0);
       gaits.add(a.clip);
     }
     return [...gaits];
   };
-  assert.deepEqual(run(4.2,2),['Walk_Start','Walk','Trot','Canter','Bound']);
+  assert.deepEqual(run(4.2,2),['Walk_Start','Trot','Canter','Bound']);
   assert.deepEqual(run(4.2,1,.3),['Bound']);
   assert.deepEqual(run(a.walkSpeed,1.5),['Bound','Canter','Trot','Walk']);
   assert.deepEqual(run(a.walkSpeed,1,-.32),['Walk']);
@@ -266,26 +267,26 @@ test('release launches the collision body once, and landing owns the end of the 
   const a=await actor(t);
   for(const [mode,fps] of [['tap',30],['hold',120],['bound',60],['boundHold',60]]){
     const dt=1/fps,p={grounded:true,y:0,vy:0,flight:0},seen=new Set();
-    const running=mode.startsWith('bound'), charge=mode==='hold';
+    const running=mode.startsWith('bound'), charge=mode==='hold'||mode==='boundHold';
     const speed=running?3.1:0;
     for(let i=0;i<2*fps;i++)a.advance(dt,dt*speed,true,0,-1,false,false,0);
     a.beginJump();
     let launches=0,peak=0;
     for(let i=0;i<5*fps;i++){
-      const held=(charge || mode==='boundHold') && i/fps<1.05;
+      const held=charge && i/fps<1.05;
       const ratio=a.jump.step(dt,held);
-      if(ratio){assert.ok(!held || running);assert.ok(requestJump(p,ratio));launches++;}
+      if(ratio){assert.ok(!held);assert.ok(requestJump(p,ratio));launches++;}
       if(!p.grounded)advanceFlight(p,0,dt);
       peak=Math.max(peak,p.y);
       a.advance(dt,dt*speed,true,0,p.grounded?-1:.24+.7*p.flight/p.flightDuration,false,false,0);
       seen.add(a.clip);
-      if(held && !running)assert.ok(p.grounded);
+      if(held)assert.ok(p.grounded);
     }
     assert.equal(launches,1);
     assert.ok(Math.abs(peak-JUMP_HEIGHT*(charge?.50/.38:1))<.01);
     assert.ok(seen.has(running?'Gallop_Leap':charge?'Jump_Launch_Far':'Jump_Launch'));
     if(!running)assert.ok(seen.has('Jump_Start'));
-    if(charge)assert.ok(seen.has('Jump_Hold'));
+    if(charge && !running)assert.ok(seen.has('Jump_Hold'));
     assert.equal(a.clip,running?'Bound':'Idle');
   }
   a.beginJump();

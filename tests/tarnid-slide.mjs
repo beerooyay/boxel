@@ -14,10 +14,10 @@ test('surf starts from rest facing the animal and carries a carve across the sho
     const surf=fixture(fps,0);
     surf.step({yaw:Math.PI/2,forward:0});
     assert(surf.controller.ride.active && surf.player.vx>0);
-    for(let i=0;i<fps*3;i++)surf.step({forward:0,runSpeed:3.6});
+    for(let i=0;i<fps*3;i++)surf.step({forward:0});
     const cruise=surf.controller.ride.speed;
-    assert(Math.abs(cruise-3.6*1.16*1.20)<.001);
-    for(let i=0;i<fps;i++)surf.step({forward:0,depth:.5*i/fps,steer:.65,runSpeed:3.6});
+    assert(Math.abs(cruise-7.2)<.001);
+    for(let i=0;i<fps;i++)surf.step({forward:0,depth:.5*i/fps,steer:.65});
     assert(surf.controller.ride.water && surf.player.vz>cruise*.7);
     assert(Math.abs(surf.controller.ride.speed-cruise)<.001);
     surf.step({depth:.04});

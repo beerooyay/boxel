@@ -1,6 +1,6 @@
 import {flameSurface} from './fire-current.js';
 import {rules} from './power-rules.js';
-import {LANCE,KILN,WHEEL,BASTION,SKIP,PATH,CINDER,FLASH,CALDERA,FAULT,STONE,UPHEAVAL,columnHeight} from './elements.js';
+import {settledStone,LANCE,KILN,WHEEL,BASTION,SKIP,PATH,CINDER,FLASH,CALDERA,FAULT,STONE,UPHEAVAL,columnHeight} from './elements.js';
 
 const {sin,cos,PI}=Math;
 const tau=2*PI;
@@ -16,7 +16,8 @@ export function elementRenderer(gl,program,wind,windAt){
     out vec3 wp; out vec4 data;
     uniform vec4 uFlame;
     uniform vec3 uBurn; // opacity, vertical scale, heading
-    uniform vec2 uTrail;
+    uniform vec3 uTrail;
+    uniform vec3 uCurl;
     out vec3 local;
     void main(){
       wp=pt;data=attr;local=vec3(0.);
@@ -24,7 +25,17 @@ export function elementRenderer(gl,program,wind,windAt){
         local=pt;
         float c=cos(uBurn.z),s=sin(uBurn.z);
         wp=uFlame.xyz+vec3((pt.x*c-pt.z*s)*uFlame.w,pt.y*uBurn.y,(pt.x*s+pt.z*c)*uFlame.w);
-        wp.xz+=uTrail*smoothstep(-.34,1.,pt.y);
+        float rise=smoothstep(-.43,1.,pt.y);
+        wp+=uTrail*rise;
+        // The outer lip remembers the previous turn. Bow the sheet across
+        // the direction of aim, keeping one mesh through the whole cast.
+        if(uCurl.z>0.){
+          float roll=4.25*uCurl.z-4.9*pt.y+.46*sin(2.3*uCurl.z-3.*pt.y);
+          float wave=(.11+.11*rise)*sin(roll)+.041*sin(roll*1.57+pt.x*2.);
+          vec2 curl=vec2(c,s)*wave+vec2(-s,c)*(.095*cos(roll));
+          wp.xz+=uCurl.xy*rise*rise+uFlame.w*curl;
+          wp.y+=uBurn.y*(.12*cos(roll*.72)*pt.x+.05*sin(roll*.69));
+        }
         data=vec4(0.,0.,13.,uBurn.x);
       }
       gl_Position=uVP*vec4(wp,1.);
@@ -95,12 +106,14 @@ export function elementRenderer(gl,program,wind,windAt){
       }else if(kind>12.5){
         // Domain-warp in material space so the hot filaments ride the
         // volume through a turn instead of rotating with the camera.
-        vec3 q=local*vec3(3.8,2.35,3.8);
-        q.y-=clockTime*2.65;
+        vec3 q=local*vec3(4.4,1.92,4.4);
+        q.y-=clockTime*2.81;
         float eddy=vnoise(q.xy+q.z*.46)+vnoise(q.zy-q.x*.47)-1.;
         vec2 flow=vec2(q.x+.61*q.z,q.y)+vec2(.89,-.3)*eddy;
         float fuel=.55*vnoise(flow*2.1)+.3*vnoise(flow*4.7+q.z)+.15*vnoise(flow*10.);
-        float hot=.73-.93*length(local.xz)-.47*local.y+1.28*(fuel-.5)+eddy*.29;
+        // Thin hot filaments race up the folded edges and cool to red.
+        float filament=1.-smoothstep(.01,.105,abs(fuel+.16*eddy-.54));
+        float hot=.61-.79*length(local.xz)-.42*local.y+1.39*(fuel-.5)+eddy*.31+.29*filament;
         hot-=.56*(1.-smoothstep(-.57,-.12,local.y));
         a*=smoothstep(-.09,.4,hot)*(.5+.41*smoothstep(.27,.73,hot));
         c=radiance(hot);
@@ -154,7 +167,7 @@ export function elementRenderer(gl,program,wind,windAt){
   // Build one deforming mesh per visible frame, even across overlapping
   // casts. Individual fires orient it to different heights and headings.
   let flameCount,flameClock;
-  function flame(x,y,z,r,h,opacity,yaw,flow){
+  function flame(x,y,z,r,h,opacity,yaw,flow,age=0){
     gl.bindVertexArray(volume);
     if(!flameCount){
       const mesh=buildFlame(flameClock);
@@ -166,7 +179,8 @@ export function elementRenderer(gl,program,wind,windAt){
     gl.uniform4f(shader.u('uFlame'),x,y,z,r);
     gl.uniform3f(shader.u('uBurn'),opacity,h,yaw);
     const drift=h*(.13+.29*windAt(x,z));
-    gl.uniform2f(shader.u('uTrail'),(flow?.lagX??0)+drift*wind[0],(flow?.lagZ??0)+drift*wind[1]);
+    gl.uniform3f(shader.u('uTrail'),(flow?.lagX??0)+drift*wind[0],flow?.lagY??0,(flow?.lagZ??0)+drift*wind[1]);
+    gl.uniform3f(shader.u('uCurl'),.82*(flow?.curlX??0),.82*(flow?.curlZ??0),age);
     gl.drawElements(gl.TRIANGLES,flameCount,gl.UNSIGNED_SHORT,0);
     gl.uniform4f(shader.u('uFlame'),0,0,0,0);
     gl.bindVertexArray(vao);
@@ -223,7 +237,7 @@ export function elementRenderer(gl,program,wind,windAt){
     }
   }
   let transforms,waterLine,stoneCount;
-  function rock(x,y,z,w,h,seed,spin=0){
+  function rock(x,y,z,w,h,seed,spin=0,morph=0){
     if(h<.01 || w<.005 || stoneCount*12>=transforms.length)return;
     // The valley meshes have a flattened toe at -0.32 and a shoulder
     // near +0.75. Bury the toe and keep the crown at the collision height.
@@ -236,7 +250,7 @@ export function elementRenderer(gl,program,wind,windAt){
     transforms[k++]=w*(.94+.22*noise(seed+4));
     transforms[k++]=phase<.5?.46*phase:.8+.4*(phase-.5);
     transforms[k++]=tilt*sin(yaw*2);transforms[k++]=tilt*cos(yaw);
-    transforms[k++]=0;transforms[k]=waterLine(x,z);
+    transforms[k++]=morph;transforms[k]=waterLine(x,z);
   }
   function stones(out,active,s,floor,level){
     transforms=out;waterLine=level;stoneCount=0;
@@ -315,13 +329,19 @@ export function elementRenderer(gl,program,wind,windAt){
     if(r<=.01||opacity<=0)return;
     if(id===SKIP){
       if(!solid)return;
-      const d=r*(1-.82*landed);
-      rock(x,y-.26*d,z,.59*d,.79*d,2.4,t*.86);
+      const mass=flow.travel?settledStone(flow):null;
+      const settle=mass?.settle??0;
+      const squeeze=(1-settle)*(.091*sin(t*4.2)+.04*sin(t*7.7));
+      const morph=(1-settle)*(.084*sin(3.2*t)+.038*sin(5.15*t));
+      const width=mass?.width??.59*r,height=mass?.height??.79*r;
+      const spin=mass?mass.spin:t*.86;
+      rock(x,mass?.y??(y-.26*r),z,width*(1+squeeze),height/(1+squeeze)**2,2.4,spin,morph);
     }else if(!solid && id===LANCE){
       const heat=r*(1+.18*landed);
       if(landed<1){
         sprite(x,y+.08*r,z,r,r,6,.31*opacity*(1-landed));
-        flame(x,y,z,r,1.1*r,opacity*(1-landed),0,flow);
+        const yaw=flow.yaw??Math.atan2(flow.dx,-flow.dz);
+        flame(x,y,z,r,1.06*r,opacity*(1-landed),yaw,flow,t);
       }
       if(landed>0)fire(x,y,z,.72*heat,.94*heat,t,opacity*landed);
       for(let j=0;j<7;j++){
@@ -331,10 +351,11 @@ export function elementRenderer(gl,program,wind,windAt){
         if(landed<1){
           const u=(noise(j)+t*.81)%1;
           const glow=opacity*(1-landed);
-          sprite(X,y+u*.87*r,Z,.12*r,.32*r,2,.55*glow*(1-u));
           const tail=u*u;
-          sprite(x+cos(a)*(.36+.31*u)*r+tail*(flow?.lagX??0),y+u*r*1.25,
-            z+sin(a)*r*.47+tail*(flow?.lagZ??0),.013,.034,3,(1-u)*glow);
+          const dragX=tail*(flow.lagX+.82*flow.curlX),dragZ=tail*(flow.lagZ+.82*flow.curlZ);
+          sprite(X+dragX,y+u*.87*r,Z+dragZ,.12*r,.32*r,2,.55*glow*(1-u));
+          sprite(x+cos(a)*(.36+.31*u)*r+dragX,y+u*r*1.25,
+            z+sin(a)*r*.47+dragZ,.013,.034,3,(1-u)*glow);
         }
       }
     }

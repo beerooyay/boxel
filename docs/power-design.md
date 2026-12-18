@@ -9,7 +9,7 @@ A good choice leaves something worth missing. At the same bend of the lake you c
 | Causeway | Slipstream | Floe | Raise steps into shallow water. Dash along them. Add a landing where the stone ends. |
 | Cinderwake | Crosswind | Surge | Catch the moving flame with the split gust, then try to put it out. A wave arriving late leaves the scorch behind. |
 
-Use **Q → Powers**, select a socket and pick a power. Tap to complete the minimum gather or hold and aim. A slotted power lights the player’s markings or suit while aiming. The element and its surface effects appear on release. Pitch changes the placement of targeted fields. **Free Bend** has a separate saved element. Pick it above the sockets or tap **X** between gestures on keyboard or a standard Xbox-layout pad. The selection leaves the three powers intact.
+Use **Q → Powers**, select a socket and pick a power. Tap to complete the minimum gather or hold and aim. A slotted power lights the player’s markings while aiming. Liquid water gathers and wind stirs the surroundings during the hold. Ice, earth and fire appear on release. Attacks and cooldowns always start on release. Pitch changes the placement of targeted fields. **Free Bend** has a separate saved element. Pick it above the sockets or tap **X** between gestures on keyboard or a standard Xbox-layout pad. The selection leaves the three powers intact.
 
 Hold **B / LT** and look to steer a visible element. Resize from 0.45× to 2.4× with the wheel, + / − or D-pad up / down. Set reach with [ / ] or D-pad left / right. On touch, drag vertically for size and horizontally for reach on the element icon. Release to send.
 
@@ -20,7 +20,9 @@ Hold **B / LT** and look to steer a visible element. Resize from 0.45× to 2.4×
 | Fire | Steer a luminous core | Singe dry grass or raise steam over water |
 | Earth | Lift a turning valley boulder | Leave a temporary hollow with a raised rim or throw up a crown of spray |
 
-The air and surface effects share the same positions and flight times. The heat and vapor fields use Boxel at three cells per metre and 30 steps per second. They drive the rise and opacity of up to 136 airborne wisps. Wind carries the wisps. Fire and water share a surface mesh builder. Rising fuel paths shape the hot core, with sparks and translucent flame edges drawn separately. The terrain uses the same temporary displacement profile for footing and rendering, limited to 24 cm down and about 10 cm up.
+Free-bent stone stays for 18 seconds after landing, settling onto the ground or lake bed. Equipped earth abilities keep their own timing.
+
+The air and surface effects share the same positions and flight times. Leaves respond to the local gust first. A damped spring carries the slower motion of each bough through release. The heat and vapor fields use Boxel at three cells per metre and 30 steps per second. They drive the rise and opacity of up to 136 airborne wisps. Wind carries the wisps. Fire and water share a surface mesh builder. Rising fuel paths shape the hot core, with sparks and translucent flame edges drawn separately. The terrain uses the same temporary displacement profile for footing and rendering, limited to 24 cm down and about 10 cm up.
 
 ## Five reference games
 

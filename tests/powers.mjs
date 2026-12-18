@@ -1,6 +1,6 @@
 import {rules,iceLife} from '../demo/power-rules.js';
 import {elementContacts,contactMap} from '../demo/element-contact.js';
-import {createFields,FAULT,CINDER,FLASH,STONE} from '../demo/elements.js';
+import {createFields,FAULT,CINDER,FLASH,STONE,SKIP,stoneLife,settledStone} from '../demo/elements.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
@@ -376,6 +376,19 @@ test('free forms follow reach, pitch and scale, then travel to one physical impa
     assert.equal(hits.length,1);
     const [x,y,z,weight]=hits[0];
     assert.equal(y,floor(x,z));assert.ok(weight>3&&z< -9);
+    if(id===SKIP){
+      assert.equal(f.active.length,1);
+      const rock=f.active[0];
+      const first=settledStone(rock);
+      assert.ok(first.height>1 && first.width>1 && first.settle===1);
+      assert.equal(rock.end,rock.travel+stoneLife);
+      while(rock.t<rock.end-2)f.tick(dt,p);
+      assert.deepEqual(settledStone(rock),first);
+      for(let n=0;n<hz;n++)f.tick(dt,p);
+      assert.ok(settledStone(rock).y<first.y);
+      for(let n=0;n<=hz;n++)f.tick(dt,p);
+      assert.equal(hits.length,1);
+    }
     assert.equal(f.active.length,0);assert.equal(f.gusts.length,0);
   }
 });
@@ -426,7 +439,7 @@ test('Boxel plumes separate condensing steam, smoke and cold mist, then disperse
   }finally{a.free();}
 });
 
-test('all 24 slot holds charge only the player and keep the surface quiet until release',()=>{
+test('all 24 slots charge the player, only liquid and air flow before release',()=>{
   const p={x:0,y:0,z:0,yaw:0,pitch:0},dt=1/60;
   for(let power=0;power<powers.length;power++){
     const hits=[];
@@ -444,9 +457,12 @@ test('all 24 slot holds charge only the player and keep the surface quiet until 
       assert.equal(chargeLight(s),0);
       for(let i=0;i<90;i++){
         step(true);
-        assert.equal(visibleCurrent(s),false);
-        assert.equal(s.field[3],0);
-        assert.equal(fields.active.length+fields.gusts.length+fields.light[3],0);
+        assert.equal(visibleCurrent(s),power<3);
+        if(power<3)assert.ok(s.field[3]<0);
+        else assert.equal(s.field[3],0);
+        assert.equal(fields.gusts.length,rules[power].element==='air'?1:0);
+        if(fields.gusts.length)assert.ok(fields.gusts[0].force!==0);
+        assert.equal(fields.active.length+fields.light[3],0);
         assert.equal(hits.length,0);
       }
       assert.ok(chargeLight(s)>.88);
@@ -513,6 +529,8 @@ test('free fire trails steering, settles, and transfers inertia on release',()=>
     step(false);
     const shot=f.active[0];
     assert.equal(shot.lagX,b.state.lagX);
+    assert.equal(shot.curlX,b.state.curlX);
+    assert.ok(shot.curlX<0 && shot.curlX>shot.lagX);
     assert.ok(shot.lagX<0);
     f.tick(1/hz,p);
     assert.ok(shot.lagX<0);

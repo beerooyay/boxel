@@ -1,3 +1,4 @@
+import { surfSpeed } from './fox-motion.js';
 const clamp01 = x => Math.max(0,Math.min(1,x));
 const smooth = x => {const t=clamp01(x);return t*t*(3-2*t);};
 
@@ -12,7 +13,7 @@ export function tarnidSlide(){
     ride.rise=1;
     ride.dig=ride.lean=ride.speed=brace=0;
   }
-  function step(player,{dt,held,enabled,forward,steer,depth,immersion=0,yaw=0,runSpeed=4.2}){
+  function step(player,{dt,held,enabled,forward,steer,depth,immersion=0,yaw=0}){
     if(!ride.active){
       if(!enabled || !held || !(player.grounded || player.swimming))return '';
       ride.speed=Math.hypot(player.vx,player.vz);
@@ -40,7 +41,7 @@ export function tarnidSlide(){
     brace=held ? 0 : brace+dt;
     ride.dig=smooth(brace/.25);
     ride.lean+=(steer*(1-ride.dig)-ride.lean)*-Math.expm1(-10*dt);
-    if(held)ride.speed+=(1.392*runSpeed-ride.speed)*-Math.expm1(-4.5*dt);
+    if(held)ride.speed+=(surfSpeed-ride.speed)*-Math.expm1(-4.5*dt);
     else ride.speed=Math.max(0,ride.speed-15*dt);
     const r=ride.lean*dt*2.05, c=Math.cos(r), s=Math.sin(r);
     const nextX=dx*c-dz*s;

@@ -1,3 +1,6 @@
+import { jumpDrive } from './aven-motion.js';
+import { walkSpeed,runSpeed } from './fox-motion.js';
+import { groundTravel } from './tarnid-locomotion.js';
 import {castPose,turnLimb} from './explorer-cast.js';
 import { motionClips, inertialChannels } from './explorer-motion.js';
 import { loadGolem } from './sojourn.js';
@@ -28,10 +31,16 @@ function segment(m,a,b,yaw,flex){
 // bend margin at full reach so the knee never locks on a downhill plant.
 const legLength=.411, span=2*legLength, hipDrop=.86-span;
 const reachFloor=(span-.16)**2;
+// Round off the knee's approach to extension. A hard minimum turns
+// small ankle errors into a sharp reversal of knee velocity.
+function softLimit(value,limit,range){
+  const overlap=Math.max(0,range-Math.abs(value-limit));
+  return Math.min(value,limit)-overlap*overlap/(4*range);
+}
 // Intersect the two spheres of reach in the knee's bending plane.
 // Shortening the hip-to-boot distance bends the knee without scaling the bones.
 function leg(m,j,hip,target,yaw,kneeYaw){
-  const diff=target.map((v,i)=>v-hip[i]),axis=unit(diff),reach=clamp(hypot(...diff),.09,span-.004);
+  const diff=target.map((v,i)=>v-hip[i]),axis=unit(diff),reach=softLimit(Math.max(.09,hypot(...diff)),span-.004,.005);
   const pole=unit(cross(axis,[cos(kneeYaw),0,sin(kneeYaw)]));
   const bend=Math.sqrt(legLength**2-.25*reach**2);
   const knee=hip.map((h,i)=>h+axis[i]*reach*.5+pole[i]*bend);
@@ -73,12 +82,13 @@ export function explorerMotion(){
   const feet=[{},{}],clips=motionClips(),follow=inertialChannels();
   const {pose,leap}=clips;
   let paddle=0,look=0,time=0,cycle=0,moving=0,run=0,turn=0,bank=0,load=0,surf=0,swim=0,air=0,speed=0,accel=0;
-  let ribTurn=0,paceBlend=0;
+  let ribTurn=0,paceBlend=0,terrainDrop=0,extensionDrop=0;
   let gait='Idle',lastYaw=null,lead=1;
   function advance(dt,distance,running,steering,jump,swimming,scramble,stroke,grade=0,diagonal=0,
                    impact=0,push=-1,ride=null,pace=Math.abs(distance)/dt,world=null){
     const ease=(a,b,rate)=>mix(a,b,-Math.expm1(-rate*dt));
     const sliding=!!ride?.active, flying=jump>=0;
+    if(flying || swimming || ride?.water)terrainDrop=0;
     const yaw=world?.yaw??0,dyaw=lastYaw===null?0:Math.atan2(sin(yaw-lastYaw),cos(yaw-lastYaw));
     lastYaw=yaw;
     const travel=world ? Math.sign(distance||1)*Math.max(Math.abs(distance),.20*Math.abs(dyaw)) : distance;
@@ -100,21 +110,22 @@ export function explorerMotion(){
     if(swimming || swim>.01)paddle=(paddle+dt*(.34+.31*clamp(speed/1.45)))%1;
     const beat=paddle*tau, roll=sin(beat-2.72), breath=smooth((cos(beat-4.36)+.32)/1.32);
     look=ease(look,steering,23);
-    const gaitSpeed=speed/1.08;
+    const gaitSpeed=speed*(4.45/runSpeed);
     const blend=smooth((gaitSpeed-1.68)/1.21)+smooth((gaitSpeed-2.89)/1.56);
     paceBlend=ease(paceBlend,blend,16);
     run=paceBlend*.5;
     const drive=smooth(Math.abs(travel)/(dt*.85));
-    if(!flying)moving=ease(moving,sliding||swimming?0:drive,16);
-    const gather=push<0?0:sin(PI*push);
+    const stopping=drive<moving && !sliding && !swimming;
+    if(!flying)moving=ease(moving,sliding||swimming?0:drive,stopping?10:16);
+    const gather=push<0?.32*(world?.charge??0):sin(PI*push);
     load=ease(load,Math.max(gather,impact),26);
     // Interpolate the distance on the ground directly. Blending duty
     // and stride independently overextends both legs at jogging speed.
     // The jog capture has a shorter reach at contact than either
     // neighbour. Interpolate strike and stance together.
     const jog=1-Math.abs(1-paceBlend);
-    const stride=mix(1.48,2.62,run),stance=mix(.722,.875,run)-.112*jog;
-    const duty=stance/stride,strike=mix(.277,.31,run)-.061*jog;
+    const stride=mix(1.48,2.62,run),stance=mix(.686,.865,run)-.112*jog;
+    const duty=stance/stride,strike=mix(.251,.295,run)-.061*jog;
     if(!landing && !flying && !sliding && !swimming)cycle=(cycle+travel/stride+1)%1;
 
     const flight=clamp((jump-.24)/.7);
@@ -126,27 +137,36 @@ export function explorerMotion(){
     clips.update(cycle,paceBlend,flight,lead,jumpWeight);
     const body=ground+jumpWeight;
     const compression=mix(.044,.085,run)-pose[0]*(1.25-.46*run)+.012*jog;
-    const stanceY=.951-compression*(span/.86);
+    // Share the landing load across both legs before the leading boot
+    // plants. The window straddles the cyclic clip boundary.
+    const contact=Math.min(cycle,Math.abs(cycle-.5),1-cycle);
+    const transfer=1-smooth(contact/.14);
+    const stanceY=.954-compression*(span/.86)-(.011+.007*jog-.01*run)*transfer;
     // Rest just below full reach (.091 boot plus the leg span). Keep the
     // deeper action poses as the character leaves the standing stance.
     const rest=(1-ground)*(1-surf)*(1-air)*(1-swim)*(1-load);
+    // Shift load between the two planted legs. Upper body and arms
+    // follow the breath on a delay, without disturbing either boot.
+    const quiet=rest*(1-(world?.bend?.pose||0));
+    const stanceShift=quiet*Math.tanh(1.5*sin(.81*time+.31*sin(.49*time)));
+    const inhale=quiet*sin(1.72*time+.22*sin(.77*time));
     const hipY=-hipDrop+.051*rest+mix(.893,stanceY,ground)-.26*surf-(.19-.079*ground*run)*load
-      +.022*surf*sin(time*5)+.0015*sin(time*2.7);
+      +.022*surf*sin(time*5)+.0011*inhale-.002*quiet;
     const water=world?.bend;
     const draw=(water?.pose||0)*(1-.73*swim)*(1-.55*air);
     const cast=draw>0?castPose(water,yaw):null;
     const base=draw*(1-moving)*(1-surf)*(1-air)*(1-swim)*(1-load);
     const torsoWeight=draw*(1-.66*surf)*(1-.37*moving);
-    const hip=[rest*(.012+.005*sin(time*1.38))+1.6*ground*pose[1]-.066*bank,mix(hipY,.905+.012*sin(2*beat-.78),swim),-.065*(load+surf)];
+    const hip=[.025*stanceShift+1.6*ground*pose[1]-.066*bank,mix(hipY,.905+.012*sin(2*beat-.78),swim),-.065*(load+surf)];
     if(cast){
       hip[0]+=cast.x*base;hip[1]-=cast.drop*base;hip[2]+=cast.z*base;
     }
-    const pitch=.045-.028*rest+body*(pose[5]+.14-.07*run)+.26*load+.27*surf+.012*accel+.12*grade;
+    const pitch=.045-.028*rest-.017*inhale+body*(pose[5]+.14-.07*run)+.26*load+.27*surf+.012*accel+.12*grade;
     for(let k=0;k<2;k++){
       const sign=k?-1:1,foot=feet[k],phase=(cycle+.5*k)%1;
       const swing=clamp((phase-duty)/(1-duty)),track=8+12*k;
-      const lift=smooth(swing/.22)*(1-smooth((swing-.74)/.26));
-      const support=phase<duty && moving>.12 && !sliding && !flying && !swimming && push<0;
+      const lift=smooth(swing/.3)*(1-smooth((swing-.65)/.35));
+      const support=phase<duty && moving>.04 && !sliding && !flying && !swimming && (push<0 || moving>.35);
       // Match ground speed on both sides of the stance boundary.
       const recovery=stance*smooth(swing)-(stride-stance)*swing*(1-swing)*(1-2*swing);
       let z=(strike+(phase<duty ? -stride*phase : recovery-stance))*moving;
@@ -155,9 +175,9 @@ export function explorerMotion(){
       z=mix(z,pose[track+2]*moving,lift*.82);
       // Roll around the front of the sole through terminal stance.
       // After toe-off the shin folds, then the boot reaches for contact.
-      const rollOff=smooth((phase/duty-.61)/.39);
+      const rollOff=smooth((phase/duty-.6)/.4);
       const release=1-smooth((swing-.12)/.74);
-      const toePitch=moving*(.31+.41*run)*rollOff*release;
+      const toePitch=moving*(.37+.39*run)*rollOff*release;
       const sole=Math.max(0,stanceY+pose[track+1]-.091);
       let x=sign*mix(.106,clamp(sign*pose[track],.067,.14),.72*moving);
       let y=.091+moving*lift*(.021+.86*sole);
@@ -170,27 +190,47 @@ export function explorerMotion(){
       y=Math.max(y,.091+moving*arc*(.085+.082*run));
       foot.pole=clamp((pose[track+4]-sign*.085)*3,-.18,.18)*body;
       // A planted sole retains its world position while the hips turn.
+      const pathX=x,pathZ=z;
+      let closingLift=0;
       if(world && support){
         const s=sin(yaw),c=cos(yaw);
         if(!foot.lock){
           foot.wx=world.x-c*x+s*z;foot.wz=world.z-s*x-c*z;
         }
         const dx=foot.wx-world.x,dz=foot.wz-world.z;
-        x=sign*clamp(sign*(-dx*c-dz*s),.064,.255);
-        z=clamp(dx*s-dz*c,-.57,.43);
-      }
+        // A planted boot can be half a metre behind the body when
+        // input ends. Unweight it and take a short closing step instead
+        // of dropping the world anchor as the idle blend takes over.
+        const lock=smooth((moving-.05)/.94);
+        const plantedX=sign*clamp(sign*(-dx*c-dz*s),.064,.255);
+        const plantedZ=clamp(dx*s-dz*c,-.57,.43);
+        const spanZ=Math.abs(plantedZ-z),spanX=Math.abs(plantedX-x);
+        x=mix(x,plantedX,lock);
+        z=mix(z,plantedZ,lock);
+        closingLift=.054*4*lock*(1-lock)*smooth((spanZ+spanX)/.16);
+        foot.offsetX=x-pathX;foot.offsetZ=z-pathZ;foot.lift=closingLift;
+      }else if(world && swing>0 && !sliding && !swimming && !flying){
+        const release=1-smooth(swing/.32);
+        closingLift=release*(foot.lift||0);
+        x+=release*(foot.offsetX||0);z+=release*(foot.offsetZ||0);
+      }else foot.offsetX=foot.offsetZ=foot.lift=0;
       foot.support=support;
       foot.lock=support&&!!world;
-      const pivot=toePitch*(1-surf)*(1-swim)*(1-air);
+      const heelRoll=.74*clamp((-z-.36)/.21)*release;
+      const pivot=Math.max(toePitch,heelRoll)*(1-surf)*(1-swim)*(1-air);
       const bootPitch=mix(pivot,clamp(pose[track+3]-.31,0,1.55),lift*moving*(1-surf)*(1-air));
       const toeHeight=.19*sin(bootPitch)+.091*cos(bootPitch);
-      y=Math.max(y,toeHeight+.052*arc*moving);
+      y=Math.max(y,toeHeight+.052*arc*moving)+closingLift;
       foot.toe=smooth(pivot/.045);
 
       z+=.19*(1-cos(pivot))+.091*sin(pivot);
+      // The heel is free to rise after toe-off. Carry its momentum into
+      // the recovering shin, overlapping the captured swing.
+      y+=moving*(.018+.06*run)*Math.sin(PI*clamp(swing/.42))*(1-surf)*(1-air);
       // Project the next ankle plant back through terminal swing,
       // allowing the pelvis to settle before the leg reaches its limit.
-      foot.approach=smooth((swing-.72)/.28)*(1-smooth(paceBlend-1))*ground;
+      foot.approach=ground*Math.max(smooth((swing-.49)/.34),
+        phase>=duty ? 1-smooth(swing/.23) : 0);
       x=mix(x,sign*.165-.045*bank,surf);
       z=mix(z,sign*.286,surf)+sign*.036*rest;
       y=mix(y,.091-.025*Number(!!ride?.water),surf);
@@ -219,21 +259,26 @@ export function explorerMotion(){
     }
     const split=Math.tanh(1.46*(feet[0].target[2]-feet[1].target[2]))*1.21;
     const driveTwist=-split*ground*(1-surf)*(1-swim);
-    const hipTurn=.87*surf+.31*turn+.76*body*pose[2]-.18*driveTwist+base*(cast?.hips??0);
+    const unloaded=hip[1];
+    const hipTurn=.046*stanceShift+.87*surf+.31*turn+.76*body*pose[2]-.18*driveTwist+base*(cast?.hips??0);
     // Limit extension against the final rotated hip sockets.
     for(let k=0;k<2;k++){
       if(!feet[k].support && !feet[k].approach)continue;
       const [x,y,z]=feet[k].target,side=k ? -.097 : .097;
       const dx=x-hip[0]-side*cos(hipTurn),dz=z-hip[2]-side*sin(hipTurn);
-      const limit=y+Math.sqrt(Math.max(reachFloor,(span-.006)**2-dx*dx-dz*dz));
+      const limit=y+Math.sqrt(Math.max(reachFloor,(span-.008)**2-dx*dx-dz*dz));
       const weight=feet[k].support ? 1 : feet[k].approach;
-      hip[1]=Math.min(hip[1],mix(hip[1],limit,weight));
+      hip[1]=mix(hip[1],softLimit(hip[1],limit,.018),weight);
     }
+    // Carry the compression while the recovering leg takes the load.
+    const compressionLimit=hip[1]-unloaded;
+    extensionDrop=Math.min(compressionLimit,ease(extensionDrop,compressionLimit,16));
+    hip[1]=unloaded+extensionDrop;
     ribTurn=ease(ribTurn,driveTwist,13);
     const shoulderTurn=.85*body*pose[3]+.084*driveTwist+.103*ribTurn+torsoWeight*(cast?.chest??0);
-    const chestYaw=shoulderTurn+.46*surf+.78*turn+.135*swim*roll;
+    const chestYaw=shoulderTurn-.048*stanceShift+.012*inhale+.46*surf+.78*turn+.135*swim*roll;
     const lean=mix(pitch,1.135-.093*breath+.032*sin(2*beat),swim)+torsoWeight*(cast?.pitch??0);
-    const tilt=bank*.18+.32*swim*roll-.72*body*pose[6]+.032*(driveTwist-ribTurn)+torsoWeight*(cast?.roll??0);
+    const tilt=.032*stanceShift+bank*.18+.32*swim*roll-.72*body*pose[6]+.032*(driveTwist-ribTurn)+torsoWeight*(cast?.roll??0);
     const weightShift=.82*body*pose[4];
     torso(m[0],hip,hipTurn,.08+swim);
     // Jacket bind coordinates share the pelvis origin. Fade the extra
@@ -244,7 +289,7 @@ export function explorerMotion(){
     torso(m[1],hip,chestYaw,lean,tilt+weightShift);
     // Roll onto the recovering side to breathe, then look into the
     // water as the leading hand extends. The neck trails chest roll.
-    const scan=.058*sin(1.47*time)*(.85-.5*moving);
+    const scan=.058*sin(1.47*time)*(.85-.5*moving)+quiet*.073*sin(.68*time-.38);
     const gaze=1.46*look+.04*driveTwist+.11*surf+scan+draw*(cast?.gaze??0);
     socket(m[17],m[1],0,.461,mix(chestYaw,gaze,.44),lean+body*pose[7]*.32,tilt*.64);
     torso(m[2],at(m[17],0,.514),gaze+swim*(-.48*breath+.07*roll),
@@ -262,9 +307,9 @@ export function explorerMotion(){
         tilt+weightShift+sign*.095*(1+pose[track+6])*body);
       const shoulder=at(m[18+k],sign*.201,.405);
       const balance=sign*(.64+.10*sin(4*time))+.45*bank;
-      const reach=rest*(-.11+.036*sign)+balance*surf-.38*gather+.34*impact;
+      const reach=rest*(-.11+.036*sign)+.032*quiet*sin(1.72*time-.57*sign)+balance*surf-.38*gather+.34*impact;
       const spread=.13+.030*rest+surf*(.69+.17*sign*bank+.11*sign)+.02*sin(time*2+sign);
-      const elbowFlex=mix(.25+.29*load,.31,surf);
+      const elbowFlex=mix(.25+.29*load+.04*inhale,.31,surf);
       const upper=[sign*sin(spread),-cos(reach)*cos(spread),sin(reach)*cos(spread)];
       const fore=unit([sign*(.04-.135*rest+surf*.71),-cos(reach+elbowFlex),sin(reach+elbowFlex)]);
       const weight=(ground+air)*(1-surf)*(1-swim);
@@ -368,15 +413,18 @@ export function explorerMotion(){
       const ankle=.091*(hypot(1,Math.tan(f.slope),f.bank)-1);
       const lift=mix(center+ankle,toe*projection+.19*sin(f.slope),f.toe);
       f.height=mix(old,clamp(lift,-.18,.24)*stance,rate);
-      if(f.support || f.riding || f.rest>.01){
+      if(f.support || f.riding || f.rest>.01 || f.approach){
         const dx=f.target[0]-f.hip[0],dz=f.target[2]-f.hip[2];
         const limit=f.target[1]+f.height+Math.sqrt(Math.max(reachFloor,(span-.005)**2-dx*dx-dz*dz));
-        drop=Math.min(drop,(limit-f.hip[1])*(f.support||f.riding ? 1 : f.rest));
+        drop=Math.min(drop,(limit-f.hip[1])*(f.support||f.riding ? 1 : Math.max(f.approach,f.rest)));
       }
     }
     // Lower the pelvis and all its descendants together for downhill
     // reach, then solve both chains from their adjusted sockets.
+    // Keep the downhill reach through toe-off and unload gradually.
     drop=Math.max(-.12,drop);
+    terrainDrop=Math.min(drop,mix(terrainDrop,drop,-Math.expm1(-16*dt)));
+    drop=terrainDrop;
     if(drop)for(const joint of m)joint[13]+=drop;
     for(let k=0;k<2;k++){
       feet[k].hip[1]+=drop;
@@ -415,8 +463,9 @@ export async function loadExplorer(gl,shader,species,seed,size){
     }
     return surfaces;
   }
-  return {shader,species,seed,eyeHeight:1.54-hipDrop,shoulderHeight:1.295-hipDrop,contactScale,
-    silhouette:{front:.62,rear:.58,width:.46},walkSpeed:1.68*1.08,runSpeed:4.45*1.08,
+  const jump=jumpDrive();
+  return {shader,species,seed,jump,beginJump:()=>jump.begin(),walk:groundTravel(walkSpeed),eyeHeight:1.54-hipDrop,shoulderHeight:1.295-hipDrop,contactScale,
+    silhouette:{front:.62,rear:.58,width:.46},walkSpeed,runSpeed,
     draft:1.09,swimPitch:0,waterline:{centre:0,halfWidth:.20,halfLength:.38,draft:.48},
     advance:motion.advance,sampleGroundShadow:motion.sampleGroundShadow,fitTerrain:motion.fitTerrain,
     get gait(){return motion.gait;},get clip(){return motion.gait;},
