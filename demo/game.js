@@ -1,17 +1,19 @@
 import { mobileCamera } from './mobile-camera.js';
-import {elementContacts} from './element-contact.js';
-import {createFields} from './elements.js';
+import {rules} from './power-rules.js';
+import {atmosphere,windDebris} from './element-air.js';
+import {elementContacts,contactMap} from './element-contact.js';
+import {createFields,PATH,TEMPEST,LANCE,SKIP} from './elements.js';
 import {elementRenderer} from './element-renderer.js';
 import {bindFieldMenu} from './field-menu.js';
 import {powerMenu,powerKeys,FREE_BEND} from './powers.js';
 import {currentPhysics} from './current-physics.js';
-import { barricadeMove, createBend, createCurrent, bendField } from './water-bend.js';
+import { chargeLight, visibleCurrent, barricadeMove, createBend, createCurrent, bendField } from './water-bend.js';
 import { aquaticMeadow, aquaticVertex, aquaticFragment } from './aquatic-meadow.js';
 import { createWaterfall, crestGLSL, fallsBounds, landingAt, lipZ, plungeGLSL, swimmerWaterlineGLSL } from './waterfall.js';
 import { basinGrid, createWaterSurface, waterTexture, waterSurfaceGLSL } from './water-surface.js';
 import { bootPivots, createPawContacts, createPawTracks, pawImpulse, skidGLSL, setSkid } from './paw-tracks.js';
 import { pawToeCount } from './tarnid-limbs.js';
-import { createWaterSpray } from './water-spray.js?bursts=1';
+import { createWaterSpray } from './water-spray.js?bursts=2';
 import { createSwimWake, swimmerWakeGLSL } from './swim-wake.js';
 import { advanceFlight, followFlightHeight, jumpDuration, requestJump, steerFox } from './fox-motion.js';
 import { tarnidSlide } from './tarnid-slide.js';
@@ -949,20 +951,35 @@ vec3 archMeadow(sampler2D scan, vec3 p, vec3 geom, vec3 dx, vec3 dy, float tread
   vec3 earth=mix(vec3(.13,.085,.05),vec3(.36,.25,.15),grain);
   return mix(turf,earth,max(tread,.18*(1.-smoothstep(.22,.48,clump))))*(.55+.90*grain);
 }`;
-const TERRAIN = program(WORLD_VS + valleyAir + canopyShelter + skidGLSL + `
+const impactGLSL=`
+uniform sampler2D uScars;
+uniform vec3 uScarCentre;
+vec4 contactAtRoot(vec2 p){
+  vec2 delta=(p-uScarCentre.xy)/40.;
+  if(uScarCentre.z<.5||max(abs(delta.x),abs(delta.y))>.495)return vec4(0.);
+  vec4 v=textureLod(uScars,delta+.5,0.);
+  return vec4((v.xy-128./255.)*2.,v.a,(v.b-128./255.)*.51);
+}`;
+const TERRAIN = program(WORLD_VS + valleyAir + canopyShelter + skidGLSL + impactGLSL + `
 in vec3 aPos; in vec4 aNor; in vec2 aGround; out vec4 vAir; out float vCover; out vec3 vGround; out vec3 vWP; out vec3 vN;
 void main(){
   vCover = canopyCover(aPos); vAir = airAt(aPos);
   vGround = vec3(aGround,aNor.w); vWP = skidGround(aPos); vN = aNor.xyz;
+  float rut=contactAtRoot(aPos.xz).w;
+  if(abs(rut)>.0001){
+    vec2 slope=vec2(contactAtRoot(aPos.xz+vec2(.13,0.)).w,contactAtRoot(aPos.xz+vec2(0.,.13)).w)-rut;
+    vN=normalize(vN-vec3(slope.x,0.,slope.y)*vN.y/.13);
+  }
   // Light the newly exposed sides of the furrow in both the main and mirror passes.
   if(uSkidShape.z>0. && distance(aPos.xz,uSkidAxis.xy)<3.*uSkidShape.x){
     vec2 gradient=vec2(skidGround(aPos+vec3(.025,0.,0.)).y-vWP.y,
                        skidGround(aPos+vec3(0.,0.,.025)).y-vWP.y)/.025;
     vN=normalize(vN-vec3(gradient.x,0.,gradient.y)*vN.y);
   }
+  vWP.y+=rut;
   gl_Position = project(vWP);
 }`,
-animalShade + `uniform sampler2D uTrailMaterial, uRockSurface, uFloorScan; uniform vec4 uFoxShadow, uPawShadow[4]; uniform vec2 uShadowSize; uniform float uClip; in vec4 vAir; in float vCover; in vec3 vGround; in vec3 vWP; in vec3 vN; out vec4 o;
+animalShade + impactGLSL + `uniform sampler2D uTrailMaterial, uRockSurface, uFloorScan; uniform vec4 uFoxShadow, uPawShadow[4]; uniform vec2 uShadowSize; uniform float uClip; in vec4 vAir; in float vCover; in vec3 vGround; in vec3 vWP; in vec3 vN; out vec4 o;
 ${archGround}
 // Project the same mineral grain onto the bank, floor and sidewalls.
 vec3 bankWeights(vec3 n){
@@ -1342,6 +1359,11 @@ void main(){
     float focus=1.-smoothstep(.02,.34,abs(fold+.66*lattice));
     alb *= 1. + 1.4 * under * (1. - uNight) * sun * wcob * focus * (1. - 0.85*uStorm);
   }
+  vec4 earthContact=contactAtRoot(p);
+  float charred=earthContact.z;
+  float cut=smoothstep(.004,.09,abs(earthContact.w));
+  alb=mix(alb,vec3(.21,.112,.055)*(.53+.85*pore+earthContact.w),cut*.8);
+  alb=mix(alb,vec3(.019,.012,.009)*(.6+.8*pore),smoothstep(.04,.86,charred));
   // Fresh pressure darkens the loose grains even where an old path is fully packed.
   float printWear = smoothstep(0.03,0.59,wear)*(1.-under)*(1.-rk);
   alb *= 1.-printWear*mix(0.25,0.15,pathMask);
@@ -1587,8 +1609,8 @@ void main(){
 // the tips. Wired to the certified fields: wear tramples it flat, moisture droops and darkens it, glow lights
 // the tips you stirred. Instances are shuffled, so drawing a prefix is an even thinning (adaptive density).
 const grassDefines = (GRASS_LAB ? '#define GRASS_LAB\n' : '') + (!TEST ? '#define BLADE_CONTACT\n' : '');
-const bladeVertex = `
-uniform vec4 uPressureFront;
+const bladeVertex = impactGLSL + `
+
 #ifdef GRASS_LAB
 out float vContact;
 #endif
@@ -1669,6 +1691,8 @@ void main(){
 #ifdef GRASS_LAB
   trample = 0.;
 #endif
+  vec4 trace=contactAtRoot(aG.xy);
+  float burn=smoothstep(.02,.96,trace.z)*(.78+.22*shape);
   float reed = step(1.6, aR.w);
   // Three blades: most are ordinary, many slender and tall, a few broad and short. The tuft sets the height
   // around them, highest in its middle; by the tread they splay and stand a little lower.
@@ -1718,10 +1742,11 @@ void main(){
   vec2 rest = mix(fd, away, (sister ? 0.30 : 0.55) * smoothstep(0.09, 0.45, tuftDist));
   vec2 steer = WIND_DIR * sweep + rest * (0.24 + 0.46 * aR.z + 0.68 * soak + 0.31 * trample + 0.17 * edge)
              + lateral * flutter * (0.07 + 0.18 * abs(sweep)) * (1. - 0.53 * crowded) + brush.xz * 1.12;
-  if(uPressureFront.w>0.){
-    vec2 d=aG.xy-uPressureFront.xy;
-    float force=uPressureFront.w*(1.-smoothstep(1.,10.,dot(d,d)));
-    steer+=mix(d,vec2(-d.y,d.x),uPressureFront.z)*force*flexibility*1.45;
+  if(dot(trace.xy,trace.xy)>.0001){
+    float phase=dot(aG.xy,vec2(5.41,3.13))+tuft*2.+shape*1.73;
+    float wave=sin(phase-uTime*17.)+.44*sin(phase*2.7-uTime*26.);
+    vec2 crossFlow=vec2(-trace.y,trace.x);
+    steer+=flexibility*(trace.xy*(1.13+.28*wave)+crossFlow*(.45*wave+.21*sin(phase+uTime*21.)));
   }
   // Treat the adjacent shoots as a compliant tuft. Inward bending presses
   // against its core and shares the windward lay, while the tips stay free.
@@ -1734,8 +1759,8 @@ void main(){
   float bow = sin(angle), upright = cos(angle);
   // Integrate the circular arc along the blade so its centreline has the
   // same length in still air, in a gust, and while springing back.
-  float arc = H * (1. - 0.18 * soak) * (1. - 0.20 * trample) * (1. + 0.36 * min(0., brush.y));
-  vec3 root=vec3(aG.x,aG.z,aG.y);
+  float arc = H * (1.-.75*burn) * (1. - 0.18 * soak) * (1. - 0.20 * trample) * (1. + 0.36 * min(0., brush.y));
+  vec3 root=vec3(aG.x,aG.z+trace.w,aG.y);
 #ifdef SOLVE_BLADE
   if (arc<0.01) return;
   solveBlade(root,vec3(ax.x,0.,ax.y)*0.5*W0*(sister ? 0.80 : 1.),lean,arc,curvature,site,sibling);
@@ -1747,7 +1772,7 @@ void main(){
   vec3 tangent = vec3(lean.x * bow, upright, lean.y * bow);
   vec3 hinge = vec3(lean.y, 0., -lean.x);
   vec3 across = rotateFoliage(vec3(ax.x, 0., ax.y), hinge, vec2(upright, bow));
-  vec3 centre = vec3(aG.x, aG.z, aG.y) + arc * by * vec3(lean.x * horizontal, vertical, lean.y * horizontal);
+  vec3 centre = root + arc * by * vec3(lean.x * horizontal, vertical, lean.y * horizontal);
   vec3 p = centre + across * (side * wd);
   float contactLight = 0.;
 #ifdef GRASS_LAB
@@ -1794,6 +1819,7 @@ void main(){
   tip = mix(tip,mix(LEAF,NEW_GROWTH,0.63),young);
   tip = mix(tip, mix(NEW_GROWTH * vec3(0.98,0.78,0.67), tip*0.5+vec3(0.2,0.16,0.11),0.38), vDry);
   tip*=mix(vec3(.68,.85,.83),vec3(1.18,1.11,.88),tuft);
+  tip=mix(tip,mix(vec3(.19,.073,.019),vec3(.016,.01,.008),burn),sqrt(burn));
   vGrassColour = vec4(tip,0.76*stand.a+0.24*tuft);
   vHusk=seedHead*husk;
   vAir = airAt(p);
@@ -2014,14 +2040,14 @@ void main(){
   vWave = waterWave(aXZ, uTime).x + waterCrests(aXZ, aWater.y, aBedSlope, uTime, vGust).x + surfaceAt(aXZ).x + bentSurface(aXZ).x;
   vWP = vec3(aXZ.x, aWater.x + vWave, aXZ.y); vDepth = aWater.y; vCurrent = aWater.zw; gl_Position = project(vWP);
 }`;
-const waterFragment = bendField + plungeGLSL + `uniform sampler2D uRefl, uUnder; uniform vec2 uRes, uRightXZ; uniform float uMirrorLevel;
+const waterFragment = impactGLSL + bendField + plungeGLSL + `uniform sampler2D uRefl, uUnder; uniform vec2 uRes, uRightXZ; uniform float uMirrorLevel;
 uniform mat4 uPreviousMirror;
 uniform vec4 uMirrorBounds;
 uniform bool uReuseMirror;
 in vec3 vWP; in float vDepth, vWave, vGust; in vec2 vCurrent; in vec2 vBedSlope; out vec4 o;
 #ifdef LIFTED_WATER
 in vec3 vSkin;
-uniform vec2 uPhase;
+uniform vec2 uPhase; uniform float uFracture;
 uniform float uGenerated;
 in vec4 vLake;
 in float vOpacity;
@@ -2111,6 +2137,20 @@ void main(){
   vec4 front=vec4(0.);
 #else
   vec4 front=waterCrests(p,vDepth,vBedSlope,uTime,vGust);
+  // The pressure simulation moves the mass. Short, wind-aligned capillary
+  // ripples break its reflection below the resolution of the wet grid.
+  vec2 trace=contactAtRoot(p).xy;
+  float speed=length(trace);
+  if(speed>.01 && pixelMetres<.21){
+    vec2 axis=trace/speed;
+    vec2 grain=p*6.3+chop*.48;
+    vec2 ripple=noiseSlope(grain-vec2(2.7,1.83)*uTime).yz
+               +.45*noiseSlope(grain*1.65+vec2(-1.7,2.36)*uTime).yz;
+    float load=smoothstep(.01,.87,speed)*(1.-smoothstep(.024,.21,pixelMetres));
+    chop+=load*(.11*ripple+.16*axis*dot(axis,ripple));
+    float slip=dot(trace,disturbance.yz)+.048*dot(axis,ripple);
+    front.w+=load*.57*smoothstep(.027,.15,slip);
+  }
 #endif
   vec2 g = chop + rain + disturbance.yz + front.yz + bentSurface(p).yz;
   vec2 downstream = stream>0.0001 ? vCurrent/stream : vec2(0.,1.);
@@ -2138,7 +2178,11 @@ void main(){
 #ifdef LIFTED_WATER
   vec3 crystal=normalize(cross(dFdx(vWP),dFdy(vWP)));
   if(dot(crystal,vSkin)<0.)crystal=-crystal;
-  N=normalize(mix(vSkin-vec3(g.x,g.y*.35,g.y),crystal,uPhase.y*.48));
+  // Carry fine ripples up the sides of the lifted sheet too. Preserve
+  // the lake's reflection/refraction and leave frozen faces untouched.
+  vec2 film=noiseSlope(vWP.xz*4.7+vec2(2.9,-3.6)*vWP.y+chop*.54-vec2(2.2,1.4)*uTime).yz;
+  vec3 corrugation=vec3(g.x,g.y*.35,g.y)+.093*(1.-uPhase.y)*vec3(film.x,film.x-film.y,film.y);
+  N=normalize(mix(vSkin-corrugation,crystal,uPhase.y*.48));
   if(dot(N,V)<0.)discard;
   depth*=max(.12,dot(N,V));
 #endif
@@ -2320,6 +2364,14 @@ void main(){
   // Specular radiance reflects at the interface, independent of how
   // much light makes it back through the water column.
   vec3 surface = mix(under,col,alpha)+glitter*(1.-foam*.84)*smoothstep(0.,.09,depth);
+  if(uEmbers.w>0.){
+    // The upper face of each wave catches a different slice of the flame.
+    vec2 toHeat=uEmbers.xy-p;
+    float r=abs(length(toHeat)-uEmbers.z);
+    float facet=clamp(.42+dot(N.xz,toHeat)*1.6+.22*chop.x,0.,1.);
+    float hot=uEmbers.w*facet/(1.+1.72*r*r);
+    surface+=vec3(.78,.21,.029)*hot*(1.-.54*foam);
+  }
   if (uNight > 0. && disturbance.a > 0.) {
     // Lit plankton remain visible in a trough. Their wave's signed height
     // (metres) and moon-facing slope change the colour and intensity smoothly.
@@ -2355,6 +2407,9 @@ void main(){
     float seam=(1.-smoothstep(.003,.018+fwidth(cell.y)*.45,cell.y))*smoothstep(.22,.62,grain);
     float fine=cobble(crossPlane*4.6+.23*grain-.14*V.xy).y;
     seam+=.54*(1.-smoothstep(.0,.033,fine))*smoothstep(.38,.61,grain);
+    float split=smoothstep(.02,.43,uFracture-.37*grain);
+    seam+=split*(1.-smoothstep(.002,.045+.05*uFracture,cell.y))*(.4+1.8*uFracture);
+    seam+=uFracture*uFracture*(1.-smoothstep(.002,.052,fine));
     float frost=smoothstep(.52,.81,grain);
     float rim=pow(1.-NdV,2.);
     vec2 offset=.059*distortion+.013*(cell.z-.5)+.006*(grain-.5);
@@ -2371,7 +2426,7 @@ void main(){
   o = vec4(surface, smoothstep(-0.02, 0.035, depth));
 #endif
 }`;
-const elements=elementRenderer(gl,program);
+const elements=elementRenderer(gl,program,windDirection,(x,z)=>wind.sample(x,z)*windStrength());
 const current=createCurrent(gl,program,WORLD_VS,waterFragment);
 const WATERP = program(waterVertex, waterFragment);
 const WAKE_WATER = program(waterVertex, '#define SWIM_WAKE\n' + swimmerWakeGLSL + waterFragment);
@@ -3982,10 +4037,38 @@ function rockBatches(mesh, sites, sizes, beds) {
   });
   const ib = uploadBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
   for (const tile of tiles) tile.vao = vao(attrs, ib, tile.first);
-  return { tiles, count, width, lods, errors: mesh.errors };
+  return { tiles, count, width, lods, errors: mesh.errors, shapes:attrs.slice(0,6), ib };
 }
 
+// Earth uses the same three worn forms, curvature, triplanar mineral scan,
+// waterline and reflection pass as the shore. Only transforms are streamed.
+function movingBoulders(batch){
+  const data=new Float32Array(12*512);
+  const instances=uploadBuffer(gl.ARRAY_BUFFER,data.byteLength,gl.DYNAMIC_DRAW);
+  const attributes=['aI','aS','aBed'].map((name,i)=>({
+    loc:loc(ROCK,name),size:4,buffer:instances,div:1,stride:48,offset:16*i
+  }));
+  const mesh=vao([...batch.shapes,...attributes],batch.ib);
+  const lod=batch.lods[1];
+  let count=0;
+  return {
+    prepare(active,gesture){
+      count=elements.stones(data,active,gesture,groundOrWater,waterLevel);
+      if(!count)return;
+      gl.bindBuffer(gl.ARRAY_BUFFER,instances);
+      gl.bufferSubData(gl.ARRAY_BUFFER,0,data,0,count*12);
+    },
+    draw(){
+      if(!count)return;
+      gl.bindVertexArray(mesh);
+      gl.drawElementsInstanced(gl.TRIANGLES,lod.count,gl.UNSIGNED_SHORT,lod.offset,count);
+    }
+  };
+}
+
+const earthRocks=movingBoulders(rocks.find(batch=>batch.count));
 function drawRocks(VP, mirror = 1, focalPixels, planes) {
+  if(VP)earthRocks.draw();
   for (let k = 0; k < rocks.length; k++) {
     const batch = rocks[k];
     if (!batch.count || (k === 3 && mirror < 0)) continue;
@@ -4558,11 +4641,51 @@ function savePreference(key, value) {
 let fox, thirdPerson = readPreference('camera') !== 'first', selection = 0;
 const slide=tarnidSlide();
 const intakeSample={};
+const scars=contactMap(),scarTexture=gl.createTexture();
+gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,scarTexture);
+gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,scars.size,scars.size);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+const recoveryTimes=new Float32Array(rules.length);
+let air;
+const debris=windDebris(terrainFloor,waterLevel,trailCover,windDirection,
+  (x,z)=>wind.sample(x,z)*windStrength(),touch||lightMode?150:320);
 const contacts=elementContacts((x,z,v)=>terrainState.contact(x,z,v),terrainFloor);
+function soundContact(x,z,material,size,wet){
+  audio?.elemental(material,size,{distance:Math.hypot(x-player.x,z-player.z),bearing:bearing(x,z),wet});
+}
 const fields=createFields(groundOrWater,(x,y,z,size,id,yaw)=>{
   const water=waterLevel(x,z)>terrainFloor(x,z);
-  if(water)wetContact(x,z,size,.72*size);
-  else contacts.stamp(x,z,id,size,yaw);
+  if(rules[id].element==='earth'){
+    const breakIce=(s,f)=>{
+      if((s.power===3||s.power===4)&&s.fall>0&&s.fall<.91&&
+        Math.hypot(x-s.target[0],z-s.target[2])<1.45){
+        f.shatter();s.fall=.91;
+      }
+    };
+    for(const shot of flights)breakIce(shot.bend.state,shot.fluid);
+    breakIce(bend.state,fluid);
+  }
+  const element=rules[id].element;
+  soundContact(x,z,element,size,water);
+  if(element==='fire'){
+    air.plume(x,y,z,size,water?'steam':'smoke');
+    if(water){
+      surface.touch(x,z,.36*size,.46*size);
+      surface.stir(x,z,.74*size);
+      terrainState.moisture.contact(x,z,.24*size);
+    }else contacts.stamp(x,z,id,size,yaw);
+  }else if(water && element==='earth'){
+    const weight=Math.min(2.7,1.64*size);
+    surface.touch(x,z,weight,weight);
+    spray.displacement(simT,x,y,z,weight);
+    for(let j=0;j<6;j++){
+      const a=j*2.4+x,r=(.32+.052*j)*Math.sqrt(weight);
+      surface.touch(x+r*Math.cos(a),z+r*Math.sin(a),.55*weight,.66*weight);
+    }
+    air.plume(x,y,z,weight,'mist');
+  }else if(water){
+    surface.touch(x,z,size*.69,.42*size);
+  }else contacts.stamp(x,z,id,size,yaw);
   sailwings.startle(x,y,z,simT,size);
 });
 const makeBend=()=>createBend(waterLevel,terrainFloor,(x,y,z,power)=>{
@@ -4579,9 +4702,37 @@ function detachFlight(){
   bend=makeBend();fluid=null;
 }
 function groundOrWater(x,z){return Math.max(terrainFloor(x,z),waterLevel(x,z));}
+// A freely guided mass displaces the lake under its path. Water already
+// draws down its intake separately. Slotted powers wait for release.
+let steamTime=0;
+function touchBend(dt,s){
+  if(!s.free||!s.source||s.fall||s.power===TEMPEST){steamTime=0;return;}
+  const [x,y,z]=s.power===0?s.aim:s.source;
+  const level=waterLevel(x,z);
+  const r=s.scale,stone=s.power===SKIP,fire=s.power===LANCE;
+  const weight=s.pose*(1-sm(.5*r,1.4+1.2*r,y-level));
+  if(!weight||level<=terrainFloor(x,z)){steamTime=0;return;}
+  const phase=s.age*3.7;
+  surface.pressure(x,z,2*Math.cos(phase),2*Math.sin(phase),dt,.46*r,.37*r,
+    weight*r*(stone?.074:fire?.028:.043)*(.85+.15*Math.sin(phase*1.7)));
+  surface.stir(x,z,weight*dt);
+  if(fire && (steamTime+=dt*weight)>=.16){
+    steamTime=0;
+    air.plume(x+.51*r*Math.sin(phase),level,z+.51*r*Math.cos(phase),.45*r,'evaporation');
+  }
+}
 function parcelImpact(x,y,z,energy,kind,power,yaw,size){
   // A cached pre-burst renderer still supports ordinary spray. Never let
   // an optional visual effect interrupt the physics step at contact.
+  if(kind==='shatter'||kind==='hail'||kind==='freeze'||energy>.5){
+    const ice=kind==='shatter'||power>=3;
+    soundContact(x,z,ice?'ice':'water',ice?.85:energy,waterLevel(x,z)>terrainFloor(x,z));
+  }
+  if(power<3&&energy>.5&&fields.react(x,z,'water')){
+    spray.impact(simT,x,y,z,1.1);
+    air.plume(x,y,z,2.2,'steam');
+  }
+  if(kind==='splash')air.plume(x,y,z,Math.min(2,energy*1.7),'mist');
   if(kind){
     if(typeof spray.burst==='function')spray.burst(simT,x,y,z,kind,power,yaw,size);
     else spray.impact(simT,x,y,z,energy);
@@ -4611,8 +4762,13 @@ function advanceCurrent(dt){
   fluid.advance(bend.state,dt);
 }
 function floeSupport(x,z,terrain){
-  const s=bend.state;
-  if(!s.source || s.power!==3 || !s.fall)return terrain;
+  if(contacts.marks.length && terrain<=terrainFloor(x,z)+.015)terrain+=contacts.offset(x,z);
+  for(const f of fields.active)if(f.id===PATH)for(const b of f.sites){
+    const d=Math.hypot(x-b.x,z-b.z);
+    if(d<.86)terrain=Math.max(terrain,terrain+(b.y+.21-terrain)*sm(0,.19,f.t-b.start)*(1-sm(.6,.86,d))*sm(0,.57,f.end-f.t));
+  }
+  const s=bend.state.power===3?bend.state:flights.find(f=>f.bend.state.power===3)?.bend.state;
+  if(!s?.source || s.power!==3 || !s.fall)return terrain;
   // Ease the perimeter and thaw. A vertical discontinuity would block
   // crossSlope's distance solver even when the ledge is only a boot high.
   const radius=Math.hypot(x-s.target[0],z-s.target[2]);
@@ -4863,9 +5019,14 @@ async function chooseAnimal(species, seed=individualSeed(species,readPreference)
     const previous = fox;
     fox = next;
     const portrait = document.getElementById('morphPortrait');
-    portrait.src = new URL('./portraits/' + (species.id==='Aven' ? 'aven-b' : species.id.toLowerCase()) + '.webp', import.meta.url);
-    portrait.alt = species.human ? 'Sojourn, valley explorer' : species.id==='Aven' ? 'Aven in the valley' : species.label + ' in the Tarn class codex';
-    portrait.hidden = false;
+    portrait.hidden = species.human;
+    document.getElementById('stoneSettings').hidden = !species.human;
+    document.getElementById('stoneStudio').hidden = !species.human;
+    if(species.human) next.customize(savePreference);
+    else {
+      portrait.src = new URL('./portraits/' + (species.id==='Aven' ? 'aven-b' : species.id.toLowerCase()) + '.webp', import.meta.url);
+      portrait.alt = species.id==='Aven' ? 'Aven in the valley' : species.label + ' in the Tarn class codex';
+    }
     document.getElementById('morphAffinity').textContent = species.affinity;
     slide.reset(); swimFromSlide=0;
     document.getElementById('bSlide').disabled=!(species.tarnid || species.human);
@@ -4994,7 +5155,12 @@ function traceSkid(paws,dt){
   }
 }
 
+function cycleElement(){
+  if(!GRASS_LAB && !(bend.state.free&&bend.state.source&&!bend.state.fall))loadout.cycle();
+}
 function updateBending(dt) {
+  for(let i=0;i<recoveryTimes.length;i++)recoveryTimes[i]=Math.max(0,recoveryTimes[i]-dt);
+  loadout.cooldown(recoveryTimes);
   let slot=loadout.input(keys,controller.input.power);
   if(slot!==shatterSlot)shatterSlot=-1;
   else slot=-1;
@@ -5005,9 +5171,20 @@ function updateBending(dt) {
   if(queuedSlot>=0 && (bend.state.fall || !bend.state.source)){
     slot=queuedSlot;queuedSlot=-1;
   }
+  if(slot>=0 && slot!==FREE_BEND && (bend.state.fall||!bend.state.source)){
+    const id=loadout.slots[slot];
+    const frozen=flights.find(f=>f.bend.state.power===id&&(id===3||id===4));
+    if(frozen){
+      frozen.fluid.shatter();frozen.fluid.reset();
+      flights.splice(flights.indexOf(frozen),1);
+      shatterSlot=slot;slot=-1;
+    }else if(recoveryTimes[id]>0 && !(bend.state.power===id&&(id===3||id===4))){
+      shatterSlot=slot;slot=-1;
+    }
+  }
   if(slot>=0 && bend.state.fall){
     const ice=bend.state.power===3 || bend.state.power===4;
-    if(!ice && fluid && bend.state.power<6){
+    if(fluid && bend.state.power<6 && (!ice||loadout.slots[slot]!==bend.state.power)){
       detachFlight();
     }else{
       if(ice && bend.state.fall && bend.state.fall<.91){
@@ -5025,9 +5202,15 @@ function updateBending(dt) {
     loadout.control.resize(rate*dt*1.34);
     loadout.control.move((controller.input.bendReach+Number(!!keys.BracketRight)-Number(!!keys.BracketLeft))*dt*3.6);
   }
-  bend.update(dt,player,drawing,free?0:loadout.slots[castSlot],free?loadout.control.scale:null,loadout.control.reach);
+  const wasReleased=bend.state.fall;
+  bend.update(dt,player,drawing,free?loadout.form:loadout.slots[castSlot],free?loadout.control.scale:null,loadout.control.reach);
   const {source,pose,fall,yaw}=bend.state;
-  if(source && !bend.state.generated && pose>0 && fall<.35 && bend.state.carry<1){
+  if(!wasReleased && fall){
+    const {power,scale}=bend.state,rule=rules[power];
+    audio?.elemental(power>=3 && power<6?'ice':rule.element,scale);
+    if(!free)recoveryTimes[power]=rule.recovery;
+  }
+  if(visibleCurrent(bend.state) && !bend.state.generated && pose>0 && fall<.35 && bend.state.carry<1){
     // A rotating intake drives the same wet cells as a swimming body.
     // Integrate charge and Boxel deposits per second, independent of FPS.
     const a=bend.state.age*3.2+yaw, load=pose*(1-sm(0,.35,fall))*(1-bend.state.carry);
@@ -5037,7 +5220,8 @@ function updateBending(dt) {
     spray.bow(simT,dt,x,source[1],z,-Math.sin(a),Math.cos(a),.16,1.6,load,false);
     terrainState.contact(x,z,{glow:1.1*dt*load,moisture:.27*dt*load});
   }
-  loadout.highlight(source && !fall && drawing?castSlot:-1);
+  const aiming=source && !fall;
+  loadout.highlight(aiming?castSlot:-1,aiming?bend.state.age/rules[bend.state.power].gather:0);
 }
 
 function stepPlayer(dt) {
@@ -5119,9 +5303,14 @@ function stepPlayer(dt) {
   player.vx += (vx - player.vx) * blend; player.vz += (vz - player.vz) * blend;
   if(fields.active.length)[dx,dz]=fields.movement(player,dt,dx,dz);
   contacts.tick(dt);
-  fields.tick(dt,player);
-  if(bend.state.power===4){
-    const [mx,mz]=barricadeMove(bend.state,player,dx,dz,groundOrWater);
+  fields.tick(dt,player,bend.state);
+  for(const g of fields.gusts)surface.gust(g,dt);
+  debris.advance(dt,fields.gusts);
+  touchBend(dt,bend.state);
+  air.advance(dt,fields.gusts);
+  const wall=bend.state.power===4?bend.state:flights.find(f=>f.bend.state.power===4)?.bend.state;
+  if(wall){
+    const [mx,mz]=barricadeMove(wall,player,dx,dz,groundOrWater);
     if(mx!==dx || mz!==dz){
       player.vx=mx/dt;player.vz=mz/dt;
       dx=mx;dz=mz;
@@ -5479,6 +5668,10 @@ function updateAmbientLight(skyFlash) {
 function windStrength() { return (rain && !TEST ? 1.18 : 1.0) + 0.7 * storm; }
 function common(p, eye, VP, mirror, t) {
   gl.useProgram(p);
+  if(p===GRASS||p===TERRAIN||p===WATERP||p===WAKE_WATER||p===solveBlades||p===stampBlades){
+    gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,scarTexture);
+    gl.uniform1i(p.u('uScars'),5);gl.uniform3fv(p.u('uScarCentre'),scars.centre);
+  }
   if (p.worldFrame === undefined) {
     gl.uniform1i(p.u('uCastDepth'),29);
     gl.uniform1i(p.u('uFloorScan'),31);
@@ -5511,9 +5704,9 @@ function common(p, eye, VP, mirror, t) {
     }
     gl.uniform2i(p.u('uSunLayers'), shadowKeys.layers[0], shadowKeys.layers[1]); gl.uniform1f(p.u('uSunBlend'), shadowKeys.blend);
     gl.uniform2f(p.u('uWindFrame'),wind.travel,wind.mix);
-    if(p===GRASS||p===solveBlades||p===stampBlades)gl.uniform4fv(p.u('uPressureFront'),fields.wind[3]?fields.wind:contacts.gust);
+
     gl.uniform1f(p.u('uNight'), night);
-    if(p===TERRAIN || p===GRASS || p===SPECIMEN) {
+    if(p===TERRAIN || p===GRASS || p===SPECIMEN || p===WATERP || p===WAKE_WATER || p===current.shader) {
       gl.uniform4fv(p.u('uEmbers'),fields.light);
       const echo=activities?.wave;
       gl.uniform4f(p.u('uPracticeWave'),echo?.x??0,echo?.z??0,echo?.radius??0,echo ? Math.min(1,echo.age*3) : 0);
@@ -5691,7 +5884,10 @@ function foxBasis() {
 
 function drawFox(eye, VP, mirror, t) {
   common(fox.shader, eye, VP, mirror, t);
+  const charge=fox.shader.u('uCharge');
+  gl.uniform1f(charge,chargeLight(bend.state));
   fox.draw([player.x, foxPose.height, player.z], foxBasis(), player.wet);
+  gl.uniform1f(charge,0); // The animal program is shared with wildlife.
 }
 
 function render(t, camOverride, glowTexture = texGlow, dt = 0) {
@@ -5731,6 +5927,12 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
     gl.generateMipmap(gl.TEXTURE_2D);
     uploadedWind = wind.version;
   }
+  if(contacts.marks.length||fields.gusts.length){
+    if(scars.paint(contacts.marks,player.x,player.z,fields.gusts)){
+      gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,scarTexture);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,scars.size,scars.size,gl.RGBA,gl.UNSIGNED_BYTE,scars.pixels);
+    }
+  }else scars.centre[2]=0;
   if (brush.dirty) {
     gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, bendTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, brush.size, brush.size, gl.RGBA, gl.UNSIGNED_BYTE, brush.bytes);
@@ -5746,6 +5948,7 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   uploadSurfaceWaves();
   wildlife?.update(t, cam.eye, fox?.species.id);
   frameNumber++;
+  earthRocks.prepare(fields.active,bend.state);
   lightDirection = norm(starDirection.map((v, i) => v * (1 - night) + PLANET[i] * night));
   lightColor = starColor.map((v, i) => v * (1 - night) + MOONCOL[i] * night);
   castStrength = avatar && animalShadow && !player.swimming
@@ -5761,11 +5964,13 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   }
   clouds.update(t, cam.eye, starDirection, sm(0, 0.41, starDirection[1]), storm, Boolean(camOverride), t + weatherLead, cloudMotion);
   const waterPlanes = prepareViewPlanes(VP, 1);
-  const liftedWater=bend.state.source && bend.state.power<6;
+  const liftedWater=visibleCurrent(bend.state);
   const waterInView = liftedWater || flights.length ? [0,0,1,1] : waterBounds(wm.patches, VP, waterPlanes, outsideView, depthRange[0], w, h);
   const rw = Math.max(1, w >> 1), rh = Math.max(1, h >> 1);
   const refresh = waterInView && (camOverride || player.swimming || slide.ride.water || refreshReflection(cam.eye,b.f,t,rw,rh));
-  if (refresh || liftedWater || flights.length) {
+  const needMirror=refresh || ((liftedWater || flights.length) &&
+    (mirrorBounds[0]>0||mirrorBounds[1]>0||mirrorBounds[2]<1||mirrorBounds[3]<1));
+  if (needMirror) {
     lastReflection=t;
     reflectedEye.set(cam.eye);
     reflectedForward.set(b.f);
@@ -5813,8 +6018,8 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
       gl.uniform2f(shader.u('uRes'), w, h);
       gl.uniform2f(shader.u('uRightXZ'), b.r[0], b.r[2]);
       gl.uniform1f(shader.u('uMirrorLevel'), reflectionLevel);
-      gl.uniform1i(shader.u('uReuseMirror'), !refresh);
-      if (!refresh) {
+      gl.uniform1i(shader.u('uReuseMirror'), !needMirror);
+      if (!needMirror) {
         gl.uniformMatrix4fv(shader.u('uPreviousMirror'),false,mirrorView);
         gl.uniform4fv(shader.u('uMirrorBounds'),mirrorBounds);
       }
@@ -5844,13 +6049,20 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
     gl.uniform2f(current.shader.u('uRightXZ'),b.r[0],b.r[2]);
     gl.uniform1f(current.shader.u('uMirrorLevel'),reflectionLevel);
     gl.uniform4fv(current.shader.u('uIntake'),bend.state.field);
+    gl.uniform1i(current.shader.u('uReuseMirror'),!needMirror);
+    if(!needMirror){
+      gl.uniformMatrix4fv(current.shader.u('uPreviousMirror'),false,mirrorView);
+      gl.uniform4fv(current.shader.u('uMirrorBounds'),mirrorBounds);
+    }
     gl.depthMask(true);
     for(const shot of flights)current.draw(shot.bend.state,shot.fluid.parcels);
     if(liftedWater)current.draw(bend.state,fluid?.parcels||[]);
     gl.depthMask(false);
   }
-  if(fields.active.length || contacts.marks.length || bend.state.power>=6)
-    elements.draw(VP,b,t,fields.active,bend.state,groundOrWater,night,lightDirection,contacts.marks);
+  if(fields.active.length || contacts.marks.length || (bend.state.free && bend.state.power>=6) || air.wisps.length || debris.motes.length){
+    common(elements.shader,cam.eye,VP,1,t);
+    elements.draw(VP,b,t,fields.active,bend.state,groundOrWater,night,contacts.marks,air.wisps,waterLevel,terrainFloor,debris.motes);
+  }
   drawWingGlass(cam.eye, VP, 1, t);
   // Stars have already consumed sky transmission. Only particle colour is additive here.
   gl.blendFunc(gl.ONE, gl.ONE);
@@ -5952,7 +6164,7 @@ function frame(now) {
   }
   const elapsed = Math.max(0, (now - last) / 1000);
   last = now;
-  controller.poll(Math.min(0.1, elapsed), { started, menu, gallery, toggleMenu, look, jump, toggleCamera });
+  controller.poll(Math.min(0.1, elapsed), { started, menu, gallery, toggleMenu, look, jump, toggleCamera, cycleElement });
   if (capture?.viewing) return;
   adaptDensity(elapsed);
   const dt = Math.min(0.1, elapsed);
@@ -5976,6 +6188,7 @@ function frame(now) {
   const weatherSun = day === 'still' ? starDirection[1] : starAt(dayAngle)[1];
   clouds.advance(skyDt, sm(0, 0.41, weatherSun), storm, simT + weatherLead, terrainState.moisture.sheet);
   render(simT, undefined, texGlow, dt);
+  if (menu.open) fox?.preview?.(common,simT);
   if (started) cameraQueue?.submit(now);
   capture?.frame(now);
   if (!started) return;
@@ -6036,8 +6249,9 @@ function cycleMode() { setMode(mode === BOXEL ? DENSE : BOXEL); refreshModeUI();
 function resetMovement() {
   for (const k in keys) keys[k] = false;
   player.vx = player.vz = player.bob = 0;
-  for(const shot of flights)shot.fluid.reset();
-  contacts.reset();fields.reset();flights.length=0;castSlot=shatterSlot=queuedSlot=-1;
+  // Changing loadouts must not erase a wall, bypass recovery or clear old burns.
+  if(bend.state.fall&&fluid&&bend.state.power<6)detachFlight();
+  castSlot=shatterSlot=queuedSlot=-1;
   bend.reset(); fluid?.reset(); loadout.reset(); controller.resetPowers();
   slide.reset(); touchSlide=touchJump=false; fox?.walk?.reset();
   jumpBuffer=pushTime=0; fox?.jump?.reset();
@@ -6084,6 +6298,7 @@ function bindInput() {
     if (e.code === 'KeyY') fox?.emote?.('talk');
     if (e.code === 'KeyU') fox?.emote?.('wag');
     if (e.code === 'KeyJ' && fox?.toggleTail) toggleAvenTail();
+    if (e.code === 'KeyX') cycleElement();
     if (e.code === 'KeyR') toggleRain();
     if (e.code === 'KeyT') toggleStorm();
     if (e.code === 'KeyV' && audio) {
@@ -6406,6 +6621,7 @@ function scripted(m, frames = 900, view = 'shore') {
   const [fieldEngine, [rock, bark, barkNormal, floor], sprays] = await Promise.all([loadEngine(), surfacesReady, leafSpraysReady, avatarReady, prepareSky()]);
   setCamera(thirdPerson, false);
   engine = fieldEngine;
+  air=atmosphere(engine.boxel,windDirection,(x,z)=>wind.sample(x,z)*windStrength());
   uploadSurface(gl, rock, 19, gl.RGBA8, [128,128,128]);
   uploadSurface(gl, bark, 26, gl.SRGB8_ALPHA8, () => barkTile(false));
   uploadSurface(gl, barkNormal, 27, gl.RGBA8, () => barkTile(true));
@@ -6449,7 +6665,7 @@ function scripted(m, frames = 900, view = 'shore') {
       chase.arm = 3.55; chase.bankTilt = 0; swimmerWake.reset(); spray.reset(); pawContacts.reset(); pivots.reset(); post.previous = null;
     }, soak: (amount) => { terrainState.moisture.rain(amount); sheet = terrainState.moisture.sheet; }, strike: (x, z) => { strike(rng(7), [x, z]); flash = 1; boltLight = 1; }, hdr: HDR, get samples() { return sceneSamples; }, scripted, setMode, H, ready: true, engine: engine.kind, state: () => ({ player: { ...player }, pose: { ...foxPose }, camera: playerCamera(0), thirdPerson: Boolean(fox && thirdPerson), animal: fox?.species.id, gait: fox?.gait, clip: fox?.clip, started, pawTracks: pawTracks && {...pawTracks.state(),ripples:pawRipples,lastRipple:lastPawRipple}, wildlife: wildlife?.state() ?? [],
     slide: {...slide.ride},
-    bend: {fields:fields.active.map(f=>f.id),free:bend.state.free,scale:bend.state.scale,reach:bend.state.reach,flights:flights.length,slots:loadout.slots.slice(),power:bend.state.power,generated:bend.state.generated,count:fluid?.parcels.length??0,pressure:fluid?.fields.map(f=>f.awake),source:bend.state.source, target:bend.state.target, pose:bend.state.pose, dry:bend.state.dry},
+    bend: {wisps:air.wisps.length,gusts:fields.gusts.length,school:rules[loadout.form].element,fields:fields.active.map(f=>f.id),free:bend.state.free,scale:bend.state.scale,reach:bend.state.reach,flights:flights.length,slots:loadout.slots.slice(),power:bend.state.power,generated:bend.state.generated,count:fluid?.parcels.length??0,pressure:fluid?.fields.map(f=>f.awake),source:bend.state.source, target:bend.state.target, pose:bend.state.pose, dry:bend.state.dry},
     ...(GRASS_LAB && { grassLab: { occupied: contactOn ? contactGrid.occupied : 0, contactMs: bladeContact.stats.cpuMs, activeRoots: bladeContact.stats.roots, uploadBytes: bladeContact.stats.uploadBytes, coupled, markContacts, stillGrass, contactOn, view: labView } }),
     blocks: layers().map((l) => l.stats().blocks), instances: { grass: grass.count, oaks: 0, ridgeTrees:far.trees.count, trees: forest.count, leaves: leaves.count + forest.shoots, plants: plants?.count ?? 0, grassDrawn } }) };
   const entryView = qs.get('view');

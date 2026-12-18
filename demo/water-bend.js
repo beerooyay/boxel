@@ -1,7 +1,19 @@
+import {rules,iceLife} from './power-rules.js';
 import {gesture} from './elements.js';
-import {currentMesh} from './current-mesh.js';
+import {parcelSurface} from './current-mesh.js';
 const ease=t=>t<=0?0:t>=1?1:t*t*(3-2*t);
 const mix=(a,b,t)=>a+(b-a)*t;
+// Keep the water solver primed while aiming. Only free bending exposes
+// that moving surface and its intake to the world before release.
+export function visibleCurrent(s){
+  return !!s.source && s.power<6 && (s.free || s.fall>0);
+}
+export function chargeLight(s){
+  if(!s.source || s.free)return 0;
+  const elapsed=s.fall*(s.power===3||s.power===4?iceLife(s.power):1.05);
+  const ready=ease(s.age/rules[s.power].gather);
+  return (.44*ease(s.age/.12)+.56*ready)*(1-ease(elapsed/.21))*(.95+.05*Math.sin(s.age*5));
+}
 export function createBend(level,bed,impact,connected=()=>true,generate=false,fields=null){
   const state={free:false,scale:1,source:null,aim:[0,0,0],target:null,age:0,fall:0,pose:0,dry:false,
     field:new Float32Array(4)};
@@ -29,7 +41,7 @@ export function createBend(level,bed,impact,connected=()=>true,generate=false,fi
   function update(dt,p,held,power=0,freeScale=null,reachSetting=3.2){
     const s=state;
     if(fields && (s.source?s.power>=6:held&&power>=6)){
-      gesture(s,dt,p,held,power,fields.floor,fields.release,reset);
+      gesture(s,dt,p,held,power,fields.floor,fields.release,reset,freeScale,reachSetting);
       return;
     }
     if(!s.source){
@@ -47,15 +59,16 @@ export function createBend(level,bed,impact,connected=()=>true,generate=false,fi
       yaw=p.yaw;
       s.aim.splice(0,3,...s.source);
       s.yaw=yaw;
-      if(!s.generated)impact(...s.source,.38);
+      if(s.free && !s.generated)impact(...s.source,.38);
     }
     const [x,y,z]=s.source;
     if(!held && !returning)s.pending=true;
     // A tap completes the gather before release. Ice must have time to
     // crystallize before the platform can carry the traveler.
-    const minimum=s.power===3||s.power===4?1.55:s.power===5?1.08:.42;
+    const minimum=rules[s.power].gather;
     if(!returning && s.pending && s.age>=minimum){
       returning=true;s.pending=false;
+      if(!s.free && !s.generated && s.carry<1)impact(...s.source,.38*(1-s.carry));
       strength=ease(s.age/.44);
       const reach=s.free?Math.max(2.4,Math.min(11,s.reach+3.4+p.pitch*6)):s.power===2?2.45:s.power===5?4:7;
       // Lead the landing by the forward travel during release and flight.
@@ -95,14 +108,14 @@ export function createBend(level,bed,impact,connected=()=>true,generate=false,fi
       s.aim[0]=ax;s.aim[2]=az;
       s.aim[1]=Math.max(mix(s.aim[1],height,follow),level(ax,az)+.15,bed(ax,az)+.2);
       s.yaw=yaw;s.pose=ease(s.age/.35);
-      s.field.set([x,z,.86*s.scale,-.18*s.pose*(1-s.carry)]);
+      s.field.set([x,z,.86*s.scale,s.free?-.18*s.pose*(1-s.carry):0]);
     }else{
       const before=s.fall;
       const frozen=s.power===3||s.power===4;
-      s.fall+=dt/(frozen?5:generate?1.05:.82);
+      s.fall+=dt/(frozen?iceLife(s.power):generate?1.05:.82);
       // Keep the arms engaged through follow-through before easing into
       // locomotion. The ice may persist long after the gesture ends.
-      const elapsed=s.fall*(frozen?5:generate?1.05:.82);
+      const elapsed=s.fall*(frozen?iceLife(s.power):generate?1.05:.82);
       s.pose=ease(s.age/.40)*(1-ease((elapsed-(s.power===5?.27:.16))/.46));
       if(s.fall<.35)s.field[3]=s.generated?0:-.18*strength*(1-s.carry)*(1-ease(s.fall/(frozen?.08:.35)));
       else {
@@ -149,29 +162,41 @@ void main(){
   vLake=project(uRoot+vec3(.24*vSkin.x,vWave,.24*vSkin.z));
   gl_Position=project(vWP);
 }`,'#define LIFTED_WATER\n'+waterFragment);
-  const mesh=gl.createVertexArray(),vbo=gl.createBuffer(),ibo=gl.createBuffer();
-  gl.bindVertexArray(mesh);
-  gl.bindBuffer(gl.ARRAY_BUFFER,vbo);
-  for(let i=0;i<2;i++){
-    gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,3,gl.FLOAT,false,24,i*12);
-  }
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);
-  gl.bindVertexArray(null);
-  let build;
-  function draw(s,particles){
-    if(!particles.length)return;
-    build??=currentMesh();
-    const {vertices,indices}=build(particles,s.power,s.scale);
-    if(!indices.length)return;
-    const frozen=particles.reduce((v,p)=>v+(p.ice||0),0)/particles.length;
-    gl.uniform3fv(shader.u('uRoot'),s.source);
-    gl.uniform2f(shader.u('uPhase'),s.power>=3?1:1-ease((s.fall-.78)/.22),frozen);
-    gl.uniform1f(shader.u('uGenerated'),s.carry);
+  function buffers(){
+    const mesh=gl.createVertexArray(),vbo=gl.createBuffer(),ibo=gl.createBuffer();
     gl.bindVertexArray(mesh);
     gl.bindBuffer(gl.ARRAY_BUFFER,vbo);
-    gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STREAM_DRAW);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STREAM_DRAW);
-    gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0);
+    for(let i=0;i<2;i++){
+      gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,3,gl.FLOAT,false,24,i*12);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);
+    gl.bindVertexArray(null);
+    return {mesh,vbo,ibo};
+  }
+  const stream=buffers(),ice=[buffers(),buffers()];
+  function draw(s,particles){
+    if(!particles.length)return;
+    // Settled ice only changes optically. Keep one surface per construct
+    // while other powers continue streaming their own geometry.
+    const stable=(s.power===3||s.power===4)&&s.fall>=.12;
+    if(stable&&s.fall>=.91)return;
+    const slot=stable?ice[s.power-3]:stream;
+    gl.bindVertexArray(slot.mesh);
+    if(!stable || slot.owner!==particles[0]){
+      const {vertices,indices}=parcelSurface(particles,s.power,s.scale);
+      gl.bindBuffer(gl.ARRAY_BUFFER,slot.vbo);
+      gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STREAM_DRAW);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STREAM_DRAW);
+      slot.count=indices.length;
+      slot.owner=particles[0];
+    }
+    const frozen=particles.reduce((v,p)=>v+(p.ice||0),0)/particles.length;
+    gl.uniform3fv(shader.u('uRoot'),s.source);
+    const onset=s.free?1:ease(s.fall*(s.power===3||s.power===4?iceLife(s.power):1.05)/.095);
+    gl.uniform2f(shader.u('uPhase'),onset*(s.power>=3?1:1-ease((s.fall-.78)/.22)),frozen);
+    gl.uniform1f(shader.u('uGenerated'),s.carry);
+    gl.uniform1f(shader.u('uFracture'),s.power===4||s.power===3?ease((s.fall-.48)/.43):0);
+    if(slot.count)gl.drawElements(gl.TRIANGLES,slot.count,gl.UNSIGNED_SHORT,0);
     gl.bindVertexArray(null);
   }
   return {shader,draw};

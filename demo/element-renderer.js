@@ -1,52 +1,120 @@
-import {AIRBLADE,SKYBREAK,TEMPEST,CINDER,FLASH,CALDERA,FAULT,STONE,UPHEAVAL,columnHeight} from './elements.js';
+import {flameSurface} from './fire-current.js';
+import {rules} from './power-rules.js';
+import {LANCE,KILN,WHEEL,BASTION,SKIP,PATH,CINDER,FLASH,CALDERA,FAULT,STONE,UPHEAVAL,columnHeight} from './elements.js';
 
 const {sin,cos,PI}=Math;
 const tau=2*PI;
 const noise=i=>Math.abs(sin(i*127.31+23)*417.3)%1;
 const ramp=t=>Math.max(0,Math.min(1,t));
 
-// Stream solid fracture faces first, then feathered ribbons, embers and
-// dust. No new programs, textures or GPU buffers on a release.
-export function elementRenderer(gl,program){
+// Translucent leaves, embers and dust follow the opaque boulder pass.
+export function elementRenderer(gl,program,wind,windAt){
   const shader=program(`
     layout(location=0) in vec3 pt;
     layout(location=1) in vec4 attr;
     uniform mat4 uVP;
     out vec3 wp; out vec4 data;
-    void main(){wp=pt;data=attr;gl_Position=uVP*vec4(pt,1.);}
+    uniform vec4 uFlame;
+    uniform vec3 uBurn; // opacity, vertical scale, heading
+    uniform vec2 uTrail;
+    out vec3 local;
+    void main(){
+      wp=pt;data=attr;local=vec3(0.);
+      if(uFlame.w>0.){
+        local=pt;
+        float c=cos(uBurn.z),s=sin(uBurn.z);
+        wp=uFlame.xyz+vec3((pt.x*c-pt.z*s)*uFlame.w,pt.y*uBurn.y,(pt.x*s+pt.z*c)*uFlame.w);
+        wp.xz+=uTrail*smoothstep(-.34,1.,pt.y);
+        data=vec4(0.,0.,13.,uBurn.x);
+      }
+      gl_Position=uVP*vec4(wp,1.);
+    }
   `,`
-    in vec3 wp; in vec4 data;
+    in vec3 local,wp; in vec4 data;
     uniform float clockTime,afterDark;
     out vec4 pixel;
+    vec3 radiance(float heat){
+      vec3 c=mix(vec3(.48,.017,.002),vec3(3.4,.29,.008),smoothstep(.04,.43,heat));
+      c=mix(c,vec3(6.5,1.8,.064),smoothstep(.38,.77,heat));
+      return tonemap(mix(c,vec3(8.,5.1,1.3),smoothstep(.72,1.05,heat)));
+    }
     void main(){
       vec2 p=data.xy;
       float kind=data.z,a=data.w;
       vec3 c;
-      if(kind<.5){
-        vec3 n=normalize(cross(dFdx(wp),dFdy(wp)));
-        vec2 uv=wp.xz+wp.y*vec2(.43,.78);
-        float grain=vnoise(uv*44.);
-        float strata=vnoise(vec2(uv.x*4.,wp.y*15.+uv.y*2.+grain*.5));
-        c=mix(vec3(.022,.023,.027),vec3(.24,.183,.133),.64*strata+.36*grain);
-        c*= (.38+.89*max(0.,dot(n,uSunDir))+.24*n.y)*(1.-.69*afterDark)*a;
-        a=1.;
-        c*=.77+.27*grain+.13*smoothstep(.67,.74,strata);
-      }else if(kind<1.5){
-        float edge=1.-abs(p.y);
-        float wisp=vnoise(vec2(10.*p.x-clockTime*3.,p.y*6.));
-        a*=pow(max(0.,sin(3.14159*p.x)),.55)*edge*(.12+.81*wisp+.42*pow(edge,12.));
-        c=mix(vec3(.54,.85,.91),vec3(1.),edge);
+      if(kind>13.5){
+        // Same local meadow pigment, sunlight and cloud/tree shadows as
+        // the standing grass. Thin fragments transmit light on the turn.
+        vec3 V=normalize(uCam-wp);
+        float sun=directLight(wp);
+        float back=max(0.,dot(-V,uSunDir));
+        if(kind<15.5){
+          vec3 N=normalize(cross(dFdx(wp),dFdy(wp)));
+          vec3 base=meadowStand(wp.xz).rgb;
+          if(kind<14.5)base=mix(base,vec3(.43,.135,.031),.54);
+          float lit=abs(dot(N,uSunDir));
+          float rib=1.-smoothstep(.0,.17,abs(p.y));
+          c=tonemap(base*(.84+.16*rib)*(ambient(N)+sun*uSunCol*(.22+.57*lit+.6*back)));
+        }else{
+          float edge=max(0.,1.-dot(p,p));
+          if(kind<16.5){
+            float strand=vnoise(p*3.2+wp.xz*1.67);
+            c=tonemap(vec3(.30,.192,.089)*(ambient(vec3(0.,1.,0.))+sun*uSunCol*(.47+back)));
+            a*=edge*edge*(.14+.6*strand);
+          }else{
+            vec3 sky=ambient(vec3(0.,1.,0.));
+            if(kind>17.5){
+              // Thin sheared veils of lake spray. Let the background
+              // show through and light the margins when looking into sun.
+              float spray=vnoise(p*vec2(4.,1.6)+wp.xz*2.);
+              c=tonemap(sky+sun*uSunCol*(.14+.47*back));
+              a*=edge*edge*(.14+.6*spray);
+            }else{
+              vec3 right=normalize(vec3(V.z,0.,-V.x)+vec3(.00001,0.,0.));
+              vec3 normal=normalize(V+.55*(right*p.x+cross(V,right)*p.y));
+              float glint=pow(max(0.,dot(reflect(-V,normal),uSunDir)),12.);
+              c=tonemap(.92*sky+sun*uSunCol*(.11+.31*back*back+.7*glint));
+              a*=edge*edge;
+            }
+          }
+        }
       }else if(kind<2.5){
-        vec2 uv=vec2(p.x,p.y-clockTime*3.)+wp.xz;
-        uv.x+=.24*sin(uv.y*3.8+wp.z*2.)+.12*vnoise(wp.xz*5.);
-        float f=vnoise(uv*3.)+.48*vnoise(uv*8.)+.21*vnoise(uv*17.);
+        // Advect the density through two scales of curling flow. Keep the
+        // luminous core anchored while the cool edges peel off and disappear.
         float y=p.y*.5+.5;
-        float d=(1.-y)*1.37-abs(p.x+(f-.87)*y*.56)+.6*(f-.89);
-        a*=smoothstep(.03,.41,d)*smoothstep(0.,.13,y)*(1.-smoothstep(.55,1.,y))*(1.-smoothstep(.58,1.,abs(p.x)));
-        float heat=smoothstep(.26,1.1,d+.31*(f-.9)-.21*y);
-        c=mix(vec3(1.,.07,.006),vec3(1.,.74,.12),heat);
-        a*=.72+.28*heat;
-        c+=vec3(.24,.23,.64)*smoothstep(.8,1.32,d);
+        vec2 q=vec2(p.x*1.35,y*2.4)+wp.xz*.39;
+        q.y-=clockTime*2.5;
+        vec2 curl=vec2(vnoise(q*1.87+clockTime*.51),vnoise(q.yx*2.17-clockTime*.39))-.5;
+        q+=curl*vec2(.57,.73);
+        float fuel=.58*vnoise(q*2.9)+.29*vnoise(q*6.7)+.13*vnoise(q*14.6);
+        float core=abs(p.x+(.15+.74*y)*curl.x+.16*sin(q.y*3.)*y);
+        float heat=clamp(.92-.97*y-.94*core+(fuel-.47)*1.36,0.,1.);
+        a*=smoothstep(.04,.35,heat)*smoothstep(.0,.21,y)*(1.-smoothstep(.69,.99,y))*(1.-smoothstep(.55,1.,abs(p.x)));
+        c=radiance(heat);
+        a*=.42+.45*heat;
+      }else if(kind>12.5){
+        // Domain-warp in material space so the hot filaments ride the
+        // volume through a turn instead of rotating with the camera.
+        vec3 q=local*vec3(3.8,2.35,3.8);
+        q.y-=clockTime*2.65;
+        float eddy=vnoise(q.xy+q.z*.46)+vnoise(q.zy-q.x*.47)-1.;
+        vec2 flow=vec2(q.x+.61*q.z,q.y)+vec2(.89,-.3)*eddy;
+        float fuel=.55*vnoise(flow*2.1)+.3*vnoise(flow*4.7+q.z)+.15*vnoise(flow*10.);
+        float hot=.73-.93*length(local.xz)-.47*local.y+1.28*(fuel-.5)+eddy*.29;
+        hot-=.56*(1.-smoothstep(-.57,-.12,local.y));
+        a*=smoothstep(-.09,.4,hot)*(.5+.41*smoothstep(.27,.73,hot));
+        c=radiance(hot);
+      }else if(kind>10.5){
+        vec2 q=p*1.57+wp.xz*1.1-vec2(.23,.67)*clockTime;
+        float roll=vnoise(q*1.82+vnoise(q.yx*2.1-clockTime*.46));
+        float grain=.57*roll+.29*vnoise(q*5.4+roll)+.14*vnoise(q*11.+roll);
+        float edge=1.-dot(p,p);
+        a*=max(0.,edge)*smoothstep(.08,.73,grain+.33*edge-.21);
+        vec3 up=vec3(0.,1.,0.);
+        float back=max(0.,dot(normalize(wp-uCam),uSunDir));
+        vec3 light=tonemap(1.35*ambient(up)+directLight(wp)*uSunCol*(.22+.42*back));
+        c=kind<11.5?mix(vec3(.065,.05,.047),vec3(.33,.29,.26),grain):
+          light*(.62+.43*grain+.13*p.y);
       }else if(kind>6.5){
         // A broken mineral edge, darker damp centre and veins of heat.
         float grain=vnoise(wp.xz*18.);
@@ -55,12 +123,12 @@ export function elementRenderer(gl,program){
         a*=edge*(.55+.43*grain);
         if(kind<7.5)c=vec3(.014,.043,.052);
         else if(kind<8.5)c=mix(vec3(.13,.24,.31),vec3(.73,.91,1.),smoothstep(.25,.73,grain));
-        else if(kind<9.5)c=mix(vec3(.019,.009,.006),vec3(1.,.15,.014),(1.-smoothstep(.0,.042,crack))*a);
+        else if(kind<9.5)c=mix(vec3(.019,.009,.006),vec3(1.,.15,.014),(1.-smoothstep(.0,.042,crack))*a*p.y);
         else c=mix(vec3(.17,.114,.075),vec3(.012,.009,.007),1.-smoothstep(.01,.11,crack));
       }else{
         float fade=max(0.,1.-dot(p,p));
         if(kind<3.5){c=vec3(1.,.67,.21);a*=fade;}
-        else if(kind<4.5){c=vec3(.39,.29,.18)*(1.-.63*afterDark);a*=fade*fade*vnoise(wp.xz*7.+p*2.);}
+        else if(kind<4.5){c=vec3(.52,.41,.27)*(1.-.63*afterDark);a*=fade*fade*vnoise(wp.xz*7.+p*2.);}
         else if(kind<5.5){c=vec3(.91,1.,1.);a*=fade*fade;}
         else {c=vec3(1.,.31,.04);a*=fade*fade*fade;}
       }
@@ -75,7 +143,36 @@ export function elementRenderer(gl,program){
     gl.vertexAttribPointer(i,3+i,gl.FLOAT,false,28,12*i);
   }
   gl.bindVertexArray(null);
-  let n=0,basis;
+  const buildFlame=flameSurface();
+  const volume=gl.createVertexArray(),fuel=gl.createBuffer(),triangles=gl.createBuffer();
+  gl.bindVertexArray(volume);
+  gl.bindBuffer(gl.ARRAY_BUFFER,fuel);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0,3,gl.FLOAT,false,24,0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,triangles);
+  gl.bindVertexArray(null);
+  // Build one deforming mesh per visible frame, even across overlapping
+  // casts. Individual fires orient it to different heights and headings.
+  let flameCount,flameClock;
+  function flame(x,y,z,r,h,opacity,yaw,flow){
+    gl.bindVertexArray(volume);
+    if(!flameCount){
+      const mesh=buildFlame(flameClock);
+      gl.bindBuffer(gl.ARRAY_BUFFER,fuel);
+      gl.bufferData(gl.ARRAY_BUFFER,mesh.vertices,gl.STREAM_DRAW);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.indices,gl.STREAM_DRAW);
+      flameCount=mesh.indices.length;
+    }
+    gl.uniform4f(shader.u('uFlame'),x,y,z,r);
+    gl.uniform3f(shader.u('uBurn'),opacity,h,yaw);
+    const drift=h*(.13+.29*windAt(x,z));
+    gl.uniform2f(shader.u('uTrail'),(flow?.lagX??0)+drift*wind[0],(flow?.lagZ??0)+drift*wind[1]);
+    gl.drawElements(gl.TRIANGLES,flameCount,gl.UNSIGNED_SHORT,0);
+    gl.uniform4f(shader.u('uFlame'),0,0,0,0);
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+  }
+  let n=0,basis,fan=1,waterAt,bedAt;
   function vertex(p,u,v,k,a){
     data[n++]=p[0];data[n++]=p[1];data[n++]=p[2];
     data[n++]=u;data[n++]=v;data[n++]=k;data[n++]=a;
@@ -90,68 +187,112 @@ export function elementRenderer(gl,program){
     vertex(a,u,-1,k,alpha);vertex(b,u,1,k,alpha);vertex(c,v,-1,k,alpha);
     vertex(c,v,-1,k,alpha);vertex(b,u,1,k,alpha);vertex(d,v,1,k,alpha);
   }
-  function sprite(x,y,z,w,h,k,a){
+  function sprite(x,y,z,w,h,k,a,shear=0){
     const {r,u}=basis;
     const corner=(i,j)=>[x+r[0]*i+u[0]*j,y+r[1]*i+u[1]*j,z+r[2]*i+u[2]*j];
-    quad(corner(-w,-h),corner(-w,h),corner(w,-h),corner(w,h),k,a);
+    quad(corner(-w,-h),corner(shear-w,h),corner(w,-h),corner(shear+w,h),k,a);
   }
-  function ribbon(path,width,alpha,steps=44){
-    let l,r;
-    for(let i=0;i<=steps;i++){
-      const t=i/steps,p=path(t),w=width*(.14+.86*sin(t*PI));
-      // Orient the strip across the projected tangent, including vertical updrafts.
-      const next=path(t+.001),d=next.map((v,j)=>v-p[j]);
-      const dot=v=>v[0]*d[0]+v[1]*d[1]+v[2]*d[2];
-      const x=dot(basis.r),y=dot(basis.u),scale=w/Math.max(.00001,Math.hypot(x,y));
-      const offset=basis.u.map((u,j)=>(x*u-y*basis.r[j])*scale);
-      const a=p.map((v,j)=>v-offset[j]),b=p.map((v,j)=>v+offset[j]);
-      if(i)quad(l,r,a,b,1,alpha,(i-1)/steps,t);
-      l=a;r=b;
+  function debris(m){
+    const u=m.age/m.life,fade=ramp(u*10)*ramp((1-u)*3);
+    const {x,y,z,radius:w,spinAngle:a}=m;
+    if(m.drop||m.light){
+      // Fine spray and loose silt stretch in the direction of travel.
+      const {r,u:v}=basis;
+      const dx=m.vx*r[0]+m.vy*r[1]+m.vz*r[2],dy=m.vx*v[0]+m.vy*v[1]+m.vz*v[2];
+      const k=1/Math.max(.001,Math.hypot(dx,dy)),h=w*(1.3+Math.min(2,.54/k));
+      const corner=(s,t)=>{
+        const i=(s*w*dy+t*h*dx)*k,j=(t*h*dy-s*w*dx)*k;
+        return [x+i*r[0]+j*v[0],y+i*r[1]+j*v[1],z+i*r[2]+j*v[2]];
+      };
+      const spray=m.kind==='spindrift';
+      quad(corner(-1,-1),corner(-1,1),corner(1,-1),corner(1,1),
+        m.drop?17:spray?18:16,fade*(m.drop?.72:spray?.28:.32));
+      return;
+    }
+    const blade=m.kind==='blade',b=m.flutter+.53*a;
+    const dx=cos(a)*cos(b),dy=sin(a),dz=cos(a)*sin(b);
+    const width=w*(blade?.104:.38),fold=.16*w;
+    // Two tapered halves share a curled midrib.
+    const tip=[x+w*dx,y+w*dy,z+w*dz],base=[x-w*dx,y-w*dy,z-w*dz];
+    const rib=[x-fold*sin(a)*cos(b),y+fold*cos(a),z-fold*sin(a)*sin(b)];
+    if(n+42>data.length)flush();
+    for(let sign=-1;sign<=1;sign+=2){
+      const side=[x-sign*width*sin(b),y,z+sign*width*cos(b)],kind=blade?15:14;
+      vertex(base,-1,0,kind,fade);vertex(side,0,sign,kind,fade);vertex(rib,0,0,kind,fade);
+      vertex(rib,0,0,kind,fade);vertex(side,0,sign,kind,fade);vertex(tip,1,0,kind,fade);
     }
   }
-  function rock(x,y,z,w,h,seed){
-    if(h<.01)return;
-    const ring=(i,top)=>{
-      const a=tau*(i%6)/6+seed,r=w*(.81+.4*noise(seed+i%6))*(top?.63+.22*noise(seed):1);
-      return [x+r*cos(a)+top*w*.67*sin(seed),y+(top?h*(.66+.41*noise(seed+5+i%6)):-w*.3),z+r*sin(a)];
-    };
-    const cap=[x,y+h*.95,z];
-    for(let i=0;i<6;i++){
-      const a=ring(i,1),b=ring(i+1,1);
-      quad(ring(i,0),a,ring(i+1,0),b,0,.85+.26*noise(seed+i));
-      quad(a,b,cap,cap,0,1.18);
-    }
+  let transforms,waterLine,stoneCount;
+  function rock(x,y,z,w,h,seed,spin=0){
+    if(h<.01 || w<.005 || stoneCount*12>=transforms.length)return;
+    // The valley meshes have a flattened toe at -0.32 and a shoulder
+    // near +0.75. Bury the toe and keep the crown at the collision height.
+    const phase=noise(seed+17),yaw=seed+spin;
+    const tilt=Math.min(.12,h/w*.083);
+    let k=stoneCount++*12;
+    transforms[k++]=x;transforms[k++]=y+.19*h;transforms[k++]=z;transforms[k++]=yaw;
+    transforms[k++]=w*(1.04+.22*noise(seed+7));
+    transforms[k++]=h*1.09;
+    transforms[k++]=w*(.94+.22*noise(seed+4));
+    transforms[k++]=phase<.5?.46*phase:.8+.4*(phase-.5);
+    transforms[k++]=tilt*sin(yaw*2);transforms[k++]=tilt*cos(yaw);
+    transforms[k++]=0;transforms[k]=waterLine(x,z);
+  }
+  function stones(out,active,s,floor,level){
+    transforms=out;waterLine=level;stoneCount=0;
+    if(s.free && !s.fall && s.source && s.power===SKIP)bending(s,true);
+    for(const f of active)if(rules[f.id].element==='earth')field(f,true,floor);
+    return stoneCount;
   }
   function fire(x,y,z,r,h,t,a){
-    sprite(x,y+h*.46,z,r*1.65,h,6,.28*a);
-    for(let i=0;i<5;i++){
-      const lift=h*(.69+.26*sin(t*12+i*5));
-      sprite(x+.47*r*sin(i*4+t),y+.8*lift,z+.42*r*cos(i*4+t),r*.85,lift,2,a);
+    if(a<.006)return;
+    if(waterAt(x,z)>bedAt(x,z)){
+      // The foot of a flame flashes into vapor at the waterline.
+      h*=.28;a*=.36;
     }
-    for(let i=0;i<12;i++){
-      const u=(noise(i)+t*1.3)%1;
-      sprite(x+r*cos(i*4+u*2),y+h*u*1.96,z+r*sin(i*4+u*2),.014,.045,3,(1-u)*a);
+    // The same travelling gusts as the grass and smoke lean the flame
+    // tips. Keep their roots in place even when the camera turns.
+    const gust=.13+.29*windAt(x,z),seed=x*3.41+z*2.36;
+    const shear=gust*(wind[0]*basis.r[0]+wind[1]*basis.r[2]);
+    h*=fan*(.95+.19*sin(seed+4.3*t)+.12*sin(seed*2.3-7*t));
+    if(h>.54 && a>.45 && r>.42)
+      flame(x,y+.48*h,z,r,h,.67*ramp((a-.45)*2.6)*ramp((h-.54)*3),x*4.65+z*3.1);
+    sprite(x,y+h*.46,z,r*1.65,h,6,.23*a,shear*h);
+    for(let i=0;i<3;i++){
+      const phase=seed+i*4.17;
+      const lift=h*(.68+.21*sin(t*9+phase)+.12*sin(14*t+z));
+      const lean=lift*(1.64*shear+.23*sin(phase+t*5));
+      sprite(x+.46*r*sin(phase+t),y+.82*lift,z+.42*r*cos(phase+t),r*.73,lift,2,a*.87,lean);
+    }
+    for(let i=0;i<6;i++){
+      const angle=i*2.4+seed,rate=.87+.85*noise(i);
+      const u=(noise(i+4)+t*rate+10)%1;
+      const spread=r*(.48+.82*u), drift=gust*h*u*u*2.6;
+      sprite(x+spread*cos(angle+u)+wind[0]*drift,y+h*u*(2.47-.52*u),
+        z+spread*sin(angle+u)+wind[1]*drift,.012,.026+.019*noise(i),3,(1-u)*a,.058*shear);
     }
   }
   function disturbance(m){
     const {t,x,y,z,seed,r,rim}=m;
-    if(rim.length){
-      const centre=[x,y+.028,z],opacity=(m.water?.49:.89)*ramp((m.end-t)*.84);
+    if(rim.length&&(!m.fire||t<2)){
+      const centre=[x,y+.028,z],opacity=(m.water?.49:.89)*ramp((m.end-t)*.84)*(m.fire?ramp(2-t):1);
       const kind=m.water?7:m.ice?8:m.fire?9:10;
       for(let i=0;i<rim.length;i++){
         if(n+21>data.length)flush();
-        vertex(centre,1,0,kind,opacity);
+        vertex(centre,1,ramp(1-t/2),kind,opacity);
         vertex(rim[i],0,0,kind,opacity);
         vertex(rim[(i+1)%rim.length],0,0,kind,opacity);
       }
     }
-    if(t>.74)return;
+    // Air already has a moving wake. A puff at every successive ground
+    // contact joined the entire flight path into a solid stripe.
+    if(t>.74 || m.air)return;
     for(let j=0;j<11;j++){
       const phase=seed+j*2.4,spread=noise(phase),u=t*(1.35+.66*spread);
       if(u>=1)continue;
-      const a=phase+(m.air?u*1.94:.16*u),d=r*(.23+u*(.89+spread));
+      const a=phase+.16*u,d=r*(.23+u*(.89+spread));
       const X=x+cos(a)*d,Z=z+sin(a)*d;
-      const Y=y+.055+u*(1-u)*r*(m.air?2.8:m.fire?4:1.27);
+      const Y=y+.055+u*(1-u)*r*(m.fire?4:1.27);
       const w=(.09+.37*u)*r;
       if(m.fire){
         sprite(X,Y,Z,.016,.059,3,1-u);
@@ -160,14 +301,59 @@ export function elementRenderer(gl,program){
         sprite(X,Y,Z,w,w*.53,5,(m.ice?.53:.24)*(1-u));
       }else{
         sprite(X,Y,Z,w,w*.72,4,.82*(1-u));
-        if(m.air)sprite(X,Y+.14,Z,.02,.035,5,.64*(1-u));
+      }
+    }
+  }
+  function wisp(p){
+    const u=p.age/p.life,fade=ramp(8*u)*ramp(1.43-1.43*u);
+    const r=p.size*(.52+u*1.5+.18*p.steam);
+    const smoke=p.kind==='smoke'&&p.steam<.24;
+    const opacity=p.kind==='evaporation'?.155:smoke?.27:.21;
+    sprite(p.x,p.y,p.z,r,r*(1+.44*p.warm+(p.kind==='steam'?.72:0)),smoke?11:12,opacity*fade*(.81+.41*p.steam));
+  }
+  function form(id,[x,y,z],r,t,solid,opacity,flow,landed=0){
+    if(r<=.01||opacity<=0)return;
+    if(id===SKIP){
+      if(!solid)return;
+      const d=r*(1-.82*landed);
+      rock(x,y-.26*d,z,.59*d,.79*d,2.4,t*.86);
+    }else if(!solid && id===LANCE){
+      const heat=r*(1+.18*landed);
+      if(landed<1){
+        sprite(x,y+.08*r,z,r,r,6,.31*opacity*(1-landed));
+        flame(x,y,z,r,1.1*r,opacity*(1-landed),0,flow);
+      }
+      if(landed>0)fire(x,y,z,.72*heat,.94*heat,t,opacity*landed);
+      for(let j=0;j<7;j++){
+        const a=t*3.3+j*2.4,w=(.33+.35*landed)*heat;
+        const X=x+w*cos(a),Z=z+w*sin(a);
+        if(landed>0)fire(X,y,Z,.34*heat,(.39+.28*noise(j))*heat,t+j,opacity*.76*landed);
+        if(landed<1){
+          const u=(noise(j)+t*.81)%1;
+          const glow=opacity*(1-landed);
+          sprite(X,y+u*.87*r,Z,.12*r,.32*r,2,.55*glow*(1-u));
+          const tail=u*u;
+          sprite(x+cos(a)*(.36+.31*u)*r+tail*(flow?.lagX??0),y+u*r*1.25,
+            z+sin(a)*r*.47+tail*(flow?.lagZ??0),.013,.034,3,(1-u)*glow);
+        }
       }
     }
   }
   function field(f,solid,floor){
+    fan=f.fanned?1.35:1;
     const {id,t,x,z,dx,dz}=f,fade=ramp((f.end-t)*3);
     const point=(u,v,h)=>{const X=x+dx*u-dz*v,Z=z+dz*u+dx*v;return [X,floor(X,Z)+h,Z];};
-    if(id===FAULT||id===UPHEAVAL||id===STONE){
+    if(f.free){
+      const landed=ramp((t-f.travel)*3);
+      form(id,f.centre||f.from,f.scale*fade,f.phase+t,solid,fade,f,landed);
+      return;
+    }
+    if(id===SKIP){
+      const hop=Math.min(3,t/.39),u=hop%1;
+      const [X,Y,Z]=point(4*hop,0,0);
+      if(solid)rock(X,Y+u*(1-u)*(6-hop),Z,.47,.74*fade,4.2,t*4);
+      else sprite(X,Y+.18,Z,.67,.32,4,fade*(1-.88*sin(PI*u)));
+    }else if(id===FAULT||id===UPHEAVAL||id===STONE||id===BASTION||id===PATH){
       const sites=f.sites;
       if(id===STONE){
         const slam=ramp((t-.47)*6);
@@ -180,12 +366,21 @@ export function elementRenderer(gl,program){
       sites.forEach((b,i)=>{
         const h=columnHeight(f,b),u=t-b.start;
         if(u<0||h<=0)return;
-        if(solid)rock(b.x,b.y,b.z,id===FAULT?.48:.57,h,i*4);
-        for(let j=0;j<9&&u<.82;j++){
+        if(solid)rock(b.x,b.y,b.z,id===PATH?.91:id===FAULT?.48:.62,h,i*4);
+        for(let j=0;j<(solid?2:5)&&u<.82;j++){
           const a=j*2.4+i,r=.25+u*(.65+noise(j)),X=b.x+r*cos(a),Z=b.z+r*sin(a);
           if(solid)rock(X,b.y+u*(2.4+noise(i+j)*2-6*u),Z,.07,.14*ramp(4-5*u),i+j);
           else sprite(X,b.y+.16+u*.6,Z,.32+u,.46+u,4,.65*ramp(1-1.25*u));
         }
+      });
+    }else if(!solid && (id===LANCE||id===KILN||id===WHEEL)){
+      f.sites.forEach((b,i)=>{
+        const age=t-b.start;
+        if(age<=0)return;
+        const flare=id===KILN?.56+.41*cos(age*5.61):ramp(1-age/(id===LANCE?.27:.54));
+        if(flare<=0)return;
+        const power=flare*fade*ramp(age*16);
+        fire(b.x,b.y,b.z,id===LANCE?.37:.68,(id===WHEEL?1.75:1.05)*power,t+i,power);
       });
     }else if(!solid && id===FLASH){
       for(let i=0;i<34;i++){
@@ -202,71 +397,28 @@ export function elementRenderer(gl,program){
         else for(let j=-2;j<=2;j++)
           fire(...point(1.85+i*.57,.58*j,0),.63,b.size*scale*(1.08+.52*noise(i+j*31)-.14*Math.abs(j)),u+j+i,scale);
       });
-    }else if(!solid && id<=TEMPEST){
-      // Sample support once per arc rather than for every strand.
-      const distance=id===TEMPEST?0:id===AIRBLADE?12*t+1.56:1+4*t;
-      const y=floor(x+dx*distance,z+dz*distance);
-      for(let i=0;i<11;i++){
-        const path=q=>{
-          const a=t*(5+noise(i)*1.6)+i*2.4+q*(3.6+noise(i)*1.7);
-          let u,v,h;
-          if(id===TEMPEST){
-            h=.08+i*.115+q*.94+.32*sin(a*1.6+t*3);
-            const r=1.18+h*.39+.31*sin(q*7+t*6+i);
-            u=r*cos(a);v=r*sin(a);
-          }else if(id===SKYBREAK){
-            u=1.85+t*4+sin(q*PI)*.74;
-            v=(i-5)*(.16+q*.23)+.29*cos(a);
-            h=.09+(t*4.3+.2)*q*q+.31*q*sin(a);
-          }else{
-            const sweep=(q-.5)*2.68;
-            u=t*12+2.1*cos(sweep)-.23+.12*sin(a);
-            v=2.9*sin(sweep);h=1.16+.59*sin(sweep)+.066*(i-5)+.16*cos(a);
-          }
-          return [x+dx*u-dz*v,y+h,z+dz*u+dx*v];
-        };
-        ribbon(path,i%3?.035:.19,fade*(i%3?.61:.36));
-        for(let j=0;j<13;j++){
-          const [X,Y,Z]=path((noise(j+34*i)+t)%1);
-          sprite(X,Y+.21*sin(j),Z,.029,.034,5,fade*.85);
-        }
-      }
     }
   }
-  function gather(s,time,solid){
-    const a=s.pose*ramp(1-6*s.fall);
-    if(!a||s.power<6||!s.source)return;
-    const [X,Y,Z]=s.aim;
-    if(!solid&&(s.power===CALDERA||s.power===UPHEAVAL)){
-      for(let i=0;i<18;i++)sprite(X+1.28*cos(i*tau/18),Y+.15,Z+1.28*sin(i*tau/18),.062,.1,s.power===CALDERA?3:5,a*.76);
-    }
-    const [x,y,z]=s.source;
-    if(s.power>=FAULT){
-      if(solid)for(let j=0;j<8;j++){
-        const u=time*3+j*tau/8;
-        rock(x+.34*cos(u),y+.19*sin(u*2),z+.34*sin(u),.086*a,.182*a,j+time);
-      }
-    }else if(!solid&&s.power>=CINDER)fire(x,y-.24,z,.44*a,.81*a,time,a);
-    else if(!solid)for(let i=0;i<5;i++)ribbon(q=>{
-      const u=q*tau+time*6+i*1.4,r=.16+.32*q;
-      return [x+r*cos(u),y+.19*sin(u+i)+.26*q-.13,z+r*sin(u)];
-    },.037,a*.72,24);
+  function bending(s,solid){
+    if(s.free && !s.fall && s.source && s.power>=6)
+      form(s.power,s.source,s.scale*s.pose,s.age,solid,s.pose,s);
   }
-  function draw(VP,b,t,active,s,floor,night,sun,marks){
+  function draw(VP,b,t,active,s,floor,night,marks,wisps,level,bed,motes){
+    flameCount=0;flameClock=t;
+    waterAt=level;bedAt=bed;
     basis=b;
     gl.useProgram(shader);gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
     gl.uniformMatrix4fv(shader.u('uVP'),false,VP);
     gl.uniform1f(shader.u('clockTime'),t);gl.uniform1f(shader.u('afterDark'),night);
-    gl.uniform3fv(shader.u('uSunDir'),sun);
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE_MINUS_SRC_ALPHA);
-    for(const solid of [true,false]){
-      gl.depthMask(solid);
-      if(!solid)for(const m of marks)disturbance(m);
-      gather(s,t,solid);
-      for(const f of active)field(f,solid,floor);
-      flush();
-    }
+    gl.depthMask(false);
+    for(const m of marks)disturbance(m);
+    fan=1;bending(s,false);
+    for(const f of active)field(f,false,floor);
+    for(const w of wisps)wisp(w);
+    for(const m of motes)debris(m);
+    flush();
     gl.bindVertexArray(null);
   }
-  return {draw};
+  return {draw,shader,stones};
 }

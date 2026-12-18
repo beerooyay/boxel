@@ -411,3 +411,27 @@ test('planing paws can split water below a raised chest but never emit above dry
   assert.equal(events.length,1);
   assert.ok(events[0][7]>0 && events[0][9]>0);
 });
+
+test('a gust straddling the shore rolls through the wet cells and leaves a travelling wake', () => {
+  const peaks = [];
+  for (const hz of [30, 60, 120]) {
+    const water = tank();
+    let peak = 0, wake = 0;
+    for (let i = 0; i < 4 * hz; i++) {
+      if (i < 3 * hz) {
+        water.gust({ x: -.25, z: 5, r: 3.5, turn: .83, heading: 0, force: 1, age: i / hz }, 1 / hz);
+      }
+      water.advance(1 / hz);
+      for (let x = .12; x < 6; x += grid.step) {
+        const h = Math.abs(water.sample(x, 5).height);
+        peak = Math.max(peak, h);
+        if (x > 3.5 && i > 3.2 * hz) wake = Math.max(wake, h);
+      }
+    }
+    assert.ok(peak > .03 && peak < .25, 'bounded crest ' + peak);
+    assert.ok(wake > .003, 'continued propagation ' + wake);
+    assert.equal(water.sample(-.25, 5).height, 0);
+    peaks.push(peak);
+  }
+  assert.ok(Math.max(...peaks) - Math.min(...peaks) < .01);
+});

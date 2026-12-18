@@ -174,10 +174,27 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
   <fieldset id="playerSettings"><legend>Traveler</legend>
     <div class="animal-row">
       <img id="morphPortrait" width="320" height="180" alt="" hidden>
+      <div id="stoneStudio" hidden>
+        <canvas id="stoneView" width="496" height="576" tabindex="0" aria-label="Rotate Sojourn by dragging or using the left and right arrows"></canvas>
+        <span>↔ &nbsp; Drag to rotate</span>
+      </div>
       <div class="morph-selection">
         <label for="animalChoice">Play as</label><span id="morphAffinity"></span>
         <div><select id="animalChoice" aria-describedby="morphAffinity"></select><button id="newIndividual" type="button" title="Generate a new individual of this species" hidden>Reroll</button></div>
       </div>
+    </div>
+    <div id="stoneSettings" hidden>
+      <div class="stone-label">Stone <b id="stoneName"></b></div>
+      <div id="stones" role="group" aria-label="Stone finish"></div>
+      <div class="stone-label">Core light</div>
+      <div class="stone-lights">
+        <div id="lights" role="group" aria-label="Core colour"></div>
+        <input type="color" id="stoneTint" aria-label="Custom core colour" title="Custom colour">
+      </div>
+      <label for="growth">Crystal size <output id="growthValue" for="growth"></output></label>
+      <input type="range" id="growth" min="40" max="180" step="5">
+      <label for="glow">Radiance <output id="glowValue" for="glow"></output></label>
+      <input type="range" id="glow" min="0" max="150" step="5">
     </div>
     <div class="settings-row"><span id="cameraLabel">Camera</span>
       <div class="camera-options" role="group" aria-labelledby="cameraLabel">
@@ -190,11 +207,14 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
   </section>
   <section role="tabpanel" id="pagePowers" aria-labelledby="tabPowers" hidden>
   <fieldset id="powers"><legend>Elemental powers</legend>
-    <div class="free-guide"><b>FREE BEND · WATER</b>Hold B or LT and look to steer. Resize with the wheel, + / − or D-pad ↑ / ↓. Adjust reach with [ / ] or D-pad ← / →. Release to send.</div>
+    <div class="free-guide">
+      <div id="bendSchool" role="group" aria-label="Free bending element"><b>FREE BEND</b></div>
+      <span id="bendStyle"></span> Hold B / LT to steer. Resize with scroll, + / − or D-pad ↑ / ↓. Reach with [ / ] or D-pad ← / →. Release to send. X cycles elements between casts.
+    </div>
     <div class="sockets" role="group" aria-label="Select a slot"></div>
     <output aria-live="polite">Choose a slot above, then equip a power below. Equipped powers swap places.</output>
-    <div class="branch" data-element="water"><b>Water</b></div>
-    <div class="branch" data-element="ice"><b>Ice</b></div>
+    <div class="branch" data-element="water"><b>Water / Ice</b></div>
+
     <div class="branch" data-element="air"><b>Air</b></div>
     <div class="branch" data-element="fire"><b>Fire</b></div>
     <div class="branch" data-element="earth"><b>Earth</b></div>
@@ -239,6 +259,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
 <tr><td>Jump</td><td>Space</td><td>A</td></tr>
 <tr><td>Surf</td><td>Hold C</td><td>Hold B</td></tr>
 <tr><td>Powers</td><td>E · Z · F</td><td>LB · LB + RB · RB</td></tr>
+<tr><td>Cycle element</td><td>X</td><td>X</td></tr>
 <tr><td>Free bend</td><td>Hold B</td><td>Hold LT</td></tr>
 <tr><td>Size / reach</td><td>Wheel / [ ]</td><td>D-pad ↕ / ↔</td></tr>
 <tr><td>Menu</td><td>Q</td><td>Menu</td></tr>
@@ -246,7 +267,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
 <tr><td>Back</td><td>Esc</td><td>B</td></tr>
   </tbody></table>
   <p>Hold a power to draw, aim with the camera and release to cast. Aven can charge a jump by holding the jump button.</p>
-    <p class="touch-guide">Push the left stick farther to run. Hold Bend and drag vertically for size or horizontally for reach. Hold a power to gather it. Look to aim and release to cast. Hold Surf to ride forward and steer with the left stick. Drag the right side to look.</p>
+    <p class="touch-guide">Push the left stick farther to run. Pick your free element in Powers. Hold its icon and drag vertically for size or horizontally for reach. Hold a power to gather it. Look to aim and release to cast. Hold Surf to ride forward and steer with the left stick. Drag the right side to look.</p>
   </section>
 </dialog>
 
@@ -282,9 +303,9 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
       </div>
       <details class="controls"><summary>Controls</summary>
         <div class="keys" id="keys">
-          <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump · Hold B to bend freely · Scroll to resize · Hold E, Z or F for powers · Hold C to slide</span>
+          <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump · X to cycle elements · Hold B to bend freely · Scroll to resize · Hold E, Z or F for powers · Hold C to slide</span>
           <b>Mouse / pad</b><span>Drag or two-finger scroll to look</span>
-          <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump · hold A to charge with Aven · LT to bend freely · D-pad ↑ / ↓ to resize · Hold LB, RB or both for powers · Hold B to slide</span>
+          <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump · hold A to charge with Aven · X to cycle elements · LT to bend freely · D-pad ↑ / ↓ to resize · Hold LB, RB or both for powers · Hold B to slide</span>
         </div>
       </details>
       <div class="status" role="status" id="status">Downloading the game…</div>
@@ -297,9 +318,28 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
 <script data-src="game.js">
 (function () {
   var url = document.currentScript.dataset.src;
-  // Pages stamps the entire module graph. Refresh the local entry too
-  // when its contract with the spray renderer changes.
-  if (url === 'game.js') url += '?bursts=1';
+  // Pages versions every import at staging. On a plain local static server
+  // changing the entry URL alone leaves its ES module dependencies cached.
+  if (url === 'game.js') {
+    const revision = '?dev=' + Date.now().toString(36);
+    url += revision;
+    if (HTMLScriptElement.supports?.('importmap')) {
+      const imports = {};
+      for (const name of [
+        'water-bend','water-surface','current-mesh','current-physics','fire-current','elements',
+        'element-air','element-contact','element-renderer','powers','power-rules',
+        'gamepad','audio','fox','animal-rig','authored-tarnid','tarnid-flex',
+        'tarnid-mocap','explorer-cast','explorer','sojourn'
+      ]) {
+        const path = './' + name + '.js';
+        imports[path] = path + revision;
+      }
+      const map = document.createElement('script');
+      map.type = 'importmap';
+      map.textContent = JSON.stringify({imports});
+      document.head.appendChild(map);
+    }
+  }
   // Opt-in, local only. A killed renderer may not get a final error event.
   if (new URLSearchParams(location.search).has('cameraCheck')) {
     const key = 'tarn.cameraCheck';
@@ -329,7 +369,14 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
   retry.href = light.href;
   if (location.search.indexOf('light') >= 0) retry.textContent = 'Retry lighter graphics';
   function failed(message) {
-    if (/failed to fetch|failed to load module|error loading dynamically imported module|load failed|networkerror/i.test(message)) {
+    if (/does not provide an export|does not have an export|importing binding name|not found in module/i.test(message)) {
+      console.error(message);
+      message = 'Some game files are from different versions. Reload to refresh them.';
+      const refresh = new URL(location.href);
+      refresh.searchParams.set('refresh', Date.now().toString(36));
+      retry.href = refresh.href;
+      retry.textContent = 'Reload game files';
+    } else if (/failed to fetch|failed to load module|error loading dynamically imported module|load failed|networkerror/i.test(message)) {
       message = 'The game files could not be downloaded. Check your connection and try again.';
       retry.href = location.href;
       retry.textContent = 'Retry download';

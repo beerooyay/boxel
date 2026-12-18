@@ -70,12 +70,14 @@ test('authored pigment corrections and tail emission masks reach the draw call',
     const actor=await loadPlayerAnimal(gl,{u:name=>name},species);
     const mask=uploads[4];
     assert.ok(mask instanceof Uint16Array);
-    const counts=[0,0];
+    const counts=[0,0,0];
     for(let i=0;i<mask.length;i+=4){
       if(mask[i]) counts[0]++;
       if(mask[i+1]) counts[1]++;
+      if(mask[i+2]) counts[2]++;
+      assert.equal(mask[i+3],species.id==='Basko'?65535:0);
     }
-    assert.deepEqual(counts.map(Boolean),[species.id==='Aven',species.id==='Bracken']);
+    assert.deepEqual(counts.map(Boolean),[species.id==='Aven',species.id==='Bracken',['Selka','Basko'].includes(species.id)]);
     const bytes=await readFile(species.url);
     const model=JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
     const head=model.skins[0].joints.findIndex(index=>model.nodes[index].name.toLowerCase()==='head');

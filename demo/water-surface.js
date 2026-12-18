@@ -161,6 +161,38 @@ export function createWaterSurface(grid, bedAt) {
       for (let tile=j*tileCols+left; tile<=j*tileCols+right; tile++) active[tile] |= 1;
     }
   }
+  // Wind can straddle a bank. Apply a moving pressure distribution to the
+  // wet cells, even when the eye is on dry land. Exchange impulse only
+  // through connected edges, as for the swimmer, with no net water added.
+  function gust({x,z,r,turn,force,age,heading},dt){
+    if(!force||r<=0)return;
+    const i0=Math.max(0,Math.floor((x-r-x0)/step)),i1=Math.min(width-1,Math.floor((x+r-x0)/step));
+    const j0=Math.max(0,Math.floor((z-r-z0)/step)),j1=Math.min(height-1,Math.floor((z+r-z0)/step));
+    const angle=heading+turn*age*3.1, c=Math.cos(angle),s=Math.sin(angle);
+    let wet=false;
+    const head=dt/DT*Math.min(1.5,Math.abs(force))*.088;
+    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
+      const k=lookup[j*width+i];
+      if(!k)continue;
+      const a=(x0+(i+.5)*step-x)/r,b=(z0+(j+.5)*step-z)/r;
+      const d=a*a+b*b;
+      if(d>=1)continue;
+      wet=true;
+      const along=a*s-b*c,side=a*c+b*s;
+      const sweep=along+.27*Math.sin(4*side+age*3.7);
+      const braid=Math.sin(10*sweep+4*d-age*5.1)*Math.cos(7*side+age*2.1);
+      const load=(1-d)**2*(.61+.43*braid+.24*Math.sin(13*side+age*4.5));
+      const push=head*c2[k]*load*Math.sign(force);
+      v[k]-=4*push;
+      v[west[k]]+=push;v[east[k]]+=push;
+      v[north[k]]+=push;v[south[k]]+=push;
+      chargeCell(k,.39*head*load);
+    }
+    if(!wet)return;
+    // Neighbours on the far side of a tile boundary also received velocity.
+    for(let j=Math.max(0,j0-1)>>4;j<=Math.min(height-1,j1+1)>>4;j++)
+      for(let i=Math.max(0,i0-1)>>4;i<=Math.min(width-1,i1+1)>>4;i++)active[j*tileCols+i]|=1;
+  }
   function contactAt(x,z,out) {
     const k=locate(x,z);
     if (!k) return false;
@@ -310,6 +342,7 @@ export function createWaterSurface(grid, bedAt) {
     touch, touchShore,
     swim,
     pressure,
+    gust,
     contactAt,
     stir,
     advance,

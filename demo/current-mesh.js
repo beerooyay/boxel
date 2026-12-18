@@ -21,7 +21,7 @@ export function currentMesh(){
     x0=Math.floor(x0/step)-5;y0=Math.floor(y0/step)-5;z0=Math.floor(z0/step)-5;
     for(const p of points){
       if(p.broken)continue;
-      const taper=power===5?.8+.66*p.u:1;
+      const taper=power===5?.8+.66*p.u:(p.taper??1);
       const r=Math.max(1.48,radius*taper/step),scale=1/(r*r);
       const x=p.x/step-x0,y=p.y/step-y0,z=p.z/step-z0;
       for(let k=Math.ceil(z-r);k<=z+r;k++)for(let j=Math.ceil(y-r);j<=y+r;j++){
@@ -81,4 +81,12 @@ export function currentMesh(){
     return {vertices:vertices.subarray(0,count*6),indices:indices.subarray(0,total)};
   }
   return build;
+}
+
+// One scratch grid for all rendered parcel surfaces. Upload the returned
+// views before building the next surface, including across elements.
+let scratch;
+export function parcelSurface(points,power,scale){
+  scratch??=currentMesh();
+  return scratch(points,power,scale);
 }

@@ -1,7 +1,7 @@
 // Tarn's sound is made as it plays, with no recordings. Wind is shaped noise that swells with the gusts; the river and
 // the lake are band-passed noise that rise as you near them and sit left or right of where you face; rain hisses in a
 // storm and thunder rolls in after its flash, late by the time sound takes to cross the valley; crickets keep time at
-// night; and thrown stones sound where they land.
+// night; and elemental impacts sound where they land.
 
 const SPEED_OF_SOUND = 343;
 
@@ -71,8 +71,52 @@ export function createAudio(volume = 1) {
     o.start(at); o.stop(at + decay + 0.05);
   };
 
+  // A cast is one pressure swell, followed by a separate world-space
+  // response. Coalesce simultaneous sites and parcels into one audible hit.
+  const nextHit = new Map();
+  function elemental(material, size = 1, contact = null) {
+    if (ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    if (contact) {
+      if (now < (nextHit.get(material) ?? 0)) return;
+      nextHit.set(material, now + (material === 'ice' ? .094 : .16));
+    }
+    const distance = contact?.distance ?? 0, pan = contact ? .85 * Math.sin(contact.bearing) : 0;
+    const at = now + distance / SPEED_OF_SOUND;
+    const level = Math.min(1.35, Math.sqrt(size)) / (1 + distance / 11);
+    const pitch = (.94 + .12 * Math.random()) / Math.max(.85, Math.min(1.27, Math.sqrt(size)));
+    function sweep(from, to, gain, decay, attack = .012, delay = 0) {
+      const start = at + delay;
+      const f = burst({type:'bandpass', frequency:from*pitch, q:.83, gain:gain*level,
+        decay, attack, at:start, pan});
+      f.frequency.setValueAtTime(from*pitch,start);
+      f.frequency.exponentialRampToValueAtTime(to*pitch,start+attack+decay*.78);
+    }
+    if (material === 'air') {
+      sweep(contact ? 870 : 295, contact ? 170 : 1540, .46, .41, contact ? .025 : .075);
+      sweep(185, 72, .34, .37);
+    } else if (material === 'fire') {
+      sweep(165, 670, .54, .43, .027);
+      sweep(2900, 640, .19, .31, .04);
+      if (contact?.wet) sweep(6100, 1480, .42, .79, .047);
+    } else if (material === 'earth') {
+      tone({from:116*pitch,to:39,gain:.21*level,decay:.32,pan,at});
+      sweep(235, 58, .68, .55);
+      sweep(1950, 480, .36, .18, .007, .037);
+    } else if (material === 'ice') {
+      sweep(5600, 1360, .32, .23, .004);
+      for (const [i, hz] of [1230, 2180, 3310].entries())
+        tone({from:hz*pitch,to:hz*pitch*.96,gain:.041*level/(i+1),decay:.36,pan,at:at+.022*i});
+    } else {
+      sweep(contact ? 1700 : 340, contact ? 380 : 2140, .56, .49, .033);
+      tone({from:135,to:62,gain:.095*level,decay:.23,pan,at});
+    }
+    if (contact?.wet && material !== 'fire') sweep(3400, 850, .32, .58, .026, .021);
+  }
+
   let nextChirp = 0;
   return {
+    elemental,
     resume() { if (ctx.state !== 'running') ctx.resume().catch(() => {}); },
     suspend() { if (ctx.state === 'running') ctx.suspend().catch(() => {}); },
     capture() {

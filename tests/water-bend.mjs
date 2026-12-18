@@ -28,7 +28,8 @@ for(const hz of [30,60,120])test('guide and return a current to simulated water 
   for(let i=0;i<hz;i++)tick(true);
   const source=b.state.source;
   assert.equal(b.state.pose,1);
-  assert.ok(b.state.field[3]<0);
+  assert.equal(b.state.field[3],0);
+  assert.equal(hits.length,0);
   p.yaw=.75;
   for(let i=0;i<hz;i++)tick(true);
   assert.equal(source,b.state.source);

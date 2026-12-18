@@ -39,6 +39,17 @@ export function sprayPool(random,capacity=512){
         side*Math.sin(yaw)-forward*Math.cos(yaw),freeze&&!mist?1+(size-1)*.46:size*Math.sqrt(sizeFactor));
     }
   }
+  // The rim of displaced water breaks into uneven radial jets. Keep mist
+  // in the vapor pass so it can drift after the heavier droplets fall.
+  function displacement(t,x,y,z,weight){
+    const scale=Math.sqrt(Math.min(2.7,weight)),base=random()*Math.PI*2;
+    for(let i=0;i<Math.ceil(61*scale);i++){
+      const a=base+(i%9)*2.4+.27*random(),c=Math.cos(a),s=Math.sin(a);
+      const reach=scale*(.17+.3*random()),speed=scale*(.6+random()*1.83);
+      const up=scale*(1.28+random()*2.36)*(.81+.19*Math.cos(a*3));
+      launch(t,x+c*reach,y+.05,z+s*reach,c*speed,up,s*speed,scale*(.015+.036*random()));
+    }
+  }
   function bow(t,dt,x,y,z,fx,fz,width,speed,load,surfing){
     const intensity=Math.min(1,Math.max(0,(speed-.5)/4.6))*Math.min(1,load);
     remainder+=dt*intensity*(surfing?790:360);
@@ -56,7 +67,7 @@ export function sprayPool(random,capacity=512){
     }
   }
   function reset(){next=count=remainder=0;until=-Infinity;}
-  return {data,impact,burst,bow,reset,active:t=>t<until?count:0};
+  return {data,impact,burst,displacement,bow,reset,active:t=>t<until?count:0};
 }
 
 export function createWaterSpray(gl,program,header,vao,random){

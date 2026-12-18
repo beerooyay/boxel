@@ -11,7 +11,7 @@ export function foxController() {
   const bumpers=bumperInput();
   const input = { x: 0, forward: 0, run: false, slide: false, bendSize: 0, bendReach: 0, power: 0, jump: false };
   let previous = [], active = -1, unavailable = false;
-  function poll(dt, { started, menu, gallery, toggleMenu, look, jump, toggleCamera }) {
+  function poll(dt, { started, menu, gallery, toggleMenu, look, jump, toggleCamera, cycleElement }) {
     input.x = input.forward = 0;
     input.run = false;
     input.power=input.bendSize=input.bendReach=0;
@@ -89,6 +89,7 @@ export function foxController() {
         look(rx * Math.abs(rx) * 2.8, ry * Math.abs(ry) * 1.9, dt);
         if (hit(0)) jump();
         if (hit(3)) toggleCamera();
+        if (hit(2)) cycleElement?.();
       }
     } finally { previous = buttons; }
   }

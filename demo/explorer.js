@@ -1,7 +1,6 @@
 import {castPose,turnLimb} from './explorer-cast.js';
 import { motionClips, inertialChannels } from './explorer-motion.js';
-import { proceduralSkin } from './animal-rig.js';
-import { explorerMesh } from './explorer-mesh.js';
+import { loadGolem } from './sojourn.js';
 import { sampleWaterline,waterlineEdges } from './swim-wake.js';
 
 const {sin,cos,PI,hypot}=Math, tau=2*PI;
@@ -25,12 +24,16 @@ function segment(m,a,b,yaw,flex){
   frame(m,a,unit(b.map((v,i)=>v-a[i])),[cos(yaw),0,sin(yaw)],flex);
 }
 
+// Match the authored bind distances in stage-sojourn.py. Keep the extra
+// bend margin at full reach so the knee never locks on a downhill plant.
+const legLength=.411, span=2*legLength, hipDrop=.86-span;
+const reachFloor=(span-.16)**2;
 // Intersect the two spheres of reach in the knee's bending plane.
 // Shortening the hip-to-boot distance bends the knee without scaling the bones.
 function leg(m,j,hip,target,yaw,kneeYaw){
-  const diff=target.map((v,i)=>v-hip[i]),axis=unit(diff),reach=clamp(hypot(...diff),.09,.856);
+  const diff=target.map((v,i)=>v-hip[i]),axis=unit(diff),reach=clamp(hypot(...diff),.09,span-.004);
   const pole=unit(cross(axis,[cos(kneeYaw),0,sin(kneeYaw)]));
-  const bend=Math.sqrt(.43**2-.25*reach**2);
+  const bend=Math.sqrt(legLength**2-.25*reach**2);
   const knee=hip.map((h,i)=>h+axis[i]*reach*.5+pole[i]*bend);
   const ankle=hip.map((h,i)=>h+axis[i]*reach);
   segment(m[j],hip,knee,yaw,1+.21*bend);
@@ -122,11 +125,12 @@ export function explorerMotion(){
     const jumpWeight=airborne*(1-.55*land);
     clips.update(cycle,paceBlend,flight,lead,jumpWeight);
     const body=ground+jumpWeight;
-    const stanceY=mix(.907,.866,run)+pose[0]*(1.25-.46*run)-.012*jog;
-    // Rest just below full reach (.091 boot + .86 leg). Keep the
+    const compression=mix(.044,.085,run)-pose[0]*(1.25-.46*run)+.012*jog;
+    const stanceY=.951-compression*(span/.86);
+    // Rest just below full reach (.091 boot plus the leg span). Keep the
     // deeper action poses as the character leaves the standing stance.
     const rest=(1-ground)*(1-surf)*(1-air)*(1-swim)*(1-load);
-    const hipY=.051*rest+mix(.893,stanceY,ground)-.26*surf-(.19-.079*ground*run)*load
+    const hipY=-hipDrop+.051*rest+mix(.893,stanceY,ground)-.26*surf-(.19-.079*ground*run)*load
       +.022*surf*sin(time*5)+.0015*sin(time*2.7);
     const water=world?.bend;
     const draw=(water?.pose||0)*(1-.73*swim)*(1-.55*air);
@@ -193,13 +197,13 @@ export function explorerMotion(){
       const leadFoot=sign===lead;
       const landingZ=moving*(leadFoot ? strike : mix(-.33,-.44,run));
       const landingY=leadFoot ? .091 : .091+.31*run;
-      const jumpY=mix(.89+leap[track+1],landingY,land);
+      const jumpY=mix(.89+leap[track+1]*(span/.86),landingY,land);
       const jumpZ=mix(leap[track+2]*(.48+.52*moving),landingZ,land);
       const channel=16+k*4;
       const jumpPitch=mix(clamp(leap[track+3]-.32,-.22,1.55),leadFoot?0:1.2*run,land);
       const kick=sign*sin(beat*3);
       foot.target=[x,follow(channel,mix(mix(y,jumpY,airborne),.64+.12*kick,swim),dt,launch||landing),
-        follow(channel+1,mix(mix(z,jumpZ,airborne),-.76,swim),dt,launch||landing)];
+        follow(channel+1,mix(mix(z,jumpZ,airborne),-.76*span/.86,swim),dt,launch||landing)];
       foot.yaw=-sign*.10*rest+mix(0,.88-.22*sign,surf)+turn*.48;
       foot.pitch=follow(channel+2,mix(bootPitch,jumpPitch,airborne)+1.13*swim,dt,launch||landing);
       if(cast && sign===cast.lead){
@@ -221,7 +225,7 @@ export function explorerMotion(){
       if(!feet[k].support && !feet[k].approach)continue;
       const [x,y,z]=feet[k].target,side=k ? -.097 : .097;
       const dx=x-hip[0]-side*cos(hipTurn),dz=z-hip[2]-side*sin(hipTurn);
-      const limit=y+Math.sqrt(Math.max(.49,.854**2-dx*dx-dz*dz));
+      const limit=y+Math.sqrt(Math.max(reachFloor,(span-.006)**2-dx*dx-dz*dz));
       const weight=feet[k].support ? 1 : feet[k].approach;
       hip[1]=Math.min(hip[1],mix(hip[1],limit,weight));
     }
@@ -256,10 +260,10 @@ export function explorerMotion(){
       const protract=sign*pose[track+7]*body;
       socket(m[18+k],m[1],sign*.068,.413,chestYaw+.15*protract,lean,
         tilt+weightShift+sign*.095*(1+pose[track+6])*body);
-      const shoulder=at(m[18+k],sign*.215,.42);
+      const shoulder=at(m[18+k],sign*.201,.405);
       const balance=sign*(.64+.10*sin(4*time))+.45*bank;
       const reach=rest*(-.11+.036*sign)+balance*surf-.38*gather+.34*impact;
-      const spread=.115+.035*rest+surf*(.69+.17*sign*bank+.11*sign)+.02*sin(time*2+sign);
+      const spread=.13+.030*rest+surf*(.69+.17*sign*bank+.11*sign)+.02*sin(time*2+sign);
       const elbowFlex=mix(.25+.29*load,.31,surf);
       const upper=[sign*sin(spread),-cos(reach)*cos(spread),sin(reach)*cos(spread)];
       const fore=unit([sign*(.04-.135*rest+surf*.71),-cos(reach+elbowFlex),sin(reach+elbowFlex)]);
@@ -366,7 +370,7 @@ export function explorerMotion(){
       f.height=mix(old,clamp(lift,-.18,.24)*stance,rate);
       if(f.support || f.riding || f.rest>.01){
         const dx=f.target[0]-f.hip[0],dz=f.target[2]-f.hip[2];
-        const limit=f.target[1]+f.height+Math.sqrt(Math.max(.49,.855**2-dx*dx-dz*dz));
+        const limit=f.target[1]+f.height+Math.sqrt(Math.max(reachFloor,(span-.005)**2-dx*dx-dz*dz));
         drop=Math.min(drop,(limit-f.hip[1])*(f.support||f.riding ? 1 : f.rest));
       }
     }
@@ -384,11 +388,11 @@ export function explorerMotion(){
 }
 
 // Lower-resolution closed volumes follow the same palette for brush and water.
-export function loadExplorer(gl,shader,species,seed){
-  const motion=explorerMotion(),mesh=explorerMesh();
-  const skin=proceduralSkin(gl,shader,mesh.arrays,mesh.indices,motion.matrices);
+export async function loadExplorer(gl,shader,species,seed,size){
+  const motion=explorerMotion();
+  const skin=await loadGolem(gl,shader,motion.m,size);
   const shapes=[[0,.18,.14,.14,0],[1,.19,.28,.15,.26],[2,.13,.15,.15,.12]];
-  for(let i=0;i<2;i++)shapes.push([3+i*6,.089,.235,.096,.20],[4+i*6,.067,.225,.07,.205],
+  for(let i=0;i<2;i++)shapes.push([3+i*6,.098,.225,.105,.19],[4+i*6,.075,.215,.078,.195],
     [5+i*6,.068,.081,.14,0],[6+i*6,.078,.20,.076,.12],[7+i*6,.06,.16,.063,.12],[8+i*6,.042,.081,.053,.068]);
   const verts=[],indices=[],joints=[],weights=[];
   for(const [joint,w,h,d,cy] of shapes){
@@ -411,7 +415,7 @@ export function loadExplorer(gl,shader,species,seed){
     }
     return surfaces;
   }
-  return {shader,species,seed,eyeHeight:1.54,shoulderHeight:1.31,contactScale,
+  return {shader,species,seed,eyeHeight:1.54-hipDrop,shoulderHeight:1.295-hipDrop,contactScale,
     silhouette:{front:.62,rear:.58,width:.46},walkSpeed:1.68*1.08,runSpeed:4.45*1.08,
     draft:1.09,swimPitch:0,waterline:{centre:0,halfWidth:.20,halfLength:.38,draft:.48},
     advance:motion.advance,sampleGroundShadow:motion.sampleGroundShadow,fitTerrain:motion.fitTerrain,
@@ -419,5 +423,6 @@ export function loadExplorer(gl,shader,species,seed){
     contactSurfaces,waterContacts(origin,basis,height,sx,sz,bounds){
       contactSurfaces();sampleWaterline(edges,contactScale,origin,basis,height,sx,sz,bounds);
     },
+    customize:skin.customize,preview:skin.preview,
     draw:(origin,basis,wet,target)=>skin.draw(origin,basis,1,wet,target),dispose:skin.dispose};
 }

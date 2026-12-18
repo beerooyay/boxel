@@ -66,7 +66,7 @@ export function currentPhysics(boxel,floor,impact){
       path.set(aim,cursor);
     }
     if(!fall){
-      const count=Math.min(168,Math.ceil(clock*210));
+      const count=Math.min(168,Math.ceil(clock*(ice?340:210)));
       while(emitted<count){
         const n=emitted++,side=n%2,angle=n*2.39996;
         const [x,y,z]=inlet;
@@ -83,6 +83,10 @@ export function currentPhysics(boxel,floor,impact){
     // integration substeps. Fully frozen parcels no longer need a solve.
     if(!release && (!ice || clock<2.1) && Math.round(clock*60)%2===1)pressure(guide);
     if(!ice && !first)cohere(dt);
+    if((power===3||power===4)&&fall>=.12){
+      if(fall>=.91)shatter();
+      return;
+    }
     for(const p of parcels){
       p.age+=dt;
       const {u,v,side}=p;
@@ -111,10 +115,15 @@ export function currentPhysics(boxel,floor,impact){
         centreX=path[j]+lag*(path[k]-path[j]);
         centreY=path[j+1]+lag*(path[k+1]-path[j+1]);
         centreZ=path[j+2]+lag*(path[k+2]-path[j+2]);
-        const curl=wave+5*u,spread=Math.sin(Math.PI*u);
-        lateral=size*(1.68*(u-.5)+.11*cos(curl));
-        up=size*(.27*sin(curl)+.42*width*spread+.12*cos(arc));
-        forward=size*(.32*cos(curl)+.24*width+.13*sin(arc));
+        // A travelling crest rolls the cross-section of a sheet. The
+        // outer edge folds back towards the body as the crest passes.
+        const crest=5.7*u-wave, belly=Math.sqrt(4*u*(1-u));
+        const roll=.65*sin(crest+.9)+.36*cos(arc)+width*1.74;
+        const sheet=width*1.14*belly;
+        const lip=ramp((u-.68)/.32);
+        lateral=size*(1.61*(u-.5)-.19*lip*lip+.12*cos(crest)+.25*sheet*sin(crest));
+        up=size*(.19*sin(crest)+.25*lip-.04+.092*cos(arc)+sheet*cos(roll));
+        forward=size*(.19*cos(crest)+sheet*sin(roll)+.094*sin(arc)+.12*lip);
       }
       if(power===1){
         lateral=(u-.5)*2.94;
@@ -135,8 +144,8 @@ export function currentPhysics(boxel,floor,impact){
         // Overlapping rows, a roughly hewn crest and a thicker foot.
         const column=p.n%14, height=Math.floor(p.n/14)/11;
         lateral=(column-6.5)*.214;
-        forward=.044*sin(column*2.1)+(.19-.11*height)*width;
-        up=height*(1.64+.057*sin(column*4)-.12*(lateral/1.4)**6);
+        forward=-.12*lateral*lateral+.046*sin(column*2.1)+(.26-.14*height)*width;
+        up=height*(1.56+.34*cos(lateral*4.8)**4+.13*sin(column*4)+.18*height**4*cos(column*3));
       }
       if(power===5){
         const orbit=a+.83*sin(v*24)+clock*(v-.5);
@@ -162,16 +171,13 @@ export function currentPhysics(boxel,floor,impact){
         p.vy+=dt*(force*(gy+(inlet[1]-gy)*draw-p.y)-drag*p.vy+p.py*(1-stiff)-3*(1-stiff));
         p.vz+=dt*(force*(gz+(inlet[2]-gz)*draw-p.z)-drag*p.vz+p.pz*(1-stiff));
         p.ice=stiff;
-        if(!generated && feed>.8 && !p.wasFeeding && p.n%12===0)impact(...source,.09);
-        p.wasFeeding=feed>.8;
       }else if(power===3||power===4){
         // Settle the last particles onto the fixed support after the
         // camera stops steering. The collider and the visible slab agree.
         // Frost kicks out along the contact patch as the mass locks.
         if(first && (power===4?p.n<14:p.n>=154))
           impact(p.x,floor(p.x,p.z),p.z,.13,'freeze',power,yaw);
-        if(fall>=.91)fracture(p);
-        else if(fall<.12){
+        {
           const snap=-Math.expm1(-18*dt);
           const x=aim[0]+rx*lateral+fx*forward,z=aim[2]+rz*lateral+fz*forward;
           p.x+=(x-p.x)*snap;p.z+=(z-p.z)*snap;
@@ -182,9 +188,9 @@ export function currentPhysics(boxel,floor,impact){
       }else{
         if(!p.sent){
           p.sent=true;
-          const flight=ice?.35+.18*u:.43+.083*u;
-          const fan=power===1?lateral*1.24:power===5?lateral*.94:power===2?lateral*.26:lateral*.52;
-          const depth=ice?1.65*width:power===1?.34*cos(lateral*2):0;
+          const flight=ice?.35+.18*u:s.free?.39+.15*(1-u):.43+.083*u;
+          const fan=s.free?lateral*1.12:power===1?lateral*1.24:power===5?lateral*.94:power===2?lateral*.26:lateral*.52;
+          const depth=s.free?size*(.62*width+.43*sin(Math.PI*u)):ice?1.65*width:power===1?.34*cos(lateral*2):0;
           p.vx=(s.target[0]+rx*fan+fx*depth-p.x)/flight+.12*p.vx;
           p.vz=(s.target[2]+rz*fan+fz*depth-p.z)/flight+.12*p.vz;
           p.vy=(s.target[1]-p.y)/flight+4.905*flight+.12*p.vy;

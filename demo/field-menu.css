@@ -274,7 +274,20 @@ body:has(#fieldMenu[open]) #pad, body:has(#hud:not([hidden])) #fieldTask { displ
 .power-bar button svg { width:38px; height:26px; stroke:var(--accent); stroke-width:1.65; filter:drop-shadow(0 0 5px var(--pool)); }
 .power-bar button span { font-size:10px; letter-spacing:.1em; text-transform:uppercase; }
 .power-bar button:is(:hover,:focus-visible,[aria-pressed=true]) { background:#242424; border-color:var(--accent); }
-.power-bar button[aria-pressed=true] svg { stroke:white; transform:scale(1.14); }
+.power-bar button[aria-pressed=true] {
+  background:linear-gradient(to top,var(--pool),transparent 82%),#101010;
+}
+.power-bar button[aria-pressed=true]::before {
+  content:""; position:absolute; inset:3px 11px auto; height:2px; border-radius:2px;
+  background:var(--accent); box-shadow:0 0 6px var(--accent);
+  transform:scaleX(var(--charge,0)); pointer-events:none;
+}
+.power-bar button.primed { border-color:white; box-shadow:inset 0 -2px var(--accent),0 0 17px var(--pool); }
+.power-bar button.primed svg { stroke:white; filter:drop-shadow(0 0 5px var(--accent)); }
+@media(prefers-reduced-motion:no-preference){
+  .power-bar button svg { transition:transform .14s ease-out,stroke .12s; }
+  .power-bar button[aria-pressed=true] svg { transform:scale(1.10); }
+}
 .power-bar .input-key { right:50%; transform:translateX(50%); white-space:nowrap; bottom:-10px; min-width:16px; padding:3px 5px; border-color:var(--accent); }
 
 .utility-bar {
@@ -441,4 +454,75 @@ body:not(.touch) #pad[data-prompts=minimal] .utility-bar button:not(#menuOpen) {
 }
 @media(forced-colors:active) {
   #fieldMenu select { appearance:auto; padding-right:12px; }
+}
+
+/* Keep all four schools aligned with the three physical bindings above. */
+@media(min-width:900px){
+  #fieldMenu #powers { grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px 16px; }
+  #fieldMenu #powers .branch button { font-size:12px; gap:6px; padding:7px; }
+}
+@media(min-width:761px) and (max-width:899px){
+  #fieldMenu #powers { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+#fieldMenu #powers .free-guide { grid-column:1/-1; }
+#powers output { font-size:13px; min-height:3.1em; }
+#powers output strong { display:block; color:var(--glow); font:600 12px/1.65 var(--mono); white-space:pre-wrap; }
+@media(max-width:760px){ #powers output { min-height:6.2em; } }
+.power-bar button[data-wait]:not([data-wait=""])::after {
+  content:attr(data-wait); position:absolute; inset:0; border-radius:inherit;
+  display:grid; place-items:center; color:var(--accent); background:#050505cc;
+  font:600 14px var(--mono); pointer-events:none;
+}
+
+#powers .free-guide { order:0; line-height:1.45; }
+#bendSchool { display:flex; align-items:center; gap:6px; margin-bottom:8px; }
+#powers #bendSchool b { margin:0 12px 0 0; }
+#bendSchool button { flex:1; display:flex; align-items:center; justify-content:center; gap:6px; padding:6px 2px; font-size:11px; }
+#bendSchool button[aria-pressed=true] { border-color:var(--accent,var(--glow)); color:var(--accent,var(--glow)); background:#202020; }
+#bendStyle { color:#fff; }
+#freeBend[data-element=fire] { color:#ffad74; border-color:currentColor; }
+#freeBend[data-element=earth] { color:#dfc28b; border-color:currentColor; }
+#freeBend[data-element=air] { color:#d6f6ff; border-color:currentColor; }
+@media(max-width:600px){
+  #bendSchool { flex-wrap:wrap; }
+  #powers #bendSchool b { width:100%; }
+  #bendSchool button { flex-direction:column; font-size:10px; gap:2px; }
+}
+
+/* Sojourn's mineral finishes */
+#stoneStudio {
+  grid-row:1/4; align-self:stretch; display:grid; place-items:center; position:relative;
+  background:radial-gradient(ellipse at 50% 37%,#373a3b,#171818 62%,#0e0e0e);
+  border-radius:16px; border:1px solid var(--line); overflow:hidden; min-height:330px;
+}
+#stoneView { position:absolute; width:100%; height:97%; top:0; object-fit:contain; cursor:grab; touch-action:none; }
+#stoneView:active { cursor:grabbing; }
+#stoneStudio span { position:absolute; bottom:10px; color:var(--dim); font:600 10px var(--body); text-transform:uppercase; letter-spacing:.18em; pointer-events:none; }
+#stoneSettings { display:grid; grid-template-columns:1fr; gap:7px; }
+#stoneSettings .stone-label,#stoneSettings label {
+  display:flex; justify-content:space-between; color:var(--dim); font:650 11px var(--body); text-transform:uppercase; letter-spacing:.14em;
+}
+#stoneSettings b,#stoneSettings output { color:var(--glow); font:inherit; }
+#stones,.stone-lights,#lights { display:flex; gap:9px; }
+#stones,.stone-lights { margin-bottom:7px; }
+#lights { flex:1; }
+#stoneSettings button,#stoneTint { position:relative; flex:1; padding:0; min-width:0; height:33px; min-height:0; border-radius:8px; border:1px solid #fff3; cursor:pointer; }
+#fieldMenu #stones button { box-shadow:none; background:linear-gradient(145deg,#ffffff33,transparent 55%,#0005),var(--rock); }
+[data-stone="1"] { --rock:#b99261; }
+[data-stone="2"] { --rock:#6599b0; }
+[data-stone="3"] { --rock:#c4c5cb; }
+[data-stone="4"] { --rock:#866454; }
+[data-stone="5"] { --rock:#46403d; }
+#fieldMenu #lights button { box-shadow:none; background:radial-gradient(circle,#fff 0%,var(--light) 38%,#111 125%); }
+#stoneSettings button[aria-pressed=true],#stoneSettings button:hover { outline:2px solid white; outline-offset:2px; }
+#stoneSettings[aria-busy] #stoneName { opacity:.55; }
+#stoneTint { flex:0 0 33px; border:3px solid transparent; background:linear-gradient(120deg,#fb7,#6fe,#a8f,#f78) border-box; }
+#stoneTint::-webkit-color-swatch-wrapper { padding:0; }
+#stoneTint::-webkit-color-swatch { border:2px solid #181818; border-radius:5px; }
+#stoneSettings input[type=range] { margin:0; width:100%; accent-color:var(--glow); }
+#animalStatus:empty { display:none; }
+@media(max-width:590px) {
+  #stoneStudio { grid-row:auto; min-height:0; height:31dvh; }
+  #stoneStudio span { bottom:5px; font-size:9px; }
+  #stones,.stone-lights,#lights { gap:7px; }
 }

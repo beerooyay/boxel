@@ -5,7 +5,7 @@ import { interpolate, loadAnimal } from './animal-rig.js';
 import { rigURL } from './tarnids.js';
 import { avenClips, avenJump, brackenClips, brackenJump } from './aven-motion.js';
 import { groundTravel, matchFootfalls } from './tarnid-locomotion.js';
-import { loadFlex, loadPawPlacement } from './tarnid-flex.js';
+import { loadFlex, loadPawPlacement, strideCarriage } from './tarnid-flex.js';
 import { tarnidExpressions } from './tarnid-expressions.js';
 import { gestures } from './tarnid-gestures.js';
 import { sampleWaterline, waterlineEdges } from './swim-wake.js';
@@ -152,6 +152,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const padHeights=pads.map(samples=>new Float32Array(samples.length));
   const radius=new Float32Array(4);
   const pose=rig.rest.map(v=>v.slice()), live=rig.rest.map(v=>v.slice()), from=rig.rest.map(v=>v.slice());
+  const carriage=strideCarriage(rig,node,aven,groundGaits);
   rig.sample(pose,rig.clips.Idle,0);
   live.forEach((value,i)=>value.set(pose[i]));
   rig.apply(live,carryPlume,0,world=>absorb(world,0,0,0));
@@ -204,6 +205,18 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   let stepAmount=0, bodyLift=0, isSliding=false, submerged=false, grounded=true;
   let paddle=0, strokeAngle=0, chestLead=0, hipFollow=0;
   let jumpTravel=0, ridePitch=0, rideLag=0, landingLag=0;
+  // Local wind-up yaw, nose pitch, front load and tail counterweight.
+  const accents=[
+    [.13,.08,.024,.1],[-.16,.09,.037,.13],[.23,-.06,.022,.23],
+    [-.09,.16,.04,.09],[.06,-.18,.051,.12],[-.14,-.21,.019,.14],
+    [.22,.03,.018,.27],[-.06,.19,.038,.13],[-.21,-.04,.025,.26],
+    [-.15,.13,.03,.15],[.04,.1,.046,.19],[.12,-.16,.031,.13],
+    [.08,-.13,.049,.12],[-.11,.13,.047,.15],[.04,.17,.055,.1],
+    [.08,.07,.024,.21],[-.19,.09,.019,.25],[.11,-.15,.046,.17],
+    [.16,-.07,.021,.11],[-.08,.18,.043,.12],[.25,.06,.028,.28],
+    [-.1,.12,.05,.14],[.18,.17,.033,.18],[.07,.14,.042,.12]
+  ];
+  let coil=0,nose=0,counter=0;
   let foreLoad=0, rearLoad=0, sideLoad=0, slipLoad=0, surfPosture=0;
   const priorPawDepth=new Float64Array(4), pawVelocity=new Float64Array(4);
   let priorDistance=0, priorDt=0;
@@ -211,6 +224,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
   const resolveLegs=world=>absorb(world,foreLoad,rearLoad,sideLoad,aven?0:(proportions.flare??.23)*surfPosture);
   const resolveBody=world=>{
     resolveLegs(world);
+    carriage.apply(world);
     if(expressions)expressions.resolve(world);
     // Rotate the weighted trunk after FK so chest roll cannot drag a
     // planted carpus. Neck motion propagates normally to the skull.
@@ -364,6 +378,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       }
     }
     const flight=gait==='Leap' && !grounded ? jumpTravel : null;
+    carriage.sample(active,phase,outgoing,weight);
     capture.update(active,phase,outgoing,weight,flight);
     const neckTrack=capture.body[1];
     const wave=Math.sin(phase*2*Math.PI), lag=Math.sin(phase*2*Math.PI-.9);
@@ -388,6 +403,10 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     const articulate=(i,world)=>{
       const m=world[i];
       applySplay(i,world);
+      if(spine.includes(i))tilt(m,2,0,.37*coil/spine.length);
+      if(i===neck){tilt(m,2,0,.63*coil);tilt(m,1,2,nose);}
+      if(i===head)tilt(m,1,2,-.37*nose);
+      if(tail.includes(i))tilt(m,2,0,counter/Math.sqrt(tail.length));
       if(i===pelvis)tilt(m,2,0,-.46*bow);
       if(spine.includes(i)){
         tilt(m,2,0,bow/spine.length);
@@ -719,8 +738,15 @@ function poseController(rig,shader,species,seed,profile,padBytes){
       const wave=2*Math.PI*flexCycle;
       const foreRide=(aven ? .070 : .091)+(aven ? .011 : .019)*Math.sin(wave)+.019*Math.abs(lean)+.024*ridePitch;
       const rearRide=(aven ? .055 : .061)+.014*Math.sin(wave-.8)+.024*Math.abs(lean)-.022*rideLag;
-      foreLoad=mix(foreLoad,scale*(.057*settle+.028*braking+.020*Math.abs(corner)+foreRide*slipLoad),response);
-      rearLoad=mix(rearLoad,scale*(.036*settle+.030*driving+.012*braking+rearRide*slipLoad),response);
+      const cast=groundFrame?.bend, weight=(cast?.pose||0)*(grounded?(isSliding?.62:1):.35);
+      const [yaw,dip,brace,swing]=accents[cast?.power]||accents[0];
+      const thrust=smooth(clamp((cast?.fall||0)*((cast?.power===3||cast?.power===4)?48:5)));
+      const loadCast=weight*(1-1.68*thrust);
+      coil=mix(coil,yaw*loadCast,response);
+      nose=mix(nose,dip*loadCast,response);
+      counter=mix(counter,-Math.sign(yaw)*swing*loadCast,-Math.expm1(-7*dt));
+      foreLoad=mix(foreLoad,scale*(brace*weight*(.6+.4*thrust)+.057*settle+.028*braking+.020*Math.abs(corner)+foreRide*slipLoad),response);
+      rearLoad=mix(rearLoad,scale*(brace*weight*(1-.7*thrust)+.036*settle+.030*driving+.012*braking+rearRide*slipLoad),response);
       sideLoad=mix(sideLoad,-.055*corner+(.075*slipLoad*lean),response);
     }
     lean=mix(lean,isSliding?ride.lean:0,-Math.expm1(-7*dt));
@@ -800,6 +826,7 @@ function poseController(rig,shader,species,seed,profile,padBytes){
     }
     if(active!=='Gallop_Leap')launchSupport=null;
     if(active!==previousClip || changedGait){
+      carriage.save();
       from.forEach((value,i)=>value.set(live[i]));
       carried=aven && poseDt>0 && (next==='Leap' || previousClip==='Gallop_Leap' ||
         previousClip==='Jump_Launch' || previousClip==='Jump_Launch_Far') && !joined;

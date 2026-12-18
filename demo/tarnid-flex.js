@@ -38,14 +38,14 @@ function scaleAlong(matrix,segment,ratio){
   }
 }
 
-function aimLeg(world,[upper,lower,ankle,...digits],oldU,oldL,desired,ratio=1,flare=0) {
+function aimLeg(world,[upper,lower,ankle,...digits],oldU,oldL,desired,ratio=1,flare=0,poleHint=null) {
   const u=world[upper], l=world[lower], foot=world[ankle], oldA=point(foot);
   const oldUpper=sub(oldL,oldU), oldLower=sub(oldA,oldL);
   const a=ratio*Math.hypot(...oldUpper), b=ratio*Math.hypot(...oldLower);
   const hip=point(u), direction=sub(desired,hip), axis=unit(direction);
   const reach=Math.max(Math.abs(a-b)+.0002,Math.min(a+b-.0002,Math.hypot(...direction)));
   const along=(a*a-b*b+reach*reach)/(2*reach), radius=Math.sqrt(Math.max(0,a*a-along*along));
-  const aim=sub(oldL,hip), projection=dot(aim,axis);
+  const aim=poleHint||sub(oldL,hip), projection=dot(aim,axis);
   // Steer the elbow in the plane normal to the shoulder-to-wrist line.
   // This leaves the wrist target and both segment lengths unchanged.
   const pole=unit(aim.map((x,j)=>x-axis[j]*projection+
@@ -105,4 +105,92 @@ export function loadFlex(node, aven=false, {hind=1,front=1}={}) {
     legs.forEach((leg,i)=>aimLeg(world,leg,...start[i],point(world[leg[2]]),i%2?front:hind,
       i===1?flare:i===3?-flare:0));
   };
+}
+
+// Remove the periodic seesaw from the source clips, in rig space. Calibrate
+// each gait once so a hill, a turn, or a landing never becomes part of the
+// correction. The pelvis and the independent paw clocks remain untouched.
+export function strideCarriage(rig,node,aven,gaits){
+  const pelvis=node('Pelvis'), chest=node('Chest'), neck=node('Neck'), head=node('Head');
+  const eyes=[head,...['Ear_L','Ear_R','ear_l','ear_r','jaw'].map(node)].filter(i=>i>=0);
+  const throat=[neck,...['UpperNeck','neck_02','neck_03'].map(node),...eyes].filter(i=>i>=0);
+  const trunk=[...['Spine','spine_01','spine_02','spine_03','Scapula_L','Scapula_R'].map(node),
+    chest,...throat].filter(i=>i>=0);
+  const arms=legChains(node,aven).filter((_,i)=>i%2);
+  const pose=rig.rest.map(m=>m.slice()), count=40;
+  const cycles={};
+  for(const name of gaits){
+    const clip=rig.clips[name],world=rig.world;
+    const samples=Array.from({length:count},(_,i)=>{
+      rig.sample(pose,clip,clip.duration*i/count);
+      rig.apply(pose);
+      const c=world[chest],p=world[pelvis],n=world[neck],h=world[head];
+      return [c[13],p[13],c[14]-p[14],Math.atan2(h[13]-n[13],h[14]-n[14]),Math.atan2(h[5],h[6])];
+    });
+    const mean=samples[0].map((_,i)=>samples.reduce((s,row)=>s+row[i],0)/count);
+    // The chest follows a fraction of the rear suspension. Take more of
+    // the pitch out of the long airborne stride than the weight-bearing walk.
+    const pitchRange=Math.max(...samples.map(([c,p,l])=>(c-p)/l))-Math.min(...samples.map(([c,p,l])=>(c-p)/l));
+    const gain={Walk:.32,Trot:.42,Canter:.55,Bound:.68+.13*Math.min(1,Math.max(0,(pitchRange-.45)/.15))}[name];
+    const reach={Walk:0,Trot:.025,Canter:.08,Bound:.145}[name];
+    cycles[name]=samples.map(([c,p,length,angle,skull])=>{
+      const back=gain*Math.atan2(c-mean[0]-.42*(p-mean[1]),length);
+      const nape=reach+(name==='Bound'?.78:.62)*(angle-mean[3]);
+      // Aven already has an independent horizon stabilizer.
+      const gaze=aven?0:.66*(skull-mean[4]);
+      return [back,nape-back,gaze-nape];
+    });
+  }
+  const angles=[0,0,0],previous=angles.slice();
+  function add(name,phase,weight){
+    const cycle=cycles[name];
+    if(!cycle)return;
+    const t=phase*count,j=Math.floor(t),u=t-j,a=cycle[j%count],b=cycle[(j+1)%count];
+    for(let k=0;k<3;k++)angles[k]+=weight*(a[k]+(b[k]-a[k])*u);
+  }
+  function sample(name,phase,outgoing,weight){
+    for(let k=0;k<3;k++)angles[k]=outgoing?0:previous[k]*(1-weight);
+    if(outgoing)add(outgoing.clip,outgoing.phase,1-weight);
+    add(name,phase,weight);
+  }
+  function rotate(m,pivot,a){
+    const c=Math.cos(a),s=Math.sin(a);
+    for(let j=0;j<=12;j+=4){
+      const y=j===12?pivot[13]:0,z=j===12?pivot[14]:0;
+      const dy=m[j+1]-y,dz=m[j+2]-z;
+      m[j+1]=y+c*dy-s*dz;
+      m[j+2]=z+s*dy+c*dz;
+    }
+  }
+  function apply(world){
+    const [back,nape,gaze]=angles;
+    if(back===0 && nape===0 && gaze===0)return;
+    const hip=world[pelvis];
+    for(const i of trunk)rotate(world[i],hip,back);
+    for(const i of throat)rotate(world[i],world[neck],nape);
+    for(const i of eyes)rotate(world[i],world[head],gaze);
+    if(Math.abs(back)<1e-6)return;
+    for(const arm of arms){
+      const u=world[arm[0]],start=point(u),elbow=point(world[arm[1]]),wrist=point(world[arm[2]]);
+      const reach=Math.hypot(...sub(start,elbow))+Math.hypot(...sub(elbow,wrist));
+      // Slide the scapula over the ribs when the wrist is at full reach.
+      // Leave a soft bend in the elbow without stretching or lifting a pad.
+      const dy=start[1]-hip[13],dz=start[2]-hip[14];
+      u[13]=hip[13]+Math.cos(back)*dy-Math.sin(back)*dz;
+      u[14]=hip[14]+Math.sin(back)*dy+Math.cos(back)*dz;
+      const delta=sub(point(u),wrist),d=Math.hypot(...delta);
+      const soft=Math.min(reach*.036,Math.abs(back)*reach),extra=d-(reach-soft);
+      if(extra>0){
+        const excess=Math.max(extra+soft*Math.expm1(-extra/soft),d-reach+.0002)/d;
+        for(let j=0;j<3;j++)u[12+j]-=delta[j]*excess;
+      }
+      // Preserve the original elbow plane when the shoulder moves through
+      // the old pole. Reprojecting the old elbow directly can flip the hinge.
+      const axis=unit(sub(wrist,start)),upper=sub(elbow,start);
+      const projection=dot(upper,axis);
+      const pole=upper.map((x,j)=>x-projection*axis[j]);
+      aimLeg(world,arm,start,elbow,wrist,1,0,pole);
+    }
+  }
+  return {sample,apply,save(){for(let k=0;k<3;k++)previous[k]=angles[k];}};
 }

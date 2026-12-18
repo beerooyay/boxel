@@ -1,15 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {explorerMotion} from '../demo/explorer.js';
-import {explorerMesh} from '../demo/explorer-mesh.js';
+import {readFileSync} from 'node:fs';
+import {readGolem,appearance} from '../demo/sojourn.js';
 import {playableById,playableAnimals} from '../demo/animal-catalog.js';
 
 const basis=[1,0,0,0,1,0,0,0,1];
-test('the human has a separate selectable mesh with valid palette indices',()=>{
+const body=readFileSync(new URL('../demo/sojourn/body.bin',import.meta.url));
+const golem=readGolem(body.buffer.slice(body.byteOffset,body.byteOffset+body.byteLength));
+test('Sojourn has an authored skinned mesh with valid palette indices',()=>{
   assert.ok(playableById('Human').human);
   assert.equal(playableById('Human'),playableById('Sojourn'));
   assert.equal(playableAnimals.length,4);
-  const {arrays:[pos,n,weights,joints],indices}=explorerMesh();
+  const {arrays:[pos,n,weights,joints,,,uv,offset],indices,bind}=golem;
+  assert.equal(indices.length,9040*3);
+  assert.equal(bind.length,20);
+  assert.ok(bind.every(m=>m.every(Number.isFinite)));
+  assert.ok(uv.every(t=>t>=0 && t<=1));
+  assert.ok(offset.some(v=>v>.03) && offset.every(v=>Math.abs(v)<.1));
   assert.ok(pos.length/3<65536 && pos.every(Number.isFinite));
   assert.ok(indices.every(i=>i<pos.length/3));
   assert.ok(n.every(Number.isFinite));
@@ -17,11 +25,36 @@ test('the human has a separate selectable mesh with valid palette indices',()=>{
   assert.ok(joints.every(j=>j<count));
   const spans=new Set();
   for(let i=0;i<weights.length;i+=4){
-    assert.ok(Math.abs(weights[i]+weights[i+1]-1)<1e-6);
+    assert.ok(Math.abs(weights[i]+weights[i+1]+weights[i+2]+weights[i+3]-1)<1e-6);
     if(weights[i] && weights[i+1])spans.add(joints[i]+'-'+joints[i+1]);
   }
-  assert.ok(spans.has('15-16') && spans.has('16-1'));
+  assert.ok(spans.has('15-16') && spans.has('16-18') && spans.has('17-2'));
   assert.equal(weights.length,pos.length/3*4);
+});
+
+test('both golem feet fit the terrain and toe-roll contacts',()=>{
+  const {bind,arrays:[pos,,,joints]}=golem;
+  for(const index of [5,11]){
+    const b=bind[index], y=[], z=[];
+    for(let i=0;i<pos.length/3;i++)if(joints[i*4]===index){
+      const at=k=>pos[i*3]*b[k]+pos[i*3+1]*b[k+4]+pos[i*3+2]*b[k+8]+b[k+12];
+      y.push(at(1));z.push(at(2));
+    }
+    assert.ok(Math.abs(Math.min(...y)+.091)<.001);
+    assert.ok(Math.abs(Math.min(...z)+.09)<.005);
+    assert.ok(Math.abs(Math.max(...z)-.19)<.005);
+  }
+});
+
+test('appearance is bounded, round trips and recovers from stale saves',()=>{
+  const setting={stone:5,colour:'#C8aE42',growth:175,glow:0};
+  assert.deepEqual(appearance(JSON.parse(JSON.stringify(setting))),setting);
+  assert.deepEqual(appearance(null),appearance());
+  assert.deepEqual(appearance({stone:'../file',colour:'red',growth:-10,glow:NaN}),{...appearance(),growth:40});
+  for(const name of ['relief',...Array.from({length:5},(_,i)=>'stone-'+(i+1))]){
+    const bytes=readFileSync(new URL('../demo/sojourn/'+name+'.webp',import.meta.url));
+    assert.equal(bytes.toString('ascii',8,12),'WEBP');
+  }
 });
 
 for(const speed of [1.68,4.45])test('explorer stance at '+speed+' m/s holds both boots in turn',()=>{
@@ -48,7 +81,7 @@ test('takeoff, landing, surf and stroke preserve leg lengths and flex under load
     assert.ok(a.matrices.every(Number.isFinite));
     for(const i of [3,4,9,10]){
       const length=Math.hypot(...[12,13,14].map(k=>a.m[i][k]-a.m[i+1][k]));
-      assert.ok(Math.abs(length-.43)<1e-5);
+      assert.ok(Math.abs(length-.411)<1e-5);
     }
   };
   for(let i=0;i<55;i++)step(.24+.7*i/55,null,false);
@@ -139,7 +172,7 @@ test('sprint rolls through a stationary toe and counter-rotates the jacket',()=>
   }
 });
 
-test('the 20-joint suit blends walk, analog run, sprint and both jump leads',()=>{
+test('the 20-joint Sojourn blends walk, analog run, sprint and both jump leads',()=>{
   for(const hz of [30,60,120]){
     const a=explorerMotion();
     assert.equal(a.m.length,20);
@@ -219,7 +252,7 @@ test('land surf fits both angled boot soles to a banked hillside without stretch
         }
         for(const part of [j-1,j-2]){
           const delta=[12,13,14].map(k=>actor.m[part+1][k]-actor.m[part][k]);
-          assert.ok(Math.abs(Math.hypot(...delta)-.43)<.0001);
+          assert.ok(Math.abs(Math.hypot(...delta)-.411)<.0001);
         }
       }
     }

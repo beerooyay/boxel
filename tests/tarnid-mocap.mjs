@@ -72,3 +72,37 @@ for(const species of playableAnimals){
     }
   });
 }
+
+for(const species of playableAnimals){
+  test(species.id+' carries a steady chest and head through the sprint without freezing the back',async t=>{
+    t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)));
+    const actor=await loadPlayerAnimal(new Proxy({},{get:()=>()=>{}}),{},species);
+    t.after(()=>actor.dispose());
+    const dt=1/90,step=actor.runSpeed*dt;
+    const hip=[],chest=[],head=[],flex=[];
+    for(let i=0;i<360;i++){
+      const z=-step*i;
+      actor.advance(dt,step,true,0,-1,false,false,0,0,0,0,-1,null,actor.runSpeed,{x:0,z,yaw:0});
+      actor.fitTerrain(0,0,z,basis,()=>0,dt);
+      if(i<135)continue;
+      assert.equal(actor.gait,'Bound');
+      // Recover the segment endpoints from the same animated contact hull
+      // used by the water solver. Each end has a .45 radius allowance.
+      const [{positions:p}]=actor.contactSurfaces();
+      const joint=(i,side,width)=>{
+        const k=18*i,dy=p[k+4]-p[k+1];
+        const length=Math.hypot(p[k+3]-p[k],dy,p[k+5]-p[k+2]);
+        return p[k+1+side*3]*actor.contactScale+(1-2*side)*.45*width*actor.shoulderHeight*dy/length;
+      };
+      hip.push(joint(0,0,.27));
+      chest.push(joint(0,1,.27));
+      head.push(joint(2,1,.19));
+      flex.push(chest.at(-1)-hip.at(-1));
+    }
+    const span=ys=>Math.max(...ys)-Math.min(...ys);
+    assert.ok(span(chest)<.17*actor.shoulderHeight,'excess shoulder bounce');
+    assert.ok(span(head)<.28*actor.shoulderHeight,'excess head bounce');
+    assert.ok(span(flex)>.04*actor.shoulderHeight,'retain spine flexion');
+    assert.ok(span(hip)>.04*actor.shoulderHeight,'retain hind drive');
+  });
+}

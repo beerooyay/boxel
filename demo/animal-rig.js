@@ -125,6 +125,8 @@ layout(location=1) in vec3 aNor;
 layout(location=4) in vec4 aColour;
 layout(location=5) in vec3 aGroom;
 layout(location=6) in vec2 aUV;
+layout(location=7) in vec3 aGrowth;
+uniform float uGrowth;
 layout(location=2) in vec4 aWeights;
 layout(location=3) in uvec4 aJoints;
 layout(std140) uniform AnimalPalette { mat4 uBones[${MAX_JOINTS}]; };
@@ -140,7 +142,7 @@ flat out float vCoat;
 void main() {
   mat4 skin = uBones[aJoints.x] * aWeights.x + uBones[aJoints.y] * aWeights.y
             + uBones[aJoints.z] * aWeights.z + uBones[aJoints.w] * aWeights.w;
-  vWP = uAnimalOrigin + uAnimalBasis * (skin * vec4(aPos, 1.)).xyz * uAnimalScale;
+  vWP = uAnimalOrigin + uAnimalBasis * (skin * vec4(aPos + uGrowth*aGrowth, 1.)).xyz * uAnimalScale;
   vFur = aColour.rgb;
   vCoat = aColour.a;
   // Allow for the source rig's 100x armature transform. Bind-space
@@ -174,61 +176,55 @@ in vec3 vCoatPosition;
 in vec3 vHair;
 in vec2 vUV;
 flat in float vCoat;
-uniform float uClip, uAnimalWet, uAnimalScale;
+uniform float uClip, uAnimalWet, uAnimalScale, uCharge;
 uniform bool uAuthoredSkin, uSkinMapped;
 uniform vec3 uCoatBalance;
+uniform vec4 uCore;
+uniform bool uStudio;
 uniform sampler2D uSkinColour, uSkinNormal;
 out vec4 o;
 void main() {
   if (vWP.y < uClip) discard;
   vec3 N = normalize(vN), V = normalize(uCam-vWP);
-  if(vCoat>.935 && vCoat<.97){
-    vec3 local=vCoatPosition*.01;
-    vec2 uv=vec2(local.x+.73*local.z,local.y);
-    float cloth=1.-step(.947,vCoat), metal=1.-step(.002,abs(vCoat-.953));
-    // Staggered twill follows bind space. Fade yarn and finer fibres
-    // independently before they shimmer at gameplay distance.
-    float footprint=length(fwidth(uv));
-    float yarn=1.-smoothstep(.001,.005,footprint);
-    float fibre=1.-smoothstep(.0004,.0018,footprint);
-    float wear=vnoise(uv*68.);
-    vec2 threads=vec2(uv.x+uv.y*.65,uv.y-uv.x*.65);
-    float weave=sin(threads.x*1120.+.72*sin(threads.y*1470.));
-    float nap=vnoise(uv*490.)-.5;
-    vec3 base=vFur*(1.+(.11+.12*cloth)*(wear-.5)
-      +cloth*(yarn*(.105*weave+.28*nap)+fibre*.085*sin(threads.y*3100.)));
-    float wet=max(uAnimalWet,.85*(1.-smoothstep(-.03,.07,-vWaterLight.x)) * step(.01,uAnimalWet));
-    vec3 lit=pbr(base*(1.-.24*wet),mix(.49+.34*cloth-.14*metal,.28,wet),.53*metal,N,V,vWP);
-    float grazing=pow(1.-clamp(dot(N,V),0.,1.),3.);
-    lit+=sqrt(base)*ambient(N)*(.42+.92*grazing)*cloth*(1.-wet);
-    o=vec4(tonemap(fogged(lit,vWP)),0.);
-    return;
-  }
-  if(abs(vCoat-.93)<.001){
-    vec3 ray=reflect(-V,N);
-    float rim=pow(1.-abs(dot(N,V)),3.);
-    float crest=.052*sin(ray.x*13.+ray.z*16.)+.02*sin(37.*ray.z+6.*ray.x);
-    float horizon=smoothstep(crest-.025,crest+.04,ray.y);
-    vec3 glass=mix(vec3(.009,.016,.021),skyBase(ray)*vec3(.17,.32,.37),horizon);
-    glass+=vec3(.31,.23,.14)*exp(-12.*abs(ray.y-.085))*horizon;
-    glass+=vec3(.12,.32,.36)*rim+uSunCol*(.22*pow(max(0.,dot(ray,uSunDir)),32.)
-      +1.4*pow(max(0.,dot(ray,uSunDir)),420.));
-    o=vec4(tonemap(fogged(glass*(1.-.75*uNight),vWP)),0.);
-    return;
-  }
   if(uAuthoredSkin){
     vec3 albedo=texture(uSkinColour,vUV).rgb;
+    vec4 detail=vec4(0.);
     if(uSkinMapped){
+      detail=texture(uSkinNormal,vUV);
       vec3 dx=dFdx(vWP), dy=dFdy(vWP);
       vec2 sx=dFdx(vUV), sy=dFdy(vUV);
       vec3 tangent=cross(dy,N)*sx.x+cross(N,dx)*sy.x;
       vec3 bitangent=cross(dy,N)*sx.y+cross(N,dx)*sy.y;
       float span=max(dot(tangent,tangent),dot(bitangent,bitangent));
       if(span>1.e-14) {
-        vec3 map=texture(uSkinNormal,vUV).xyz*2.-1.;
+        vec3 map=detail.xyz*2.-1.;
+        if(uCore.w>0.) map.z=sqrt(max(.01,1.-dot(map.xy,map.xy)));
         float unit=inversesqrt(span);
         N=normalize(mat3(tangent*unit,bitangent*unit,N)*vec3(.74*map.xy,map.z));
       }
+    }
+    if(uCore.w>0.){
+      // Golem relief packs tangent XY, emissive mineral seams and polish.
+      float wet=uAnimalWet*(.58+.42*smoothstep(-.23,.01,vWaterLight.x));
+      vec3 stone=albedo*mix(1.14,.73,wet);
+      float rough=mix(1.-detail.a,.27,wet);
+      float edge=1.-clamp(dot(N,V),0.,1.);
+      float mask=detail.b;
+      stone*=mix(vec3(1.),.11+.89*uCore.rgb,smoothstep(.02,.48,mask)*min(1.,uCore.a));
+      vec3 veins=uCore.rgb*(mask*(uCore.a+uCharge*3.5)+uCharge*.085*edge*edge);
+      if(uStudio){
+        vec3 key=normalize(vec3(.72,.86,.47));
+        vec3 rim=normalize(vec3(-.74,.42,-.5));
+        vec3 lit=stone*(vec3(.33,.44,.56)+vec3(2.22,1.98,1.72)*max(0.,dot(N,key)));
+        lit+=vec3(.38,.61,.82)*pow(max(dot(N,rim),0.),3.);
+        lit+=vec3(.25)*pow(max(0.,dot(N,normalize(key+V))),mix(92.,12.,rough));
+        o=vec4(pow((lit+veins)/(.75+lit+veins),vec3(.4545)),1.);
+        return;
+      }
+      vec3 lit=pbr(stone,rough,0.,N,V,vWP);
+      lit+=sqrt(stone)*ambient(N)*(.38+.65*edge*edge);
+      o=vec4(tonemap(fogged(lit+veins,vWP)),0.);
+      return;
     }
     // The four scans already carry their anatomical markings. Keep highlights
     // neutral while balancing the darker coat against the daylight field plates.
@@ -254,6 +250,19 @@ void main() {
     float fibre=vFur.r*smoothstep(.016,.10,min(albedo.g,albedo.b)-albedo.r);
     float core=vFur.g*smoothstep(.12,.38,albedo.r-albedo.g)*smoothstep(.045,.15,albedo.g-albedo.b);
     rgb+=uNight*(fibre*vec3(.05,.19,.18)+core*vec3(.45,.19,.035));
+    if(uCharge>0.){
+      vec3 light=vec3(.03,2.05,7.)*vFur.r*smoothstep(.004,.063,min(albedo.g,albedo.b)-albedo.r)+vec3(5.8,3.4,.14)*core;
+      if(vFur.b>0.){
+        if(vCoat>.99){
+          // Basko's overlapping plates have pale edges and darker roots.
+          light+=vec3(3.3,.68,.045)*vFur.b*smoothstep(.4,.81,albedo.r);
+        }else{
+          float silver=smoothstep(.17,.5,albedo.g)*smoothstep(-.013,.025,albedo.b-albedo.r);
+          light+=vec3(.21,3.5,4.55)*vFur.b*silver;
+        }
+      }
+      rgb+=uCharge*light;
+    }
     rgb+=vec3(.14,.66,.48)*vWaterLight.y*smoothstep(0.,.055,vWaterLight.x)*uNight*uNight*.25;
     o=vec4(tonemap(fogged(rgb,vWP)),0.);
     return;
@@ -394,6 +403,8 @@ void main() {
   }
   if (abs(vCoat-.5)<.001) color += vFur*(.18+.85*uNight);
   if (abs(vCoat-.56)<.001) color += vFur*(.72+1.10*uNight);
+  if(abs(vCoat-.5)<.001 || abs(vCoat-.56)<.001)
+    color=mix(color,vec3(6.5,6.7,7.),uCharge);
   // Grazing green light from the excited water catches the wet flanks and
   // paws. Keep the fur pigment and let the refracted scene carry it to the eye.
   float immersed = smoothstep(0.,0.055,vWaterLight.x);
@@ -471,7 +482,7 @@ function uploadAnimal(gl, model, parts, read, contact) {
 }
 
 function uploadGeometry(gl, arrays, indices, surfaces) {
-  const attributes = [3,3,4,4,4,3,2];
+  const attributes = [3,3,4,4,4,3,2,3];
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   const buffers = [];
@@ -506,6 +517,23 @@ const coatBalance = {
   heavy: [.76,.66,.70], streamer: [1.075,1,.96]
 };
 
+export async function skinTexture(gl,blob,srgb,textureSize) {
+    const options={colorSpaceConversion:'none',premultiplyAlpha:'none'};
+    if(textureSize) Object.assign(options,{resizeWidth:textureSize,resizeHeight:textureSize,resizeQuality:'high'});
+    const bitmap=typeof createImageBitmap==='function'?await createImageBitmap(blob,options):null;
+    const tex=gl.createTexture();
+    if(bitmap){
+      gl.activeTexture(gl.TEXTURE0+21);
+      gl.bindTexture(gl.TEXTURE_2D,tex);
+      gl.texImage2D(gl.TEXTURE_2D,0,srgb?gl.SRGB8_ALPHA8:gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,bitmap);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      bitmap.close();
+    }
+    return tex;
+}
+
 async function uploadAuthored(gl, { model, read, parts, image, bones }, form, textureSize) {
   if(parts.length!==1 || parts[0].rigid>=0) throw Error('The authored Tarnid requires one skinned mesh');
   const {primitive}=parts[0], attributes=primitive.attributes, material=model.materials[primitive.material];
@@ -522,24 +550,30 @@ async function uploadAuthored(gl, { model, read, parts, image, bones }, form, te
       masks[i+Number(mineral)]=Math.round(Math.min(1,weight)*65535);
     }
   }
+  // The blue channel holds the remaining two charge regions. Bind-space
+  // envelopes never drift across the skin when the neck or spine flexes.
+  if(form==='streamer'||form==='heavy'){
+    const dorsal=form==='heavy';
+    const marked=bones.map(({index})=>(dorsal?/^(Pelvis|Spine|Chest|Neck|UpperNeck)$/:/^(Head|Tail[1-6])$/).test(model.nodes[index].name));
+    const ramp=x=>Math.min(1,Math.max(0,x));
+    for(let k=0;k<positions;k++){
+      const i=4*k,x=Math.abs(position[3*k]),y=position[3*k+1],z=position[3*k+2];
+      let w=0;
+      for(let j=i;j<i+4;j++)if(marked[joints[j]])w+=weights[j];
+      if(dorsal){
+        masks[i+3]=65535;
+        w*=ramp((y-.29+1.1*x*x)/.065)*ramp((.205-x)/.045)*ramp((.59-z)/.1);
+      }else if(z>0){
+        w*=ramp((y-.39)/.055)*ramp((.57-y)/.05);
+      }
+      masks[i+2]=Math.round(ramp(w)*65535);
+    }
+  }
   const arrays=[position,read(attributes.NORMAL),weights,joints,masks,null,read(attributes.TEXCOORD_0)];
   async function texture(slot, srgb) {
     if(!slot) return null;
     const info=model.textures[slot.index], source=info.extensions?.EXT_texture_webp?.source??info.source;
-    const options={colorSpaceConversion:'none'};
-    if(textureSize) Object.assign(options,{resizeWidth:textureSize,resizeHeight:textureSize,resizeQuality:'high'});
-    const bitmap=typeof createImageBitmap==='function'?await createImageBitmap(image(source),options):null;
-    const tex=gl.createTexture();
-    if(bitmap){
-      gl.activeTexture(gl.TEXTURE0+21);
-      gl.bindTexture(gl.TEXTURE_2D,tex);
-      gl.texImage2D(gl.TEXTURE_2D,0,srgb?gl.SRGB8_ALPHA8:gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,bitmap);
-      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      bitmap.close();
-    }
-    return tex;
+    return skinTexture(gl,image(source),srgb,textureSize);
   }
   const colour=await texture(material.pbrMetallicRoughness.baseColorTexture,true);
   try {
@@ -609,11 +643,28 @@ export async function loadAnimal(gl, shader, url, keep, contact = false, dna = n
 }
 
 
-export function proceduralSkin(gl,shader,arrays,indices,matrices){
+// Motion frames are joint-local. The authored golem lives in a shared bind space.
+export function golemSkin(gl,shader,{arrays,indices,bind},normal,colour){
   const geometry=uploadGeometry(gl,arrays,indices,[]);
-  return {draw:paletteDraw(gl,shader,geometry,matrices,matrices.length/16),dispose:geometry.dispose};
+  const matrices=new Float32Array(bind.length*16);
+  const joints=bind.map((_,i)=>matrices.subarray(i*16,i*16+16));
+  const draw=paletteDraw(gl,shader,geometry,matrices,bind.length,'golem');
+  Object.assign(geometry,{normal,colour,core:new Float32Array(4),growth:0});
+  return {
+    geometry,
+    draw(frames,...args){
+      for(let i=0;i<bind.length;i++)multiply(joints[i],frames[i],bind[i]);
+      draw(...args);
+    },
+    dispose(){
+      gl.deleteTexture(geometry.normal);
+      gl.deleteTexture(geometry.colour);
+      geometry.dispose();
+    }
+  };
 }
 
+const unlit=new Float32Array(4);
 function paletteDraw(gl,shader,geometry,matrices,jointCount,authoredForm){
   const {vao,count,indexType}=geometry;
   const fibres=fibreTexture(gl);
@@ -640,8 +691,10 @@ function paletteDraw(gl,shader,geometry,matrices,jointCount,authoredForm){
     gl.uniform1i(target.u('uSkinMapped'),Number(!!geometry.normal));
     // Give each sampler type its own unit even for untextured wildlife.
     gl.uniform1i(target.u('uSkinColour'),21); gl.uniform1i(target.u('uSkinNormal'),22);
+    gl.uniform1f(target.u('uGrowth'),geometry.growth||0);
+    gl.uniform4fv(target.u('uCore'),geometry.core||unlit);
     if(authoredForm){
-      gl.uniform3fv(target.u('uCoatBalance'),coatBalance[authoredForm]);
+      gl.uniform3fv(target.u('uCoatBalance'),coatBalance[authoredForm]||UNIT);
       gl.activeTexture(gl.TEXTURE0+21);gl.bindTexture(gl.TEXTURE_2D,geometry.colour);
       gl.activeTexture(gl.TEXTURE0+22);gl.bindTexture(gl.TEXTURE_2D,geometry.normal);
     }
