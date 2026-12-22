@@ -47,6 +47,7 @@ async function main() {
           p95:Math.round(intervals[Math.floor(.95*intervals.length)]*10)/10,
           submissions:frames.length,
           grass:s.instances.grassDrawn, population:s.instances.grass,
+          sceneResolution:__game.sceneResolution ?? [gl.drawingBufferWidth,gl.drawingBufferHeight],
           resolution:[gl.drawingBufferWidth,gl.drawingBufferHeight],
           swimming:s.player.swimming, glError:gl.getError()
         };

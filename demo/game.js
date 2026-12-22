@@ -88,11 +88,13 @@ const session = phone ? mobileSession(window) : null;
 const recovering = session?.recovery;
 const lightMode = qs.has('light') || Boolean(recovering);
 const lowMemoryPhone = phone && lightMode;
+const mobileReconstruction = phone && !lightMode;
+const lensEffects = !TEST && !GRASS_LAB && !lightMode;
 session?.arm();
 const bootStatus = message => { document.getElementById('status').textContent = message; };
 bootStatus('Starting the graphics engine…');
 const surfacesReady = Promise.all(['boulder-surface.jpg', 'bark-color.jpg', 'bark-normal.jpg',
-  lightMode || touch ? 'forest-floor-small.webp' : 'forest-floor.webp'].map(loadSurface));
+  lightMode ? 'forest-floor-small.webp' : 'forest-floor.webp'].map(loadSurface));
 const leafSpraysReady = loadLeafSprays(touch, lightMode);
 if (touch) document.body.classList.add('touch');
 
@@ -4356,8 +4358,8 @@ void main(){
   c += (texture(tMap, vUv + uTexel * vec2(1., 0.)).rgb + texture(tMap, vUv + uTexel * vec2(-1., 0.)).rgb + texture(tMap, vUv + uTexel * vec2(0., 1.)).rgb + texture(tMap, vUv + uTexel * vec2(0., -1.)).rgb) * 2.;
   c += texture(tMap, vUv + uTexel * vec2(1., 1.)).rgb + texture(tMap, vUv + uTexel * vec2(-1., 1.)).rgb + texture(tMap, vUv + uTexel * vec2(1., -1.)).rgb + texture(tMap, vUv + uTexel * vec2(-1., -1.)).rgb;
   o = vec4(c / 16. * 0.35, 1.); }`);
-const P_TEMPORAL = program(FSQ, temporalFragment), P_MIST = program(FSQ, mistFragment);
-const P_FINAL = program(FSQ, viewRay + historyColor + `uniform sampler2D tScene, tBloom, tMist; uniform float uBloom; in vec2 vUv; out vec4 o;
+const P_TEMPORAL = program(FSQ, (phone && !lightMode ? '#define CRISP_NEAR\n' : '') + temporalFragment), P_MIST = program(FSQ, mistFragment);
+const P_FINAL = program(FSQ, viewRay + historyColor + `uniform sampler2D tScene, tBloom, tMist; uniform float uBloom; uniform bool uLens, uFocus; uniform vec2 uTurnBlur; in vec2 vUv; out vec4 o;
 vec3 acesF(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0., 1.); }
 // Opposite horizon samples cancel the slope of a flat surface. Reject
 // distant silhouettes in pairs to avoid dark outlines against sky or water.
@@ -4399,8 +4401,45 @@ vec4 valleyMist(){
   }
   return mix(vec4(0., 0., 0., 1.), fog / max(0.00001, sum), smoothstep(0.015, 0.17, sum));
 }
+// Small, depth-aware Gaussian gather. Foreground silhouettes must never
+// bleed into the mountain behind them. Keep the distant sky itself intact.
+vec3 lensSample(vec3 center,float z){
+  vec2 pixel=1./vec2(textureSize(tScene,0));
+  float farFocus=uFocus ? smoothstep(55.,190.,z)*step(z,2000.) : 0.;
+  vec3 result=center;
+  if(farFocus>.001){
+    vec3 sum=center*4.; float weight=4.;
+    float radius=mix(1.1,2.7,farFocus);
+    for(int i=0;i<4;i++){
+      vec2 dir=i<2?vec2(i==0?1.:-1.,0.):vec2(0.,i==2?1.:-1.);
+      vec2 uv=vUv+dir*pixel*radius;
+      float depth=viewDepth(texture(tDepth,uv).r);
+      float w=smoothstep(z*.40,z*.8,depth)*step(depth,2000.);
+      sum+=texture(tScene,uv).rgb*w; weight+=w;
+    }
+    result=mix(result,sum/weight,farFocus*.74);
+  }
+  // During a brisk rotation, smear only peripheral scenery. The center and
+  // the character remain readable, and no history is needed for the effect.
+  float edge=smoothstep(.27,.49,max(abs(vUv.x-.5),abs(vUv.y-.5)));
+  float strength=edge*smoothstep(5.,13.,z)*min(1.,length(uTurnBlur));
+  if(strength>.015){
+    vec2 delta=uTurnBlur*pixel*2.8*edge;
+    vec3 sum=result*2.; float weight=2.;
+    for(int i=0;i<2;i++){
+      vec2 uv=vUv+delta*(i==0?1.:-1.);
+      float other=viewDepth(texture(tDepth,uv).r);
+      float w=1.-smoothstep(.08,.32,abs(other-z)/max(z,1.));
+      sum+=texture(tScene,uv).rgb*w; weight+=w;
+    }
+    result=mix(result,sum/weight,strength*.62);
+  }
+  return result;
+}
 void main(){
-  vec3 c = unpackLight(texture(tScene, vUv).rgb), b = texture(tBloom, vUv).rgb;
+  vec3 scene=texture(tScene,vUv).rgb;
+  if(uLens) scene=lensSample(scene,viewDepth(texture(tDepth,vUv).r));
+  vec3 c = unpackLight(scene), b = texture(tBloom, vUv).rgb;
   c *= mix(0.48,1.,uHDR)*(contactShade()-1.)+1.;
   vec4 fog = valleyMist();
   if (uHDR > 0.5) c = pow(acesF((c + b * uBloom) * fog.a + fog.rgb), vec3(1. / 2.2));
@@ -4424,15 +4463,30 @@ void main(){
   o = vec4(c, 1.); }`);
 
 // Fitted on matched full- and three-quarter-resolution shore and waterfall renders.
-const P_RECONSTRUCT = !TEST && program(FSQ, `in vec2 vUv; uniform sampler2D tMap; out vec4 o;
+const P_RECONSTRUCT = !TEST && program(FSQ, `in vec2 vUv; uniform sampler2D tMap;
+uniform highp sampler2D tDepth; uniform vec2 uDepthRange;
+uniform bool uMobileDetail; out vec4 o;
 void main() {
   vec2 texel = 1. / vec2(textureSize(tMap, 0));
   vec3 center = texture(tMap, vUv).rgb;
-  vec3 neighbors = .25 * (texture(tMap, vUv + vec2(texel.x, 0.)).rgb
-                         + texture(tMap, vUv - vec2(texel.x, 0.)).rgb
-                         + texture(tMap, vUv + vec2(0., texel.y)).rgb
-                         + texture(tMap, vUv - vec2(0., texel.y)).rgb);
-  o = vec4(center + clamp(.5 * (center - neighbors), vec3(-.06), vec3(.06)), 1.);
+  vec3 north=texture(tMap,vUv+vec2(0.,texel.y)).rgb;
+  vec3 south=texture(tMap,vUv-vec2(0.,texel.y)).rgb;
+  vec3 east=texture(tMap,vUv+vec2(texel.x,0.)).rgb;
+  vec3 west=texture(tMap,vUv-vec2(texel.x,0.)).rgb;
+  vec3 neighbors=.25*(north+south+east+west);
+  float gain=.5;
+  if(uMobileDetail){
+    float raw=texture(tDepth,vUv).r;
+    float z=uDepthRange.x/(1.-raw*(1.-uDepthRange.x/uDepthRange.y));
+    float focus=1.-smoothstep(18.,65.,z);
+    vec3 lo=min(center,min(min(north,south),min(east,west)));
+    vec3 hi=max(center,max(max(north,south),max(east,west)));
+    float span=max(max(hi.r-lo.r,hi.g-lo.g),hi.b-lo.b);
+    // Contrast-adaptive sharpening limits overshoot on bright crystal tips
+    // and dark silhouettes. Distance blur stays soft after reconstruction.
+    gain=focus*mix(.84,.30,smoothstep(.16,.58,span));
+  }
+  o = vec4(clamp(center + clamp(gain*(center-neighbors),vec3(-.055),vec3(.055)),0.,1.),1.);
 }`);
 
 function colorTex(w, h, format = CFMT, type = CTYPE) {
@@ -4451,7 +4505,7 @@ function fboFor(t, depth) {
 }
 const post = { w: 0, h: 0, ms: null, previous: null, write: 0 };
 function ensurePost(w, h) {
-  if (post.w === w && post.h === h && post.samples === sceneSamples && post.reconstruct === reconstruct) return;
+  if (post.w === w && post.h === h && post.samples === sceneSamples && post.reconstruct === (reconstruct || mobileReconstruction)) return;
   if (post.res) {
     for (const f of [post.ms, post.resF, post.display?.f, ...post.mips.map((m) => m.f), post.mist.f, post.under?.f, ...post.history.map(m => m.f)]) if (f) gl.deleteFramebuffer(f);
     for (const t of [post.res, post.display?.t, ...post.mips.map((m) => m.t), post.depth, post.mist.t, post.under?.t, ...post.history.map(m => m.t)]) if (t) gl.deleteTexture(t);
@@ -4459,8 +4513,8 @@ function ensurePost(w, h) {
   }
   post.w = w; post.h = h; post.samples = sceneSamples; post.ms = post.msC = post.msD = null;
   post.res = colorTex(w, h);
-  post.reconstruct = reconstruct; post.display = null;
-  if (reconstruct) {
+  post.reconstruct = reconstruct || mobileReconstruction; post.display = null;
+  if (post.reconstruct) {
     const t = colorTex(w, h, gl.RGBA8, gl.UNSIGNED_BYTE);
     post.display = { t, f: fboFor(t) };
   }
@@ -4557,7 +4611,7 @@ function postProcess(VP, eye, b, w, h, t, tanX, tanY, jitter) {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   post.write = 1 - post.write;
-  if (reconstruct) pass(P_FINAL, post.display.f, w, h, null);
+  if (post.reconstruct) pass(P_FINAL, post.display.f, w, h, null);
   else {
     pass(P_FINAL, null, canvas.width, canvas.height, null);
     outputViewport(w, h);
@@ -4569,9 +4623,27 @@ function postProcess(VP, eye, b, w, h, t, tanX, tanY, jitter) {
   gl.uniform3f(P_FINAL.u('uRayUp'), b.u[0]*tanY, b.u[1]*tanY, b.u[2]*tanY);
   gl.uniform1f(P_FINAL.u('uNight'),night); gl.uniform1f(P_FINAL.u('uStorm'),storm);
   gl.uniform1f(P_FINAL.u('uBloom'), 0.15); gl.uniform1f(P_FINAL.u('uHDR'), HDR ? 1 : 0);
+  gl.uniform1i(P_FINAL.u('uLens'),lensEffects && (depthFocus || turnBlur));
+  gl.uniform1i(P_FINAL.u('uFocus'),depthFocus);
+  const previous = post.previous;
+  let turnX=0,turnY=0;
+  if (lensEffects && turnBlur && previous && t>previous.time && t-previous.time<=.12 &&
+      Math.hypot(eye[0]-previous.eye[0],eye[1]-previous.eye[1],eye[2]-previous.eye[2])<1.5) {
+    const delta = b.f.map((value,i)=>value-previous.forward[i]);
+    const turn = Math.hypot(...delta)/(t-previous.time);
+    const amount = sm(1.1,4.5,turn);
+    const x = delta.reduce((sum,value,i)=>sum+value*b.r[i],0);
+    const y = delta.reduce((sum,value,i)=>sum+value*b.u[i],0);
+    const length=Math.hypot(x,y);
+    if (length>.0001) { turnX=x*amount/length; turnY=y*amount/length; }
+  }
+  gl.uniform2f(P_FINAL.u('uTurnBlur'),turnX,turnY);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
-  if (reconstruct) {
+  if (post.reconstruct) {
     pass(P_RECONSTRUCT, null, canvas.width, canvas.height, post.display.t);
+    gl.uniform1i(P_RECONSTRUCT.u('tDepth'),15);
+    gl.uniform2fv(P_RECONSTRUCT.u('uDepthRange'),depthRange);
+    gl.uniform1i(P_RECONSTRUCT.u('uMobileDetail'),mobileReconstruction);
     outputViewport(w, h);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
@@ -4783,6 +4855,9 @@ function readPreference(key) {
 function savePreference(key, value) {
   try { localStorage.setItem('tarn.' + key, value); } catch { /* Play for this session. */ }
 }
+let depthFocus = readPreference('depthFocus') !== 'off';
+const savedTurnBlur = readPreference('turnBlur');
+let turnBlur = savedTurnBlur === null ? !matchMedia('(prefers-reduced-motion: reduce)').matches : savedTurnBlur === 'on';
 let fox, thirdPerson = readPreference('camera') !== 'first', selection = 0;
 const slide=tarnidSlide();
 const intakeSample={};
@@ -5171,7 +5246,7 @@ async function chooseAnimal(species, seed=individualSeed(species,readPreference)
   if (fox?.species === species && fox.seed === seed) return;
   status.textContent = 'Loading ' + species.label + '…';
   try {
-    const next = await loadPlayerAnimal(gl, ANIMAL, species, seed, phone ? (lightMode ? 512 : 1024) : 0);
+    const next = await loadPlayerAnimal(gl, ANIMAL, species, seed, phone ? (lightMode ? 512 : species.human ? 1536 : 1024) : 0);
     if (version !== selection) { next.dispose(); return; }
     const previous = fox;
     fox = next;
@@ -6069,10 +6144,16 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
     : lightMode ? 450_000 : Math.max(pixels,5_300_000);
   const pixelCap = TEST ? 2 : Math.sqrt(budget / pixels);
   const dpr = Math.min(devicePixelRatio || 1, touch ? 1.5 : 2, pixelCap) * renderScale;
-  const outputWidth = Math.max(1, Math.floor(canvas.clientWidth * dpr));
-  const outputHeight = Math.max(1, Math.floor(canvas.clientHeight * dpr));
-  const w = reconstruct ? Math.max(1, Math.floor(outputWidth * .75)) : outputWidth;
-  const h = reconstruct ? Math.max(1, Math.floor(outputHeight * .75)) : outputHeight;
+  // Keep the expensive 3D passes inside the established scene budget.
+  // The inexpensive final reconstruction runs on a sharper, stable canvas.
+  const sceneWidth = Math.max(1,Math.floor(canvas.clientWidth*dpr));
+  const sceneHeight = Math.max(1,Math.floor(canvas.clientHeight*dpr));
+  const displayDpr = mobileReconstruction ?
+    Math.min(devicePixelRatio || 1,2,Math.sqrt(760_000/pixels)) : dpr;
+  const outputWidth = Math.max(1,Math.floor(canvas.clientWidth*displayDpr));
+  const outputHeight = Math.max(1,Math.floor(canvas.clientHeight*displayDpr));
+  const w = reconstruct ? Math.max(1, Math.floor(sceneWidth*.75)) : sceneWidth;
+  const h = reconstruct ? Math.max(1, Math.floor(sceneHeight*.75)) : sceneHeight;
   const output = capture?.outputSize;
   const outWidth = output?.width ?? outputWidth, outHeight = output?.height ?? outputHeight;
   if (canvas.width !== outWidth) canvas.width = outWidth;
@@ -6630,6 +6711,20 @@ function bindInput() {
   document.getElementById('bRain').onclick = () => started && toggleRain();
   document.getElementById('bStorm').onclick = () => started && toggleStorm();
   document.getElementById('bMode').onclick = () => started && cycleMode();
+  const focusSelect = document.getElementById('depthFocus');
+  focusSelect.disabled = !lensEffects;
+  focusSelect.value = lensEffects && depthFocus ? 'on' : 'off';
+  focusSelect.onchange = () => {
+    depthFocus = focusSelect.value === 'on';
+    savePreference('depthFocus',focusSelect.value);
+  };
+  const blurSelect = document.getElementById('turnBlur');
+  blurSelect.disabled = !lensEffects;
+  blurSelect.value = lensEffects && turnBlur ? 'on' : 'off';
+  blurSelect.onchange = () => {
+    turnBlur = blurSelect.value === 'on';
+    savePreference('turnBlur',blurSelect.value);
+  };
   const frameSelect = document.getElementById('frameLimit');
   frameSelect.value = String(frameLimit);
   frameSelect.onchange = () => {
@@ -6847,7 +6942,7 @@ function scripted(m, frames = 900, view = 'shore') {
       foxPose.impact = 0; foxPose.landingTime = 1;
       foxPose.height = chase.height = player.swimming ? player.y : terrain;
       chase.arm = 3.55; chase.bankTilt = 0; swimmerWake.reset(); spray.reset(); pawContacts.reset(); pivots.reset(); post.previous = null;
-    }, soak: (amount) => { terrainState.moisture.rain(amount); sheet = terrainState.moisture.sheet; }, strike: (x, z) => { strike(rng(7), [x, z]); flash = 1; boltLight = 1; }, hdr: HDR, get samples() { return sceneSamples; }, scripted, setMode, H, ready: true, engine: engine.kind, state: () => ({ player: { ...player }, pose: { ...foxPose }, camera: playerCamera(0), thirdPerson: Boolean(fox && thirdPerson), animal: fox?.species.id, gait: fox?.gait, clip: fox?.clip, started, pawTracks: pawTracks && {...pawTracks.state(),ripples:pawRipples,lastRipple:lastPawRipple}, wildlife: wildlife?.state() ?? [],
+    }, soak: (amount) => { terrainState.moisture.rain(amount); sheet = terrainState.moisture.sheet; }, strike: (x, z) => { strike(rng(7), [x, z]); flash = 1; boltLight = 1; }, hdr: HDR, get samples() { return sceneSamples; }, get sceneResolution() { return [post.w,post.h]; }, scripted, setMode, H, ready: true, engine: engine.kind, state: () => ({ player: { ...player }, pose: { ...foxPose }, camera: playerCamera(0), thirdPerson: Boolean(fox && thirdPerson), animal: fox?.species.id, gait: fox?.gait, clip: fox?.clip, started, pawTracks: pawTracks && {...pawTracks.state(),ripples:pawRipples,lastRipple:lastPawRipple}, wildlife: wildlife?.state() ?? [],
     slide: {...slide.ride},
     bend: {wisps:air.wisps.length,gusts:fields.gusts.length,school:rules[loadout.form].element,fields:fields.active.map(f=>f.id),free:bend.state.free,scale:bend.state.scale,reach:bend.state.reach,flights:flights.length,slots:loadout.slots.slice(),power:bend.state.power,generated:bend.state.generated,count:fluid?.parcels.length??0,pressure:fluid?.fields.map(f=>f.awake),source:bend.state.source, target:bend.state.target, pose:bend.state.pose, dry:bend.state.dry},
     ...(GRASS_LAB && { grassLab: { occupied: contactOn ? contactGrid.occupied : 0, contactMs: bladeContact.stats.cpuMs, activeRoots: bladeContact.stats.roots, uploadBytes: bladeContact.stats.uploadBytes, coupled, markContacts, stillGrass, contactOn, view: labView } }),

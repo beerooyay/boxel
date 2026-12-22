@@ -68,6 +68,12 @@ void main(){
   vec3 history = fromYCoCg(reach > 1. ? centre + off / reach : old);
   float delta = max(abs(history.r-current.r), max(abs(history.g-current.g), abs(history.b-current.b)));
   float weight = mix(0.90, 0.40, smoothstep(0.10, 1.6, motion)) * (1. - 0.50 * smoothstep(0.14, 0.34, delta));
+#ifdef CRISP_NEAR
+  // Close grass and articulated characters move independently of camera
+  // reprojection. Retain more of the current detail while suppressing shimmer.
+  float nearFocus=1.-smoothstep(10.,38.,z);
+  weight*=1.-nearFocus*mix(.18,.47,smoothstep(.10,1.6,motion));
+#endif
   // A capillary ring travels several of its own widths between frames. Its old
   // colour belongs to open water by then. Use the water depth already drawn
   // against the valley atlas, keeping full history on the bank and far shore.
