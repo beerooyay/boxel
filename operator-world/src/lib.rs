@@ -4,9 +4,11 @@
 //! continuous physical equation or the rendered image.
 
 mod layout;
+#[cfg(all(feature = "metal-preview", target_os = "macos"))]
+pub mod metal;
 mod operator;
 mod volume;
 
 pub use layout::{Capsule, Layout, Raster, Vec3};
 pub use operator::{AEROSOL, Bank, CHANNELS, Crisp, DENOMINATOR, HEAT, LIGHT, MOISTURE, Operator, ROW};
-pub use volume::{BRICK_CELLS, BRICK_SIDE, BRICK_VALUES, BrickKey, Dense, Sparse, StepStats};
+pub use volume::{BRICK_CELLS, BRICK_SIDE, BRICK_VALUES, BrickKey, Dense, RenderAtlas, Sparse, StepStats};

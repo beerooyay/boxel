@@ -1,0 +1,4 @@
+Sparse-only renderer: peak allocated Metal buffer lengths=23330832 bytes; peak adaptive CPU state payload=212992 bytes (excludes CPU metadata)
+exact full volume 1280x720, 180 frames, median 5.830 ms, p95 6.494 ms (CPU simulation/staging, GPU rendering and readback, excludes encoding)
+adaptive reconstructed volume 1280x720, 180 frames, median 3.276 ms, p95 3.823 ms (CPU simulation/staging, GPU rendering and readback, excludes encoding)
+Uncompressed frame comparison: RGB peak=32, aggregate RGB RMSE=1.496267, PSNR=44.631 dB, peak state bound=512

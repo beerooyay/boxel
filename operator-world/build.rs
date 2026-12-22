@@ -12,6 +12,9 @@ fn run(cmd: &mut Command) -> std::process::Output {
     result
 }
 fn main() {
+    if env::var_os("CARGO_FEATURE_METAL_PREVIEW").is_some() {
+        build_metal();
+    }
     let module = Path::new("praetor/boxel_operator/src/transport.lang");
     println!("cargo:rerun-if-changed={}", module.display());
     for var in ["OURC", "PRAETOR_RUNTIME", "CC", "AR"] {
@@ -49,4 +52,22 @@ fn main() {
     run(Command::new(ar).arg("crs").arg(&archive).arg(&object).arg(&runtime_object));
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=boxel_operator");
+}
+
+fn build_metal() {
+    println!("cargo:rerun-if-changed=metal/bridge.m");
+    println!("cargo:rerun-if-changed=metal/scene.metal");
+    assert_eq!(env::var("CARGO_CFG_TARGET_OS").unwrap(), "macos", "Metal preview needs macOS");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let object = out.join("metal_bridge.o");
+    let archive = out.join("libboxel_metal_preview.a");
+    let cc = env::var("CC").unwrap_or_else(|_| "clang".into());
+    run(Command::new(cc).args(["-O3", "-fobjc-arc", "-c", "metal/bridge.m", "-o"]).arg(&object));
+    let ar = env::var("AR").unwrap_or_else(|_| "ar".into());
+    run(Command::new(ar).arg("crs").arg(&archive).arg(&object));
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=boxel_metal_preview");
+    for framework in ["Foundation", "Metal"] {
+        println!("cargo:rustc-link-lib=framework={framework}");
+    }
 }

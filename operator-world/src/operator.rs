@@ -155,6 +155,9 @@ impl Bank {
     pub fn len(&self) -> usize {
         self.weights.len() / (ROW * CHANNELS)
     }
+    pub fn coefficients(&self) -> &[u16] {
+        &self.weights
+    }
     pub fn is_empty(&self) -> bool {
         self.weights.is_empty()
     }

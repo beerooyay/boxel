@@ -288,3 +288,45 @@ fn projected_live_weight_updates_and_storage_switches_preserve_the_certificate()
         assert!(adaptive.bound() <= 128);
     }
 }
+
+#[test]
+fn render_atlas_matches_sparse_samples_in_negative_and_cropped_regions() {
+    let layout = layout();
+    let bank = bank([0.25, 0.9, -0.3]);
+    for packed in [true, false] {
+        let mut world = Sparse::new(512);
+        world.set_packing(packed);
+        for _ in 0..6 {
+            world.deposit_many([
+                ([-9, -2, -1], LIGHT, 50000),
+                ([0, 7, -8], HEAT, 34000),
+                ([8, 8, 8], MOISTURE, 60000),
+                ([512, 512, 512], LIGHT, 60000),
+            ]);
+            world.step(&layout, &bank).unwrap();
+        }
+        let mut atlas = RenderAtlas::default();
+        let origin = [-16, -16, -16];
+        let side = 32;
+        world.render_atlas(origin, side, &mut atlas);
+        assert_eq!(atlas.pages.len(), 64);
+        assert!(atlas.values.len() / BRICK_VALUES <= world.resident());
+        for z in 0..side {
+            for y in 0..side {
+                for x in 0..side {
+                    let page = atlas.pages[((z / 8) * 4 + y / 8) * 4 + x / 8];
+                    let local = ((z % 8 * 8 + y % 8) * 8 + x % 8) * 4;
+                    let p = [origin[0] + x as i64, origin[1] + y as i64, origin[2] + z as i64];
+                    for c in 0..4 {
+                        let got =
+                            if page == u32::MAX { 0 } else { atlas.values[page as usize * BRICK_VALUES + local + c] };
+                        assert_eq!(got, world.sample(p, c));
+                    }
+                }
+            }
+        }
+        world.render_atlas([1024; 3], 16, &mut atlas);
+        assert_eq!(atlas.pages, [u32::MAX; 8]);
+        assert!(atlas.values.is_empty());
+    }
+}

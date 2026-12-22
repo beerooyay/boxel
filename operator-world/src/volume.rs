@@ -173,6 +173,19 @@ impl CachedMaterial {
         }
     }
 }
+/// A finite, brick-aligned render window over the sparse world. Only resident
+/// bricks are decoded into the atlas; absent pages contain `u32::MAX`.
+#[derive(Default)]
+pub struct RenderAtlas {
+    pub pages: Vec<u32>,
+    pub values: Vec<u16>,
+}
+impl RenderAtlas {
+    pub fn bytes(&self) -> usize {
+        self.pages.len() * 4 + self.values.len() * 2
+    }
+}
+
 pub struct Sparse {
     bricks: BTreeMap<BrickKey, Brick>,
     tolerance: u16,
@@ -227,6 +240,30 @@ impl Sparse {
         let key = BrickKey::containing(p);
         let [x, y, z] = p.map(|v| v.rem_euclid(8) as usize);
         self.bricks.get(&key).map_or(0, |b| b.read(voxel(x, y, z) + channel))
+    }
+    /// Stage the active bricks intersecting a finite render region. Reuses host
+    /// allocation across frames. External state outside this window is intact.
+    pub fn render_atlas(&self, origin: [i64; 3], side: usize, atlas: &mut RenderAtlas) {
+        assert!(side > 0 && side % 8 == 0 && origin.iter().all(|v| v % 8 == 0));
+        let n = side / 8;
+        let count = n.checked_pow(3).expect("render region too large");
+        assert!(count < u32::MAX as usize);
+        atlas.pages.resize(count, u32::MAX);
+        atlas.pages.fill(u32::MAX);
+        atlas.values.clear();
+        let base = BrickKey::containing(origin).0;
+        for (&key, b) in &self.bricks {
+            let q = std::array::from_fn::<_, 3, _>(|i| i128::from(key.0[i]) - i128::from(base[i]));
+            if q.iter().any(|&v| v < 0 || v >= n as i128) {
+                continue;
+            }
+            let [x, y, z] = q.map(|v| v as usize);
+            let slot = atlas.values.len() / BRICK_VALUES;
+            atlas.pages[(z * n + y) * n + x] = slot as u32;
+            let start = atlas.values.len();
+            atlas.values.resize(start + BRICK_VALUES, 0);
+            b.copy(0, &mut atlas.values[start..]);
+        }
     }
     /// Saturating deposits are nonexpansive, so they do not invalidate the bound.
     pub fn deposit(&mut self, p: [i64; 3], channel: usize, amount: u16) {
@@ -401,6 +438,14 @@ impl Dense {
         assert!(side > 0);
         let size = (side + 2).checked_pow(3).and_then(|v| v.checked_mul(4)).expect("dense volume too large");
         Self { origin, side, now: vec![0; size], next: vec![0; size], material: vec![0; side.pow(3)], max_material: 0 }
+    }
+    /// Interleaved u16 samples with one zero-padded cell around every face.
+    pub fn padded_samples(&self) -> &[u16] {
+        &self.now
+    }
+    /// Immutable material IDs in interior z/y/x order.
+    pub fn material_ids(&self) -> &[u8] {
+        &self.material
     }
     pub fn payload_bytes(&self) -> usize {
         self.now.len() * 2

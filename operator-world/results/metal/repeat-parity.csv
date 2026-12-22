@@ -1,0 +1,10 @@
+side,width,height,workload,quality,gpu_state_error,exact_state_error,adaptive_state_error,adaptive_bound,peak_bound,exact_pixel_max,exact_pixel_rmse,adaptive_pixel_max,adaptive_pixel_rmse,gpu_pixel_max,gpu_pixel_rmse
+64,960,540,local,full,0,0,60,511,512,0,0.000000,21,1.017978,0,0.000000
+128,960,540,local,full,0,0,60,511,512,0,0.000000,21,1.017976,0,0.000000
+128,1280,720,local,full,0,0,60,511,512,0,0.000000,14,1.017980,0,0.000000
+128,1280,720,busy,full,0,0,71,511,512,0,0.000000,20,3.089668,0,0.000000
+256,1280,720,local,full,0,0,60,511,512,0,0.000000,14,1.017977,0,0.000000
+128,1280,720,local,half_volume,0,0,60,511,512,0,0.000000,13,1.017611,0,0.000000
+128,1280,720,busy,half_volume,0,0,71,511,512,0,0.000000,20,3.089033,0,0.000000
+256,1280,720,local,half_volume,0,0,60,511,512,0,0.000000,13,1.017612,0,0.000000
+384,1280,720,local,full,0,0,60,511,512,0,0.000000,14,1.017978,0,0.000000

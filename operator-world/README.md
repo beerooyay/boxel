@@ -105,3 +105,11 @@ The native example renders the actual simulation field at 800×460 using continu
 4. Use a learned spatial controller to propose admissible weights and render reconstruction parameters through the existing projection boundary. Measure the controller separately. Any controller driven by approximated state will need a bound on how its weight decisions change with state uncertainty. Rendering and image-quality errors need their own certificate or measured tests.
 
 The experiment is a deterministic adaptive operator runtime. Training a 3D generative transformer, a complete radiative/fluid solver, and end-to-end game rendering are subsequent research stages.
+
+## Native Metal rendering follow-up
+
+The operator world now has a measured GPU volume and surface renderer, with
+an exact resident GPU-dense transport control, camera-local sparse atlas,
+animated light and steam, and a half-resolution volume reconstruction pass.
+See the [animated comparison and frame timings](results/metal/index.html) and
+[technical benchmark report](results/metal/README.md).
