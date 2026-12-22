@@ -1,0 +1,8 @@
+import boxel_operator.transport;
+
+fn main() -> i32 {
+    let value = transport.shave_value(u16(43981), u16(65280));
+    if value != u16(43776) { return 1; }
+    if transport.shave_value(u16(43981), u16(65535)) != u16(43981) { return 2; }
+    return 0;
+}

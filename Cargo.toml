@@ -13,7 +13,7 @@ categories = ["game-development", "simulation", "no-std"]
 parallel = []
 
 [workspace]
-members = ["ffi", "bench"]
+members = ["ffi", "bench", "operator-world"]
 
 [profile.release]
 opt-level = 3

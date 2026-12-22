@@ -1,0 +1,56 @@
+// Each destination voxel selects one nonnegative Q8 operator from the bank.
+// The caller checks the row sums and supplies one halo around the 8^3 brick.
+pub fn boxel_transport_brick(input: *u16, material: *u8, weights: *u16, bank_len: u64, output: *u16) {
+    let src = slice(input, 4000);
+    let ids = slice(material, 512);
+    let ops = slice(weights, bank_len * 56);
+    let dst = slice(output, 2048);
+    let z: u64 = 0;
+    while z < 8 {
+        let y: u64 = 0;
+        while y < 8 {
+            let x: u64 = 0;
+            while x < 8 {
+                let v = (z * 8 + y) * 8 + x;
+                let p = (((z + 1) * 10 + y + 1) * 10 + x + 1) * 4;
+                let o = u64(ids[v]) * 56;
+                let light = u32(src[p+2]);
+                let moisture = u32(src[p+1]);
+                let heat = u32(src[p]);
+                let absorbed = light;
+                if moisture < light { absorbed = moisture; }
+                let transmitted = light - absorbed;
+                let evaporating = moisture;
+                if heat < moisture { evaporating = heat; }
+                let remaining = moisture - evaporating;
+                let c: u64 = 0;
+                while c < 4 {
+                    let w = o + c * 14;
+                    let total = u32(ops[w]) * u32(src[p]) + u32(ops[w+1]) * u32(src[p+1]) +
+                                u32(ops[w+2]) * u32(src[p+2]) + u32(ops[w+3]) * u32(src[p+3]) +
+                                u32(ops[w+4]) * u32(src[p+c-4]) + u32(ops[w+5]) * u32(src[p+c+4]) +
+                                u32(ops[w+6]) * u32(src[p+c-40]) + u32(ops[w+7]) * u32(src[p+c+40]) +
+                                u32(ops[w+8]) * u32(src[p+c-400]) + u32(ops[w+9]) * u32(src[p+c+400]) +
+                                u32(ops[w+10]) * absorbed + u32(ops[w+11]) * transmitted +
+                                u32(ops[w+12]) * evaporating + u32(ops[w+13]) * remaining;
+                    dst[v * 4 + c] = u16(total >> 8);
+                    c = c + 1;
+                }
+                x = x + 1;
+            }
+            y = y + 1;
+        }
+        z = z + 1;
+    }
+}
+
+pub fn shave_value(value:u16, mask:u16) -> u16 { return value & mask; }
+
+pub fn boxel_shave_brick(data: *u16, mask: u16) {
+    let values = slice(data, 2048);
+    let i: u64 = 0;
+    while i < 2048 {
+        values[i] = shave_value(values[i],mask);
+        i = i + 1;
+    }
+}

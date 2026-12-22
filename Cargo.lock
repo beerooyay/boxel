@@ -19,3 +19,7 @@ version = "0.1.0"
 dependencies = [
  "boxel",
 ]
+
+[[package]]
+name = "boxel-operator-world"
+version = "0.1.0"

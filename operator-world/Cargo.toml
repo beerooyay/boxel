@@ -1,0 +1,8 @@
+[package]
+name = "boxel-operator-world"
+version = "0.1.0"
+edition = "2024"
+description = "Experimental sparse 3D operator fields with budgeted precision"
+
+[features]
+praetor = []
