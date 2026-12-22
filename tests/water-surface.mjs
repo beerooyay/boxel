@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createWaterSurface, waterTexture } from '../demo/water-surface.js';
+import { basinGrid, mobileBasin, createWaterSurface, waterTexture } from '../demo/water-surface.js';
 import { sprayPool } from '../demo/water-spray.js';
 import { createSwimWake, sampleWaterline, waterlineEdges, waterPart } from '../demo/swim-wake.js';
 import { metres, falls, riverLevel, riverX, waterLevel, terrainHeight } from '../demo/valley-layout.js';
@@ -434,4 +434,21 @@ test('a gust straddling the shore rolls through the wet cells and leaves a trave
     peaks.push(peak);
   }
   assert.ok(Math.max(...peaks) - Math.min(...peaks) < .01);
+});
+
+test('both phone grids preserve the lake footprint and respond between texel centres', () => {
+  for (const light of [false,true]) {
+    const grid = mobileBasin(light);
+    for (const axis of ['width','height']) {
+      assert.ok(grid[axis] < basinGrid[axis]);
+      assert.ok(Math.abs(grid[axis]*grid.step - basinGrid[axis]*basinGrid.step) < 1e-9);
+    }
+    const water=createWaterSurface({...grid,width:32,height:32},(_,__,bed)=>{
+      Object.assign(bed,{level:0,depth:.5,vx:0,vz:0});
+    });
+    const x=grid.x0+grid.step*16,z=grid.z0+grid.step*16;
+    assert.ok(water.touch(x,z,.07,.3));
+    water.advance(1/30);
+    assert.ok(water.sample(x,z).light>0);
+  }
 });

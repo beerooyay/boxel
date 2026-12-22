@@ -66,7 +66,11 @@
 .controls summary::-webkit-details-marker { display: none; }
 .controls summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }
 .controls[open] summary::before { transform: rotate(45deg); }
-#intro .controls { position: relative; width: min(100%,25rem); margin-top: 4px; }
+#intro .entry-options { position: relative; width: min(100%,25rem); margin-top: 4px; }
+#intro #lightStart {
+  position: absolute; top: 0; right: 0; min-height: 44px; display: flex; align-items: center;
+  color: var(--glow); font: 600 .82rem/1.2 var(--body); text-underline-offset: 3px;
+}
 #intro .keys {
   position: absolute; bottom: 100%; left: 0; z-index: 1; box-sizing: border-box; width: 100%; max-height: 48vh;
   overflow-y: auto; padding: 12px 14px; background: var(--slate); border: 1px solid var(--line); border-radius: var(--control-radius);

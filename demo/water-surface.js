@@ -7,6 +7,13 @@ const DT = 1 / 30;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 export const basinGrid = { x0: metres(-84), z0: metres(-122), step: 0.24, width: metres(544), height: metres(880) };
 
+// The shader samples in normalized world coordinates. Change the cell
+// spacing and dimensions together so the waterline and impacts stay aligned.
+export function mobileBasin(light) {
+  const scale = light ? .5 : .75;
+  return { ...basinGrid, width: basinGrid.width*scale, height: basinGrid.height*scale, step: basinGrid.step/scale };
+}
+
 export function createWaterSurface(grid, bedAt) {
   const { x0, z0, width, height, step } = grid;
   const tileCols = Math.ceil(width / TILE),
@@ -79,7 +86,7 @@ export function createWaterSurface(grid, bedAt) {
   }
   function touch(x, z, strength, emission = 0, source = locate(x,z)) {
     if (!source) return false;
-    const radius = Math.max(0.3, Math.min(0.52, 0.3 + 0.11 * Math.abs(strength)));
+    const radius = Math.max(step * 1.15, Math.min(0.52, 0.3 + 0.11 * Math.abs(strength)));
     const minI = Math.max(0, Math.floor((x - x0 - radius) / step));
     const minJ = Math.max(0, Math.floor((z - z0 - radius) / step));
     const maxI = Math.min(width - 1, Math.floor((x - x0 + radius) / step));

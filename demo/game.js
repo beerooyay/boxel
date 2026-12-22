@@ -1,4 +1,4 @@
-import { mobileCamera } from './mobile-camera.js';
+import { mobileCamera, mobileSession } from './mobile-camera.js';
 import {rules} from './power-rules.js';
 import {atmosphere,windDebris} from './element-air.js';
 import {elementContacts,contactMap} from './element-contact.js';
@@ -10,7 +10,7 @@ import {currentPhysics} from './current-physics.js';
 import { chargeLight, visibleCurrent, barricadeMove, createBend, createCurrent, bendField } from './water-bend.js';
 import { aquaticMeadow, aquaticVertex, aquaticFragment } from './aquatic-meadow.js';
 import { createWaterfall, crestGLSL, fallsBounds, landingAt, lipZ, plungeGLSL, swimmerWaterlineGLSL } from './waterfall.js';
-import { basinGrid, createWaterSurface, waterTexture, waterSurfaceGLSL } from './water-surface.js';
+import { basinGrid, mobileBasin, createWaterSurface, waterTexture, waterSurfaceGLSL } from './water-surface.js';
 import { bootPivots, createPawContacts, createPawTracks, pawImpulse, skidGLSL, setSkid } from './paw-tracks.js';
 import { pawToeCount } from './tarnid-limbs.js';
 import { createWaterSpray } from './water-spray.js?bursts=2';
@@ -83,7 +83,12 @@ const GRASS_LAB = !TEST && qs.has('grass-lab');
 const PLOT = { x: metres(15), z: metres(42), half: 5 };
 const plotDistance = (x, z) => Math.max(Math.abs(x-PLOT.x), Math.abs(z-PLOT.z));
 const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
-const lightMode = qs.has('light');
+const phone = touch && !TEST;
+const session = phone ? mobileSession(window) : null;
+const recovering = session?.recovery;
+const lightMode = qs.has('light') || Boolean(recovering);
+const lowMemoryPhone = phone && lightMode;
+session?.arm();
 const bootStatus = message => { document.getElementById('status').textContent = message; };
 bootStatus('Starting the graphics engine…');
 const surfacesReady = Promise.all(['boulder-surface.jpg', 'bark-color.jpg', 'bark-normal.jpg',
@@ -275,12 +280,12 @@ async function loadEngine() {
 const canvas = document.getElementById('gl');
 const gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: TEST, powerPreference: 'high-performance' });
 if (!gl) fail('WebGL2 is not available in this browser.');
-const cameraQueue = touch && !TEST ? mobileCamera(gl,window) : null;
-const recovering = cameraQueue?.recovery;
-if (recovering) {
+const cameraQueue = session && mobileCamera(gl,window,session);
+if (phone && lightMode) {
+  document.getElementById('lightStart').hidden = true;
   const notice = document.createElement('div');
   notice.className = 'status';
-  notice.textContent = 'Previous turn interrupted · using lower memory graphics this session';
+  notice.textContent = recovering ? 'Previous session interrupted · lighter graphics enabled' : 'Lighter graphics enabled';
   document.getElementById('status').after(notice);
 }
 function fail(msg) { const el = document.getElementById('err'); el.hidden = false; el.textContent = msg; throw new Error(msg); }
@@ -943,7 +948,7 @@ void main(){
 // Air and overhead shelter change slowly across the terrain mesh. Keep the
 // fine shadow comparisons, material normals and field filaments at each pixel.
 const ANIMAL = TEST ? null : animalProgram(program, WORLD_VS + swimmerWaterlineGLSL);
-const ANIMAL_DEPTH = TEST ? null : animalProgram(program, WORLD_VS + swimmerWaterlineGLSL, true);
+const ANIMAL_DEPTH = TEST || lowMemoryPhone ? null : animalProgram(program, WORLD_VS + swimmerWaterlineGLSL, true);
 // Both sides of the mesh boundary sample the same ground in world space.
 const archGround = `
 vec3 archMeadow(sampler2D scan, vec3 p, vec3 geom, vec3 dx, vec3 dy, float tread, out vec3 normal){
@@ -2625,7 +2630,7 @@ const MILKY = lightMode ? null : program(FSQ, galaxyFragment);
 // ---------------------------------------------------------------- geometry
 // Preserve the lake's original triangles. The surrounding highlands use wider
 // intervals on each axis, meeting the inner grid at shared vertices.
-const INNER_RADIUS = metres(80), INNER_STEPS = lightMode ? 96 : 192, INNER_STEP = INNER_RADIUS / INNER_STEPS;
+const INNER_RADIUS = metres(80), INNER_STEPS = lightMode ? 96 : phone ? 144 : 192, INNER_STEP = INNER_RADIUS / INNER_STEPS;
 const OUTER_STEP = 2 * INNER_STEP, outerSteps = Math.ceil((WORLD_HALF + metres(12) - INNER_RADIUS) / OUTER_STEP);
 const NEAR = { S: 2 * (INNER_STEPS + outerSteps), half: INNER_RADIUS + outerSteps * OUTER_STEP };
 function terrainCoord(m) {
@@ -2825,8 +2830,8 @@ function rockTopology(sub) {
   }
   return {
     vertices: v, faces: f, neighbours: around.map(set => Array.from(set)),
-    levels: [f, levels[sub-1], levels[sub-2]].map(level => new Uint16Array(level.flat())),
-    refinements: edges.slice(-2),
+    levels: [f, ...levels.slice(phone ? -3 : -2).reverse()].map(level => new Uint16Array(level.flat())),
+    refinements: edges.slice(phone ? -3 : -2),
   };
 }
 function rockMesh(seed, { vertices, faces, refinements, neighbours }, style) {
@@ -2947,7 +2952,7 @@ function nearNy(near, x, z) {
 // Blades per square metre in a full stand. bakeMeadow thins distant tiles.
 // Spread the existing blade budget across the larger footprint. Tufts, leaves, and contacts stay life-size.
 // Roots per square metre. Keep local cover independent of survey scale.
-const GRASS_DENSITY = lightMode ? 14 : touch ? 32 : TEST ? 16 : 84;
+const GRASS_DENSITY = lightMode ? 14 : phone ? 28 : touch ? 32 : TEST ? 16 : 84;
 const START = GRASS_LAB ? [PLOT.x-1.8, PLOT.z+2.5] : locationOf([8, 30]), SHORE_CAM = locationOf([19, 26]);
 function southLanding(x,z) {
   return GRASS_LAB ? 0 : 1-sm(0.20,1.35,((surveyed(x)-11)/15)**2+((surveyed(z)-28)/8)**2);
@@ -3555,7 +3560,7 @@ function starScatter() {
   return { S, C };
 }
 // paint the band into a cube map once, at boot; the sky samples it in its own frame and it turns with the stars
-const MILKY_SIZE = lightMode ? 128 : touch || TEST ? 512 : 1024;
+const MILKY_SIZE = lightMode ? 128 : phone ? 256 : touch || TEST ? 512 : 1024;
 function bakeMilkyWay(bounded = true, pixels = null) {
   const t = gl.createTexture();
   gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_CUBE_MAP, t);
@@ -3784,7 +3789,7 @@ function buildValley() {
   const sc = scatter(near, fixed, stoneMeshes);
   const boulderCells = indexBoulders(sc);
   const current=[0,0];
-  const surface = createWaterSurface(basinGrid, (x,z,bed) => {
+  const surface = createWaterSurface(phone ? mobileBasin(lightMode) : basinGrid, (x,z,bed) => {
     const level=waterLevel(x,z), depth=level-nearH(near,x,z);
     bed.depth=depth;
     if (depth<=0.013 || rockAt(x,level,z,0,boulderCells)) { bed.depth=0; return; }
@@ -3989,7 +3994,7 @@ function drawForest(planes, eye, focalPixels, slice = 0, slices = 1) {
     const group=forest.groups[i];
     if (!group.count) continue;
     if (!planes) {
-      drawTreeRun(group, group.tiles[0], group.count, lightMode ? 0 : 1);
+      drawTreeRun(group, group.tiles[0], group.count, lightMode || phone ? 0 : 1);
       continue;
     }
     // Adjacent visible tiles share the mesh and contiguous instance attributes.
@@ -4066,8 +4071,55 @@ function rockBatches(mesh, sites, sizes, beds) {
     return lod;
   });
   const ib = uploadBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
-  for (const tile of tiles) tile.vao = vao(attrs, ib, tile.first);
-  return { tiles, count, width, lods, errors: mesh.errors, shapes:attrs.slice(0,6), ib };
+  const batch = { tiles, count, width, lods, errors: mesh.errors, shapes:attrs.slice(0,6), ib };
+  if (phone && lods.length > 1) {
+    tiles[0].vao = vao(attrs, ib); // static shadow pass
+    batch.drawVisible = mobileStones(batch, poses, scales, contacts);
+  } else {
+    for (const tile of tiles) tile.vao = vao(attrs, ib, tile.first);
+  }
+  return batch;
+}
+
+// A single large boulder used to promote every pebble in a 16 m tile to
+// its own detail level. Bucket visible instances by their projected size,
+// with fixed storage for each pass so a turn never allocates a new VAO.
+function mobileStones(batch, poses, scales, contacts) {
+  const lanes = batch.lods.map(lod => {
+    const data = new Float32Array(batch.count * 12);
+    const buffer = uploadBuffer(gl.ARRAY_BUFFER, data.byteLength, gl.STREAM_DRAW);
+    const attrs = ['aI','aS','aBed'].map((name,i) => ({
+      loc:loc(ROCK,name), size:4, buffer, div:1, stride:48, offset:i*16
+    }));
+    return {lod, data, buffer, vao:vao([...batch.shapes,...attrs],batch.ib), used:0};
+  });
+  return (vp,mirror,focal,planes) => {
+    for (const lane of lanes) lane.used = 0;
+    for (const tile of batch.tiles) {
+      if (outsideView(planes,tile,batch.width)) continue;
+      for (let i=4*tile.first, end=i+4*tile.count; i<end; i+=4) {
+        const scale = Math.max(scales[i],scales[i+1],scales[i+2]);
+        const depth = vp[3]*poses[i]+vp[7]*mirror*poses[i+1]+vp[11]*poses[i+2]+vp[15];
+        if (depth < -2*scale) continue;
+        const radius = focal*scale/Math.max(.01,depth-1.3*scale);
+        if (radius < .55) continue;
+        const lane = lanes[radius > 112 ? 0 : radius > 36 ? 1 : radius > 10 ? 2 : 3];
+        for (let j=0; j<4; j++) {
+          lane.data[lane.used+j] = poses[i+j];
+          lane.data[lane.used+4+j] = scales[i+j];
+          lane.data[lane.used+8+j] = contacts[i+j];
+        }
+        lane.used += 12;
+      }
+    }
+    for (const lane of lanes) {
+      if (!lane.used) continue;
+      gl.bindVertexArray(lane.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER,lane.buffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER,0,lane.data,0,lane.used);
+      gl.drawElementsInstanced(gl.TRIANGLES,lane.lod.count,gl.UNSIGNED_SHORT,lane.lod.offset,lane.used/12);
+    }
+  };
 }
 
 // Earth uses the same three worn forms, curvature, triplanar mineral scan,
@@ -4107,8 +4159,12 @@ function drawRocks(VP, mirror = 1, focalPixels, planes) {
     // Shadow maps capture the full set in one call per rock shape.
     if (!VP) {
       gl.bindVertexArray(batch.tiles[0].vao);
-      const lod = batch.lods[1] ?? batch.lods[0];
+      const lod = batch.lods[phone ? 2 : 1] ?? batch.lods[0];
       gl.drawElementsInstanced(gl.TRIANGLES, lod.count, gl.UNSIGNED_SHORT, lod.offset, batch.count);
+      continue;
+    }
+    if (batch.drawVisible) {
+      batch.drawVisible(VP,mirror,focalPixels,planes);
       continue;
     }
     for (const tile of batch.tiles) {
@@ -4211,7 +4267,7 @@ const reflectedEye=new Float32Array(3), reflectedForward=new Float32Array(3);
 function refreshReflection(eye,forward,t,w,h) {
   // At a slow cadence a fixed 24 Hz threshold can trigger the expensive
   // pass every frame, preventing the renderer from ever recovering.
-  const interval=renderScale<.9 ? 1/14 : 1/24;
+  const interval=lightMode || renderScale<.9 ? 1/12 : 1/18;
   if (!touch || TEST || w!==reflW || h!==reflH || t<lastReflection || t-lastReflection>=interval) return true;
   for(let i=0;i<3;i++)
     if(Math.abs(eye[i]-reflectedEye[i])>.55 || Math.abs(forward[i]-reflectedForward[i])>.17) return true;
@@ -5058,7 +5114,7 @@ async function chooseAnimal(species, seed=individualSeed(species,readPreference)
   if (fox?.species === species && fox.seed === seed) return;
   status.textContent = 'Loading ' + species.label + '…';
   try {
-    const next = await loadPlayerAnimal(gl, ANIMAL, species, seed, recovering ? 1024 : 0);
+    const next = await loadPlayerAnimal(gl, ANIMAL, species, seed, phone ? (lightMode ? 512 : 1024) : 0);
     if (version !== selection) { next.dispose(); return; }
     const previous = fox;
     fox = next;
@@ -5525,7 +5581,7 @@ function bakeFloraSpill(plants) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 }
-const valleyShadows = createShadows(gl, lightMode ? 512 : touch ? 1536 : 2560, WORLD_HALF, 3, [
+const valleyShadows = createShadows(gl, lightMode ? 512 : phone ? 1024 : touch ? 1536 : 2560, WORLD_HALF, 3, [
   { source: TERRAIN, draw() { gl.bindVertexArray(near.vao); gl.drawElements(gl.TRIANGLES, near.count, gl.UNSIGNED_INT, 0); } },
   { source: ROCK, draw: () => drawRocks() },
   // Keep collectible lanterns out of the static depth atlas.
@@ -5578,7 +5634,7 @@ let starDirection = SUN, starColor = SUNCOL, starTint = [1, 1, 1], cloudTint = s
 // the two star layers in use (fading from, fading to), the clock angles they were baked for, and whether they must be
 // baked afresh (the clock jumped) or the hand-set star restored to layer 0
 const shadowKeys = { angles: [0, 0], layers: [0, 2], blend: 0, stale: true, moved: false, pending: null };
-const animalShadow = createAnimalShadow(gl, TEST ? 1 : lightMode ? 160 : touch ? 256 : 384);
+const animalShadow = createAnimalShadow(gl, TEST || lowMemoryPhone ? 1 : lightMode ? 160 : touch ? 256 : 384);
 let castStrength = 0;
 function starAt(a) {
   const c = Math.cos(a), s = Math.sin(a), [x, y, z] = POLE, [u, v, w] = SUN, d = (u * x + v * y + w * z) * (1 - c);
@@ -5764,7 +5820,7 @@ function common(p, eye, VP, mirror, t) {
   gl.uniform1f(p.u('uLocalAirReach'), mirror > 0 ? localAirReach : 0);
   gl.uniform1f(p.u('uMirror'), mirror); gl.uniform1f(p.u('uClip'), mirror < 0 ? reflectionLevel - 0.02 : -1e9);
 }
-const indexedMultiDraw = !recovering && gl.getExtension('WEBGL_multi_draw');
+const indexedMultiDraw = !phone && gl.getExtension('WEBGL_multi_draw');
 function drawIndexedPatches(mesh, planes, eye, focalPixels, waterRegion, useWater) {
   const { drawCounts, byteOffsets } = mesh;
   let runs = 0, end = -1, activeShader;
@@ -5818,6 +5874,8 @@ function meadowFields(tile) {
     (terrainState.moisture.textureCache.tileBlocks[tile] ? 2 : 0) | (terrainState.wear.textureCache.tileBlocks[tile] ? 4 : 0);
 }
 function drawScene(eye, b, VP, mirror, t, opts) {
+  const smallMirror = touch && mirror<0;
+  const landscapeOnly = lowMemoryPhone && smallMirror;
   const planes = prepareViewPlanes(VP, mirror, opts.crop);
   gl.depthMask(true); gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE); gl.frontFace(mirror < 0 ? gl.CW : gl.CCW);
@@ -5852,7 +5910,7 @@ function drawScene(eye, b, VP, mirror, t, opts) {
     const first=distant?specimens.count+bed.farFirst:bed.first;
     gl.drawElements(gl.TRIANGLES,distant?bed.farCount:bed.count,gl.UNSIGNED_INT,first*4);
   }
-  if (opts.avatar) drawFox(eye, VP, mirror, t);
+  if (opts.avatar && !landscapeOnly) drawFox(eye, VP, mirror, t);
   wildlife?.draw(planes, eye, t, p => common(p, eye, VP, mirror, t));
   common(RIDGE_TREES,eye,VP,mirror,t);
   gl.bindVertexArray(far.trees.vao);
@@ -5862,14 +5920,17 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   common(CANOPY, eye, VP, mirror, t);
   gl.uniform1i(CANOPY.u('uCoverage'),coverage);
   gl.uniform1i(CANOPY.u('uNearLeaves'),mirror>0);
-  const smallMirror = touch && mirror<0;
-  drawForest(planes,eye,opts.px * (smallMirror ? 220 : 400) / opts.tanY);
-  common(JLEAF, eye, VP, mirror, t);
-  gl.uniform1i(JLEAF.u('uCoverage'),coverage);
-  leaves.draw(planes, eye, smallMirror ? 0.36 : mirror < 0 ? 0.62 : 1);
-  if (coverage) { gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true, true, true, true); }
-  common(sailwings.shader, eye, VP, mirror, t); sailwings.draw(t, planes, eye, b.f, mirror);
-  if (plants) { common(PLANT, eye, VP, mirror, t); plants.draw(planes, eye, smallMirror ? 0.44 : mirror < 0 ? 0.72 : 1); }
+  // Keep the actual reflected landscape. The recovery path uses the
+  // skyline meshes and omits small moving details from the second view.
+  drawForest(planes,eye,landscapeOnly ? 0 : opts.px * (smallMirror ? 155 : phone ? 310 : 400) / opts.tanY);
+  if (!landscapeOnly) {
+    common(JLEAF, eye, VP, mirror, t);
+    gl.uniform1i(JLEAF.u('uCoverage'),coverage);
+    leaves.draw(planes, eye, smallMirror ? 0.36 : mirror < 0 ? 0.62 : 1);
+    if (coverage) { gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true, true, true, true); }
+    common(sailwings.shader, eye, VP, mirror, t); sailwings.draw(t, planes, eye, b.f, mirror);
+    if (plants) { common(PLANT, eye, VP, mirror, t); plants.draw(planes, eye, smallMirror ? 0.44 : mirror < 0 ? 0.72 : 1); }
+  }
   if (opts.grass) {
     common(GRASS, eye, VP, mirror, t);
     if (grassPulses.update(simT)) gl.uniform4fv(GRASS.u('uGrassPulses[0]'),grassPulses.waves);
@@ -5893,7 +5954,7 @@ function drawScene(eye, b, VP, mirror, t, opts) {
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.DST_ALPHA, gl.ONE, gl.ZERO, gl.ONE);
     gl.bindVertexArray(vStars); gl.drawArrays(gl.POINTS, 0, STAR_N); gl.disable(gl.BLEND); gl.bindVertexArray(null);
   }
-  if (mirror < 0) {
+  if (mirror < 0 && !landscapeOnly) {
     gl.enable(gl.BLEND);
     drawWingGlass(eye, VP, mirror, t);
     gl.disable(gl.BLEND);
@@ -5931,7 +5992,8 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   // Don't supersample a large desktop past 5.3 MP. With 4x HDR MSAA,
   // each extra megapixel alone costs 48 MB for multisample colour/depth.
   const pixels = Math.max(1, canvas.clientWidth * canvas.clientHeight);
-  const budget = lightMode || recovering ? 450_000 : touch ? 900_000 : Math.max(pixels,5_300_000);
+  const budget = phone ? (lightMode ? 245_000 : 440_000)
+    : lightMode ? 450_000 : Math.max(pixels,5_300_000);
   const pixelCap = TEST ? 2 : Math.sqrt(budget / pixels);
   const dpr = Math.min(devicePixelRatio || 1, touch ? 1.5 : 2, pixelCap) * renderScale;
   const outputWidth = Math.max(1, Math.floor(canvas.clientWidth * dpr));
@@ -5991,7 +6053,9 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   earthRocks.prepare(fields.active,bend.state);
   lightDirection = norm(starDirection.map((v, i) => v * (1 - night) + PLANET[i] * night));
   lightColor = starColor.map((v, i) => v * (1 - night) + MOONCOL[i] * night);
-  castStrength = avatar && animalShadow && !player.swimming
+  // In phone recovery mode keep the terrain's contact shadow, without
+  // skinning the entire character a second time for the depth pass.
+  castStrength = avatar && ANIMAL_DEPTH && animalShadow && !player.swimming
     ? sm(.025,.14,lightDirection[1])*(1-.40*night)*(1-.68*storm) : 0;
   if (castStrength) animalShadow.render(ANIMAL_DEPTH,fox,[player.x,foxPose.height,player.z],foxBasis(),lightDirection);
   updateAmbientLight(flash * storm * (0.3 + 0.7 * night));
@@ -6006,7 +6070,8 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   const waterPlanes = prepareViewPlanes(VP, 1);
   const liftedWater=visibleCurrent(bend.state);
   const waterInView = liftedWater || flights.length ? [0,0,1,1] : waterBounds(wm.patches, VP, waterPlanes, outsideView, depthRange[0], w, h);
-  const rw = Math.max(1, w >> 1), rh = Math.max(1, h >> 1);
+  const downsample = lowMemoryPhone ? 2 : 1;
+  const rw = Math.max(1, w >> downsample), rh = Math.max(1, h >> downsample);
   const refresh = waterInView && (camOverride || player.swimming || slide.ride.water || refreshReflection(cam.eye,b.f,t,rw,rh));
   const needMirror=refresh || ((liftedWater || flights.length) &&
     (mirrorBounds[0]>0||mirrorBounds[1]>0||mirrorBounds[2]<1||mirrorBounds[3]<1));
@@ -6151,7 +6216,7 @@ function advanceWorld(dt) {
 // Use a wall-clock window so a struggling phone gets relief within seconds.
 // A single long frame (returning to the tab or starting a clip) cannot trigger a cut.
 let perfT = [], renderScale = 1, warm = 0, windowTime = 0, coolUntil = 0;
-const savedLimit = Number(readPreference('frameLimit'));
+const savedLimit = Number(readPreference('frameLimit') ?? (phone ? 30 : 0));
 let frameLimit = [30, 40, 60].includes(savedLimit) ? savedLimit : 0;
 let nextFrameAt = 0;
 function adaptDensity(rawDt) {
@@ -6195,7 +6260,7 @@ function adaptDensity(rawDt) {
 let capture, updateFieldHud;
 function frame(now) {
   requestAnimationFrame(frame);
-  if (started && cameraQueue && !cameraQueue.ready(now)) return;
+  if (cameraQueue && (document.hidden || !cameraQueue.ready(now))) return;
   if (frameLimit) {
     const interval = 1000 / frameLimit;
     if (now + .5 < nextFrameAt) return;
@@ -6205,7 +6270,9 @@ function frame(now) {
   const elapsed = Math.max(0, (now - last) / 1000);
   last = now;
   controller.poll(Math.min(0.1, elapsed), { started, menu, gallery, toggleMenu, look, jump, toggleCamera, cycleElement });
-  if (capture?.viewing) return;
+  // The opaque title card covers the entire canvas. Keep polling for
+  // controller start, but never queue hidden frames behind it on phones.
+  if (capture?.viewing || (phone && !started)) return;
   adaptDensity(elapsed);
   const dt = Math.min(0.1, elapsed);
   const skyDt = started ? advanceDay(dt) : dt;
@@ -6689,7 +6756,7 @@ function scripted(m, frames = 900, view = 'shore') {
   setMode(BOXEL);
   refreshModeUI();
   document.getElementById('status').textContent = '';
-  if (touch) { document.getElementById('go').textContent = GRASS_LAB ? 'Enter grass lab' : 'Tap to step onto the shore'; document.getElementById('keys').innerHTML = '<b>left thumb</b><span>walk, pull back, or push forward to run</span><b>right thumb</b><span>look</span><b>buttons</b><span>jump, slide, or open the field menu</span>'; }
+  if (touch) { document.getElementById('go').textContent = GRASS_LAB ? 'Enter grass lab' : 'Tap to step onto the shore'; document.getElementById('keys').innerHTML = '<b>left thumb</b><span>steer, turn around, or push farther to run</span><b>right thumb</b><span>look</span><b>buttons</b><span>jump, slide, or open the field menu</span>'; }
   window.__game = { layoutScale: LAYOUT_SCALE, setNight: (v) => { night = nightTarget = v; }, setDay: (a) => { day = a === null ? 'still' : 'paused'; dayAngle = a ?? 0; shadowKeys.stale = true; },
     runDay: (seconds) => { day = 'running'; for (let s = 0; s < seconds; s += 1 / 30) { advanceDay(1 / 30); placeStar(); } day = 'paused'; }, setStorm: (v) => { storm = stormTarget = v; }, look: (view, pitch, yaw) => { const c = typeof view === 'string' ? VIEWS[view] : view; Object.assign(player, { x: c.eye[0], y: c.eye[1] - 1.65, z: c.eye[2], yaw: c.yaw + (yaw ?? 0), pitch: pitch ?? c.pitch, bob: 0, vx: 0, vz: 0 });
       player.grounded = true; player.onStone = false; player.swimming = player.scrambling = false;
@@ -6751,12 +6818,15 @@ function scripted(m, frames = 900, view = 'shore') {
     document.documentElement.classList.remove('intro'); document.getElementById('intro').hidden = true; document.getElementById('pad').hidden = true; document.getElementById('cross').hidden = true; return; }
   bindInput();
   const enter = document.getElementById('go');
+  if (gl.isContextLost()) return;
+  session?.clear();
   enter.disabled = false;
   document.getElementById('bootRetry').hidden = true;
   if (!touch) enter.textContent = GRASS_LAB ? 'Enter grass lab' : 'Step onto the shore';
   document.getElementById('intro').addEventListener('click', event => {
     if (enter.disabled || event.target.closest('details, a')) return;
     document.getElementById('intro').hidden = true; document.documentElement.classList.remove('intro'); started = true;
+    cameraQueue?.enter(performance.now());
     audio = createAudio(preferences.volume); audio?.resume();
 
   });

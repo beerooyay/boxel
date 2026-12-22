@@ -301,6 +301,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
         <button class="go" id="go" type="button" disabled>Preparing the valley…</button>
         <a class="go" id="bootRetry" href="?light" hidden>Try lighter graphics</a>
       </div>
+      <div class="entry-options">
       <details class="controls"><summary>Controls</summary>
         <div class="keys" id="keys">
           <b>Keyboard</b><span>WASD to move · Shift to run · Space to jump or hold and release to charge · X to cycle elements · Hold B to bend freely · Scroll to resize · Hold E, Z or F for powers · Hold C to slide</span>
@@ -308,6 +309,8 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
           <b>Controller</b><span>A to enter · Sticks to move and look · RT to run · A to jump · hold and release A to charge · X to cycle elements · LT to bend freely · D-pad ↑ / ↓ to resize · Hold LB, RB or both for powers · Hold B to slide</span>
         </div>
       </details>
+      <a id="lightStart" hidden href="?light">Lighter graphics</a>
+      </div>
       <div class="status" role="status" id="status">Downloading the game…</div>
     </div>
     <figure class="cover-plate"><div class="cover-art" role="img" aria-label="Aven stands on the lakeshore, four dark plumes fanned against the mountains"></div><figcaption>Aven · Air / Pressure</figcaption></figure>
@@ -326,7 +329,7 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     if (HTMLScriptElement.supports?.('importmap')) {
       const imports = {};
       for (const name of [
-        'wind','aquatic-meadow','water-bend','water-surface','current-mesh','current-physics','fire-current','elements',
+        'mobile-camera','wind','aquatic-meadow','water-bend','water-surface','current-mesh','current-physics','fire-current','elements',
         'element-air','element-contact','element-renderer','powers','power-rules',
         'gamepad','audio','fox','animal-rig','authored-tarnid','tarnid-flex',
         'tarnid-mocap','aven-motion','fox-motion','tarnid-locomotion','tarnid-slide','explorer-motion','explorer-cast','explorer','sojourn'
@@ -367,7 +370,13 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
   var light = new URL(location.href);
   light.searchParams.set('light', '1');
   retry.href = light.href;
-  if (location.search.indexOf('light') >= 0) retry.textContent = 'Retry lighter graphics';
+  var lightStart = document.getElementById('lightStart');
+  lightStart.href = light.href;
+  if (new URLSearchParams(location.search).has('light')) {
+    retry.textContent = 'Retry lighter graphics';
+  } else if (matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1) {
+    lightStart.hidden = false;
+  }
   function failed(message) {
     if (/does not provide an export|does not have an export|importing binding name|not found in module/i.test(message)) {
       console.error(message);
@@ -386,13 +395,18 @@ body:not(.touch) .touch-guide, body.touch .desktop-guide, body.touch:not(.using-
     document.getElementById('go').disabled = true;
     document.getElementById('status').textContent = message;
     document.getElementById('go').textContent = 'Couldn’t open the valley';
+    lightStart.hidden = true;
     retry.hidden = false;
   }
   var late = setTimeout(function () {
-    if (document.getElementById('go').disabled) retry.hidden = false;
+    if (document.getElementById('go').disabled && lightStart.hidden) retry.hidden = false;
   }, 12000);
   window.addEventListener('unhandledrejection', function (event) {
     if (document.getElementById('go').disabled) failed(String(event.reason && event.reason.message || event.reason));
+  });
+  window.addEventListener('tarn-graphics-stalled', function () {
+    failed('The graphics processor stopped responding. Try lighter graphics.');
+    document.getElementById('intro').hidden = false;
   });
   document.getElementById('gl').addEventListener('webglcontextlost', function () {
     var stage = document.getElementById('go').disabled ? document.getElementById('status').textContent : 'Drawing the valley';

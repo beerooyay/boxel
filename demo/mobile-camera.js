@@ -1,9 +1,9 @@
-// A renderer killed by the OS cannot report its own death. Arm a short,
-// per-tab window on the first camera move and clear it on normal navigation
-// or after the GPU has actually finished the first second of turns.
-export function mobileCamera(gl, host) {
+// Leave a short, per-tab breadcrumb while the page is most vulnerable. An OS
+// renderer kill can't fire an error handler. Read this before allocating the
+// valley so recovery can change mesh and texture sizes as well as resolution.
+export function mobileSession(host) {
   const key = 'tarn.pendingTurn.v1';
-  let recovery = false, armed = false, checked = false, fence = null, submitted = 0, start;
+  let recovery = false, armed = false;
   try {
     const saved = Number(host.sessionStorage.getItem(key));
     recovery = saved > 0 && Math.abs(Date.now()-saved) < 120000;
@@ -16,40 +16,76 @@ export function mobileCamera(gl, host) {
   }
   host.addEventListener('pagehide', clear);
   return {
-    recovery,
-    turn(now) {
-      if (checked || armed) return;
-      start = now;
+    recovery, clear,
+    arm() {
+      if (armed) return;
       armed = true;
       try { host.sessionStorage.setItem(key,String(Date.now())); } catch {}
-      host.cameraCheck?.('First camera movement');
+    }
+  };
+}
+
+export function mobileCamera(gl, host, session = mobileSession(host)) {
+  let fence = null, submitted = 0, start = null, lastTurn = -Infinity;
+  let reported = false, stopped = false, waiting = 0, lastPoll = 0;
+  function stop() {
+    stopped = true;
+    host.cameraCheck?.('GPU completion unconfirmed',true);
+    host.dispatchEvent(new Event('tarn-graphics-stalled'));
+    return false;
+  }
+  return {
+    recovery:session.recovery,
+    enter(now) {
+      session.arm();
+      start = now;
+    },
+    turn(now) {
+      // One storage write per burst, never one per touchmove. Keep the
+      // breadcrumb until the GPU has finished the last frame of the turn.
+      if (lastTurn === -Infinity) {
+        host.cameraCheck?.('First camera movement');
+        session.arm();
+        start = now;
+        reported = false;
+      }
+      lastTurn = now;
     },
     ready(now) {
-      if (gl.isContextLost()) return false;
+      if (stopped || gl.isContextLost()) return false;
       if (!fence) return true;
       const result = gl.clientWaitSync(fence,0,0);
-      if (result === gl.TIMEOUT_EXPIRED && now-submitted < 1500) return false;
+      // A timeout means the GPU still owns that frame. Never pile another
+      // view on top. Count polling time, not time spent in a background tab.
+      if (result === gl.TIMEOUT_EXPIRED) {
+        waiting += Math.min(100, Math.max(0,now-lastPoll));
+        lastPoll = now;
+        if (waiting < 4000) return false;
+      }
       gl.deleteSync(fence);
       fence = null;
       if (result === gl.WAIT_FAILED || result === gl.TIMEOUT_EXPIRED) {
-        host.cameraCheck?.('GPU completion unconfirmed',true);
-      } else if (armed && submitted >= start) {
-        host.cameraCheck?.('Camera frame completed on GPU');
-        if (submitted-start >= 1000) {
-          checked = true;
-          clear();
-          host.cameraCheck?.('Camera stable for one second');
+        return stop();
+      }
+      if (start !== null && submitted >= start) {
+        const turning = lastTurn !== -Infinity;
+        if (turning) host.cameraCheck?.('Camera frame completed on GPU');
+        if (submitted-start >= 1000 && submitted-lastTurn >= 350) {
+          session.clear();
+          start = null;
+          lastTurn = -Infinity;
+          if (turning) host.cameraCheck?.('Camera stable for one second');
         }
       }
       return true;
     },
     submit(now) {
-      // Never block on a GPU wait. Touch handlers keep accumulating input
-      // while the previous frame is in flight.
       fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
-      submitted = now;
-      if (armed && !this.reported) {
-        this.reported = true;
+      if (!fence) return stop();
+      submitted = lastPoll = now;
+      waiting = 0;
+      if (lastTurn !== -Infinity && !reported) {
+        reported = true;
         host.cameraCheck?.('Turn submitted to GPU');
       }
     }
