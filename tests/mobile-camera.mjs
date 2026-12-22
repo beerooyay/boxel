@@ -11,6 +11,7 @@ function fixture() {
     TIMEOUT_EXPIRED:1, WAIT_FAILED:2, status:0, live:0,
     fenceSync(){ this.live++; return {}; },
     deleteSync(){ this.live--; },
+    flush(){},
     isContextLost(){return false;},
     clientWaitSync(_,flags,timeout){ assert.equal(timeout,0); return this.status; }
   };

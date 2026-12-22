@@ -37,7 +37,7 @@ import { galaxyFragment } from './galaxy.js';
 import { FieldTexture } from './field-texture.js';
 import { bakeMeadow, MEADOW_TILE, BLADE_HEIGHT_RANGE, CLUMP, clumpGLSL, meadowLodGLSL, SISTER_ONE, SISTER_TWO, GrassPulses, grassPulseGLSL } from './meadow.js';
 import { BrushField } from './brush.js';
-import { waterBounds } from './water-view.js';
+import { waterBounds, mirrorRegion, mirrorTurnLimit } from './water-view.js';
 import { walkingCorridor, walkingClearance, lowCanopyRadii } from './trail-clearance.js';
 import { stoneBed, stoneDrop, stoneSpacing } from './stone-bed.js';
 import { mountainPatches, visibleMountainRuns } from './mountain-patches.js';
@@ -2077,6 +2077,7 @@ void main(){
 const waterFragment = impactGLSL + bendField + plungeGLSL + `uniform sampler2D uRefl, uUnder; uniform vec2 uRes, uRightXZ; uniform float uMirrorLevel;
 uniform mat4 uPreviousMirror;
 uniform vec4 uMirrorBounds;
+uniform float uMirrorScale;
 uniform bool uReuseMirror;
 in vec3 vWP; in float vDepth, vWave, vGust; in vec2 vCurrent; in vec2 vBedSlope; out vec4 o;
 #ifdef LIFTED_WATER
@@ -2229,15 +2230,16 @@ void main(){
   float frame = smoothstep(0., 0.06, min(min(suv.x, suv.y), min(1. - suv.x, 1. - suv.y)));
   vec2 warped = suv + distortion * mix(0.095, 0.22, NdV) * frame;
   float planar = 1. - smoothstep(0.08, 0.85, abs(level - uMirrorLevel));
-  // Project the water into the cached view as the camera turns. Fade
-  // newly revealed edges to sky rather than sampling outside its scissor.
+  // Only the view changes on a cache hit. The lake must not fade to sky
+  // at the viewport edge every other frame. Keep both lookups inside the
+  // texel centres actually drawn, including the border reserved for turns.
   if (uReuseMirror) {
     vec4 q = uPreviousMirror * vec4(vWP,1.);
     warped += q.xy / max(q.w,.001) * .5 + .5 - suv;
-    vec2 margin = min(warped-uMirrorBounds.xy,uMirrorBounds.zw-warped);
-    planar *= smoothstep(0.,.035,min(margin.x,margin.y));
+    if (q.w <= 0.) planar = 0.;
   }
-  vec3 refl = texture(uRefl, clamp(warped, 0., 1.)).rgb;
+  vec2 mirrorUV = .5 + (warped - .5) * uMirrorScale;
+  vec3 refl = texture(uRefl, clamp(mirrorUV, uMirrorBounds.xy, uMirrorBounds.zw)).rgb;
   if (planar < 1.) {
     vec3 ray = reflect(-V, N), sky = skyBase(ray);
     if (ray.y > 0.) sky = cloudLight(sky, sky, ray, cloudColumn(vWP, ray));
@@ -2630,7 +2632,7 @@ const MILKY = lightMode ? null : program(FSQ, galaxyFragment);
 // ---------------------------------------------------------------- geometry
 // Preserve the lake's original triangles. The surrounding highlands use wider
 // intervals on each axis, meeting the inner grid at shared vertices.
-const INNER_RADIUS = metres(80), INNER_STEPS = lightMode ? 96 : phone ? 144 : 192, INNER_STEP = INNER_RADIUS / INNER_STEPS;
+const INNER_RADIUS = metres(80), INNER_STEPS = lightMode ? 96 : 192, INNER_STEP = INNER_RADIUS / INNER_STEPS;
 const OUTER_STEP = 2 * INNER_STEP, outerSteps = Math.ceil((WORLD_HALF + metres(12) - INNER_RADIUS) / OUTER_STEP);
 const NEAR = { S: 2 * (INNER_STEPS + outerSteps), half: INNER_RADIUS + outerSteps * OUTER_STEP };
 function terrainCoord(m) {
@@ -2952,7 +2954,7 @@ function nearNy(near, x, z) {
 // Blades per square metre in a full stand. bakeMeadow thins distant tiles.
 // Spread the existing blade budget across the larger footprint. Tufts, leaves, and contacts stay life-size.
 // Roots per square metre. Keep local cover independent of survey scale.
-const GRASS_DENSITY = lightMode ? 14 : phone ? 28 : touch ? 32 : TEST ? 16 : 84;
+const GRASS_DENSITY = lightMode ? 14 : touch ? 32 : TEST ? 16 : 84;
 const START = GRASS_LAB ? [PLOT.x-1.8, PLOT.z+2.5] : locationOf([8, 30]), SHORE_CAM = locationOf([19, 26]);
 function southLanding(x,z) {
   return GRASS_LAB ? 0 : 1-sm(0.20,1.35,((surveyed(x)-11)/15)**2+((surveyed(z)-28)/8)**2);
@@ -3749,9 +3751,35 @@ function uploadRidgeTrees(mesh) {
                  radius*Math.cos(b),base,radius*Math.sin(b));
     }
   }
-  return {count:sites.length/4,vertices:crown.length/3,vao:vao([
+  // Keep every crown, but submit only the ridge sections within each view.
+  // Sections have conservative bounds enclosing their largest branch reach.
+  const width = 96, cells = new Map();
+  for (let i=0; i<sites.length; i+=4) {
+    const [x,y,z,size] = sites.slice(i,i+4);
+    const ix = Math.floor(x/width), iz = Math.floor(z/width), key = ix+','+iz;
+    if (!cells.has(key)) cells.set(key,{x0:ix*width,z0:iz*width,y0:Infinity,y1:-Infinity,pad:0,sites:[]});
+    const cell = cells.get(key);
+    cell.y0 = Math.min(cell.y0,y);
+    cell.y1 = Math.max(cell.y1,y+size);
+    cell.pad = Math.max(cell.pad,.31*size);
+    cell.sites.push(x,y,z,size);
+  }
+  const sorted = [...cells.values()].sort((a,b)=>a.z0-b.z0 || a.x0-b.x0);
+  const data = new Float32Array(sites.length);
+  let cursor = 0;
+  for (const cell of sorted) {
+    cell.start = cursor/4;
+    cell.count = cell.sites.length/4;
+    data.set(cell.sites,cursor);
+    cursor += cell.sites.length;
+    delete cell.sites;
+  }
+  const attributes = [
     {loc:loc(RIDGE_TREES,'aCrown'),size:3,data:Float32Array.from(crown)},
-    {loc:loc(RIDGE_TREES,'aSite'),size:4,data:Float32Array.from(sites),div:1}])};
+    {loc:loc(RIDGE_TREES,'aSite'),size:4,data,div:1},
+  ];
+  for (const cell of sorted) cell.vao = vao(attributes,null,cell.start);
+  return {count:sites.length/4,vertices:crown.length/3,width,cells:sorted};
 }
 function uploadTerrain(mesh) {
   // Placement reads the original valley normals. The GPU only needs 16-bit
@@ -4072,9 +4100,9 @@ function rockBatches(mesh, sites, sizes, beds) {
   });
   const ib = uploadBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
   const batch = { tiles, count, width, lods, errors: mesh.errors, shapes:attrs.slice(0,6), ib };
-  if (phone && lods.length > 1) {
+  if (lods.length > 1) {
     tiles[0].vao = vao(attrs, ib); // static shadow pass
-    batch.drawVisible = mobileStones(batch, poses, scales, contacts);
+    batch.drawVisible = visibleStones(batch, poses, scales, contacts, Math.hypot(footprint, Math.max(-bottom,top)));
   } else {
     for (const tile of tiles) tile.vao = vao(attrs, ib, tile.first);
   }
@@ -4084,7 +4112,7 @@ function rockBatches(mesh, sites, sizes, beds) {
 // A single large boulder used to promote every pebble in a 16 m tile to
 // its own detail level. Bucket visible instances by their projected size,
 // with fixed storage for each pass so a turn never allocates a new VAO.
-function mobileStones(batch, poses, scales, contacts) {
+function visibleStones(batch, poses, scales, contacts, meshRadius) {
   const lanes = batch.lods.map(lod => {
     const data = new Float32Array(batch.count * 12);
     const buffer = uploadBuffer(gl.ARRAY_BUFFER, data.byteLength, gl.STREAM_DRAW);
@@ -4095,15 +4123,27 @@ function mobileStones(batch, poses, scales, contacts) {
   });
   return (vp,mirror,focal,planes) => {
     for (const lane of lanes) lane.used = 0;
+    const normalLengths = new Float64Array(planes.length/4);
+    for (let j=0;j<planes.length;j+=4) normalLengths[j/4] = Math.hypot(planes[j],planes[j+1],planes[j+2]);
     for (const tile of batch.tiles) {
       if (outsideView(planes,tile,batch.width)) continue;
       for (let i=4*tile.first, end=i+4*tile.count; i<end; i+=4) {
         const scale = Math.max(scales[i],scales[i+1],scales[i+2]);
         const depth = vp[3]*poses[i]+vp[7]*mirror*poses[i+1]+vp[11]*poses[i+2]+vp[15];
-        if (depth < -2*scale) continue;
+        const bound = meshRadius*scale;
+        let clipped = false;
+        for (let j=0;j<planes.length;j+=4) {
+          if (planes[j]*poses[i]+planes[j+1]*poses[i+1]+planes[j+2]*poses[i+2]+planes[j+3] < -bound*normalLengths[j/4]) {
+            clipped=true; break;
+          }
+        }
+        if (clipped) continue;
         const radius = focal*scale/Math.max(.01,depth-1.3*scale);
-        if (radius < .55) continue;
-        const lane = lanes[radius > 112 ? 0 : radius > 36 ? 1 : radius > 10 ? 2 : 3];
+        if (phone && radius < .55) continue;
+        const budget = .9 * Math.max(.01, depth-bound) / (focal*scale);
+        const level = phone ? (radius > 112 ? 0 : radius > 36 ? 1 : radius > 10 ? 2 : 3)
+          : (batch.errors[1] < budget ? 2 : batch.errors[0] < budget ? 1 : 0);
+        const lane = lanes[level];
         for (let j=0; j<4; j++) {
           lane.data[lane.used+j] = poses[i+j];
           lane.data[lane.used+4+j] = scales[i+j];
@@ -4181,7 +4221,7 @@ function drawRocks(VP, mirror = 1, focalPixels, planes) {
     }
   }
 }
-let grassDensity = 1;
+const grassDensity = 1;
 const stars = starScatter(), vStars = vao([{ loc: loc(STARS, 'aS'), size: 4, data: stars.S }, { loc: loc(STARS, 'aC'), size: 4, data: stars.C }]);
 let clouds;
 function bakeOceanAtlas(pixels = null) {
@@ -4262,16 +4302,33 @@ const reflectionVP = new Float32Array(16);
 // devices reuse the last reflection briefly while the view is steady.
 // Water normals, wakes and refraction still run at display cadence.
 let lastReflection=-Infinity;
-const mirrorView=new Float32Array(16), mirrorBounds=new Float32Array(4);
+// Reserve a little peripheral scenery inside the existing phone texture.
+// The main camera, its history and the underwater copy stay at their own FOV.
+const mirrorScale = phone ? .90 : 1;
+const mirrorView = new Float32Array(16), mirrorCrop = new Float32Array(4);
+const mirrorBounds = new Float32Array(4);
 const reflectedEye=new Float32Array(3), reflectedForward=new Float32Array(3);
-function refreshReflection(eye,forward,t,w,h) {
+function bindWaterView(shader, w, h, right, reuse) {
+  gl.uniform4fv(shader.u('uIntake'),bend.state.field);
+  gl.uniform2f(shader.u('uRes'),w,h);
+  gl.uniform2f(shader.u('uRightXZ'),right[0],right[2]);
+  gl.uniform1f(shader.u('uMirrorLevel'),reflectionLevel);
+  gl.uniform1f(shader.u('uMirrorScale'),mirrorScale);
+  gl.uniform4fv(shader.u('uMirrorBounds'),mirrorBounds);
+  gl.uniform1i(shader.u('uReuseMirror'),reuse);
+  if (reuse) gl.uniformMatrix4fv(shader.u('uPreviousMirror'),false,mirrorView);
+}
+function refreshReflection(eye,forward,t,w,h,tanX,tanY) {
   // At a slow cadence a fixed 24 Hz threshold can trigger the expensive
   // pass every frame, preventing the renderer from ever recovering.
   const interval=lightMode || renderScale<.9 ? 1/12 : 1/18;
   if (!touch || TEST || w!==reflW || h!==reflH || t<lastReflection || t-lastReflection>=interval) return true;
-  for(let i=0;i<3;i++)
-    if(Math.abs(eye[i]-reflectedEye[i])>.55 || Math.abs(forward[i]-reflectedForward[i])>.17) return true;
-  return false;
+  let turnSquared = 0;
+  for (let i=0; i<3; i++) {
+    if (Math.abs(eye[i]-reflectedEye[i]) > .55) return true;
+    turnSquared += (forward[i]-reflectedForward[i]) ** 2;
+  }
+  return turnSquared > mirrorTurnLimit(tanX,tanY,mirrorScale) ** 2;
 }
 function ensureRefl(w, h) {
   if (reflW === w && reflH === h) return;
@@ -5635,7 +5692,9 @@ let starDirection = SUN, starColor = SUNCOL, starTint = [1, 1, 1], cloudTint = s
 // baked afresh (the clock jumped) or the hand-set star restored to layer 0
 const shadowKeys = { angles: [0, 0], layers: [0, 2], blend: 0, stale: true, moved: false, pending: null };
 const animalShadow = createAnimalShadow(gl, TEST || lowMemoryPhone ? 1 : lightMode ? 160 : touch ? 256 : 384);
-let castStrength = 0;
+let castStrength = 0, shadowActor = null, shadowTime = -Infinity;
+const shadowOrigin = new Float32Array(3), shadowLight = new Float32Array(3);
+let shadowYaw = 0;
 function starAt(a) {
   const c = Math.cos(a), s = Math.sin(a), [x, y, z] = POLE, [u, v, w] = SUN, d = (u * x + v * y + w * z) * (1 - c);
   return [u * c + (y * w - z * v) * s + x * d, v * c + (z * u - x * w) * s + y * d, w * c + (x * v - y * u) * s + z * d];
@@ -5913,8 +5972,22 @@ function drawScene(eye, b, VP, mirror, t, opts) {
   if (opts.avatar && !landscapeOnly) drawFox(eye, VP, mirror, t);
   wildlife?.draw(planes, eye, t, p => common(p, eye, VP, mirror, t));
   common(RIDGE_TREES,eye,VP,mirror,t);
-  gl.bindVertexArray(far.trees.vao);
-  gl.drawArraysInstanced(gl.TRIANGLES,0,far.trees.vertices,far.trees.count);
+  let ridgeStart = null, ridgeCount = 0;
+  const ridge = far.trees;
+  for (const cell of ridge.cells) {
+    if (outsideView(planes,cell,ridge.width)) continue;
+    if (ridgeStart && ridgeStart.start+ridgeCount !== cell.start) {
+      gl.bindVertexArray(ridgeStart.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES,0,ridge.vertices,ridgeCount);
+      ridgeStart = null;
+    }
+    if (!ridgeStart) { ridgeStart=cell; ridgeCount=0; }
+    ridgeCount += cell.count;
+  }
+  if (ridgeStart) {
+    gl.bindVertexArray(ridgeStart.vao);
+    gl.drawArraysInstanced(gl.TRIANGLES,0,ridge.vertices,ridgeCount);
+  }
   const coverage = mirror > 0 && Boolean(post.ms) && !opts.crop;
   if (coverage) { gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true,true,true,false); }
   common(CANOPY, eye, VP, mirror, t);
@@ -6057,7 +6130,21 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   // skinning the entire character a second time for the depth pass.
   castStrength = avatar && ANIMAL_DEPTH && animalShadow && !player.swimming
     ? sm(.025,.14,lightDirection[1])*(1-.40*night)*(1-.68*storm) : 0;
-  if (castStrength) animalShadow.render(ANIMAL_DEPTH,fox,[player.x,foxPose.height,player.z],foxBasis(),lightDirection);
+  if (castStrength) {
+    const idle = player.grounded && fox.gait === 'Idle' && Math.hypot(player.vx,player.vz)<.03 && !bend.state.pose;
+    const reuseShadow = phone && idle && shadowActor === fox && t >= shadowTime && t-shadowTime < 1/30 &&
+      Math.hypot(player.x-shadowOrigin[0],foxPose.height-shadowOrigin[1],player.z-shadowOrigin[2]) < .02 &&
+      Math.abs(foxPose.yaw-shadowYaw) < .015 &&
+      Math.hypot(lightDirection[0]-shadowLight[0],lightDirection[1]-shadowLight[1],lightDirection[2]-shadowLight[2]) < .005;
+    if (!reuseShadow) {
+      shadowOrigin.set([player.x,foxPose.height,player.z]);
+      shadowLight.set(lightDirection);
+      shadowYaw = foxPose.yaw;
+      shadowActor = fox;
+      shadowTime = t;
+      animalShadow.render(ANIMAL_DEPTH,fox,shadowOrigin,foxBasis(),lightDirection);
+    }
+  } else shadowActor = null;
   updateAmbientLight(flash * storm * (0.3 + 0.7 * night));
   if (bladeContact && contactOn && fox && started) {
     bladeContact.advance(dt,player.x,foxPose.height,player.z,H(player.x,player.z),fox,foxBasis(),grass,p => {
@@ -6072,9 +6159,9 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
   const waterInView = liftedWater || flights.length ? [0,0,1,1] : waterBounds(wm.patches, VP, waterPlanes, outsideView, depthRange[0], w, h);
   const downsample = lowMemoryPhone ? 2 : 1;
   const rw = Math.max(1, w >> downsample), rh = Math.max(1, h >> downsample);
-  const refresh = waterInView && (camOverride || player.swimming || slide.ride.water || refreshReflection(cam.eye,b.f,t,rw,rh));
+  const refresh = waterInView && (camOverride || (!phone && (player.swimming || slide.ride.water)) || refreshReflection(cam.eye,b.f,t,rw,rh,tanX,tanY));
   const needMirror=refresh || ((liftedWater || flights.length) &&
-    (mirrorBounds[0]>0||mirrorBounds[1]>0||mirrorBounds[2]<1||mirrorBounds[3]<1));
+    (mirrorCrop[0]>0||mirrorCrop[1]>0||mirrorCrop[2]<1||mirrorCrop[3]<1));
   if (needMirror) {
     lastReflection=t;
     reflectedEye.set(cam.eye);
@@ -6088,15 +6175,22 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
     const outlet=outletAt(cam.eye[0],cam.eye[2]);
     if(outlet) reflectionLevel=outlet.level*(1-sm(outlet.width,outlet.width+metres(8),outlet.d));
     mirrorView.set(VP);
-    mirrorBounds.set(waterInView);
+    mirrorRegion(waterInView,mirrorScale,rw,rh,mirrorCrop,mirrorBounds);
     reflectionVP.set(VP);
     for (let i = 0; i < 4; i++) reflectionVP[12 + i] += 2 * reflectionLevel * VP[4 + i];
+    for (let i=0; i<16; i+=4) {
+      reflectionVP[i] *= mirrorScale;
+      reflectionVP[i+1] *= mirrorScale;
+    }
     ensureRefl(rw, rh);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, reflFbo); gl.viewport(0, 0, rw, rh);
-    gl.enable(gl.SCISSOR_TEST); scissorWater(waterInView, rw, rh);
+    gl.enable(gl.SCISSOR_TEST); scissorWater(mirrorCrop, rw, rh);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    drawScene([cam.eye[0], 2 * reflectionLevel - cam.eye[1], cam.eye[2]], b, reflectionVP, -1, t, { tanX, tanY, grass: false, px: rh / 800, jitter: jitter.offset, crop: waterInView, avatar, shadow });
+    drawScene([cam.eye[0], 2 * reflectionLevel - cam.eye[1], cam.eye[2]], b, reflectionVP, -1, t, {
+      tanX: tanX / mirrorScale, tanY: tanY / mirrorScale, grass: false, px: rh / 800,
+      jitter: [jitter.offset[0]*mirrorScale, jitter.offset[1]*mirrorScale], crop: mirrorCrop, avatar, shadow
+    });
     gl.disable(gl.SCISSOR_TEST);
     gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
   }
@@ -6118,16 +6212,8 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
       const first = shader.worldFrame !== frameNumber;
       common(shader, cam.eye, VP, 1, t);
       if (!first) return;
-      gl.uniform4fv(shader.u('uIntake'),bend.state.field);
       if (shader === WAKE_WATER) swimmerWake.bind(gl,shader);
-      gl.uniform2f(shader.u('uRes'), w, h);
-      gl.uniform2f(shader.u('uRightXZ'), b.r[0], b.r[2]);
-      gl.uniform1f(shader.u('uMirrorLevel'), reflectionLevel);
-      gl.uniform1i(shader.u('uReuseMirror'), !needMirror);
-      if (!needMirror) {
-        gl.uniformMatrix4fv(shader.u('uPreviousMirror'),false,mirrorView);
-        gl.uniform4fv(shader.u('uMirrorBounds'),mirrorBounds);
-      }
+      bindWaterView(shader,w,h,b.r,!needMirror);
     }
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, reflTex);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -6150,15 +6236,7 @@ function render(t, camOverride, glowTexture = texGlow, dt = 0) {
     // Resolve the lake too, so the lifted sheet refracts the actual wake.
     copyUnderwater(w,h,waterInView);
     common(current.shader,cam.eye,VP,1,t);
-    gl.uniform2f(current.shader.u('uRes'),w,h);
-    gl.uniform2f(current.shader.u('uRightXZ'),b.r[0],b.r[2]);
-    gl.uniform1f(current.shader.u('uMirrorLevel'),reflectionLevel);
-    gl.uniform4fv(current.shader.u('uIntake'),bend.state.field);
-    gl.uniform1i(current.shader.u('uReuseMirror'),!needMirror);
-    if(!needMirror){
-      gl.uniformMatrix4fv(current.shader.u('uPreviousMirror'),false,mirrorView);
-      gl.uniform4fv(current.shader.u('uMirrorBounds'),mirrorBounds);
-    }
+    bindWaterView(current.shader,w,h,b.r,!needMirror);
     gl.depthMask(true);
     for(const shot of flights)current.draw(shot.bend.state,shot.fluid.parcels);
     if(liftedWater)current.draw(bend.state,fluid?.parcels||[]);
@@ -6216,10 +6294,10 @@ function advanceWorld(dt) {
 // Use a wall-clock window so a struggling phone gets relief within seconds.
 // A single long frame (returning to the tab or starting a clip) cannot trigger a cut.
 let perfT = [], renderScale = 1, warm = 0, windowTime = 0, coolUntil = 0;
-const savedLimit = Number(readPreference('frameLimit') ?? (phone ? 30 : 0));
+const savedLimit = Number(readPreference('frameLimit') ?? (phone ? (lightMode ? 30 : 60) : 0));
 let frameLimit = [30, 40, 60].includes(savedLimit) ? savedLimit : 0;
 let nextFrameAt = 0;
-function adaptDensity(rawDt) {
+function adaptResolution(rawDt) {
   if (TEST || !started || document.hidden || rawDt <= 0 || rawDt > 1) return;
   warm += rawDt;
   if (warm < 1.5) return;
@@ -6231,24 +6309,23 @@ function adaptDensity(rawDt) {
   perfT = []; windowTime = 0;
   // A 40 fps cap on a 60 Hz monitor alternates one and two refreshes.
   const cadence = 1 / (frameLimit || 60);
-  const slow = med > cadence * 1.20 + (frameLimit === 40 ? .005 : 0) || p90 > cadence * (60 / 33);
+  const mean = ts.reduce((sum,seconds)=>sum+seconds,0)/ts.length;
+  const slow = med > cadence * 1.20 + (frameLimit === 40 ? .005 : 0) ||
+    (mean > cadence * 1.30 && p90 > cadence * (60 / 33));
   if (slow) {
     if (!touch && !lightMode && !reconstruct && warm >= coolUntil) {
       // Reduce shaded pixels while retaining the output size and foliage coverage.
       reconstruct = true;
       sceneSamples = reconstructionSamples;
-    } else if (med > cadence * (60 / 32)) {
-      sceneSamples = lightSamples;
-      renderScale = Math.max(0.72, renderScale * 0.86);
-      grassDensity = Math.max(0.30, grassDensity * 0.85);
-    } else if (sceneSamples>lightSamples) sceneSamples=lightSamples;
-    else if (grassDensity>0.65) grassDensity=Math.max(0.65,grassDensity*0.88);
-    else if (renderScale > 0.72) renderScale = Math.max(0.72, renderScale * 0.9);
-    else grassDensity = Math.max(0.30, grassDensity * 0.85);
+    } else if (sceneSamples > lightSamples) sceneSamples = lightSamples;
+    else if (renderScale > .72) {
+      // Quantized resolution steps avoid rebuilding the render targets for
+      // small timing fluctuations. Vegetation coverage stays at full density.
+      renderScale = Math.max(.72, Math.round((renderScale - .07)*100)/100);
+    }
     coolUntil = warm + 6;
   } else if (med < cadence * (60 / 57) && p90 < cadence * (frameLimit === 40 ? 1.40 : 60 / 52) && warm > coolUntil) {
-    if (renderScale < 1) renderScale = Math.min(1, renderScale * 1.06);
-    else if (grassDensity < 1) grassDensity = Math.min(1, grassDensity * 1.08);
+    if (renderScale < 1) renderScale = Math.min(1, Math.round((renderScale + .07)*100)/100);
     else if (sceneSamples !== (reconstruct ? reconstructionSamples : preferredSamples)) sceneSamples = reconstruct ? reconstructionSamples : preferredSamples;
     else if (reconstruct && !preferReconstruction) {
       reconstruct = false;
@@ -6263,7 +6340,7 @@ function frame(now) {
   if (cameraQueue && (document.hidden || !cameraQueue.ready(now))) return;
   if (frameLimit) {
     const interval = 1000 / frameLimit;
-    if (now + .5 < nextFrameAt) return;
+    if (now + 1.5 < nextFrameAt) return;
     if (!nextFrameAt || now - nextFrameAt >= interval) nextFrameAt = now;
     nextFrameAt += interval;
   }
@@ -6273,7 +6350,7 @@ function frame(now) {
   // The opaque title card covers the entire canvas. Keep polling for
   // controller start, but never queue hidden frames behind it on phones.
   if (capture?.viewing || (phone && !started)) return;
-  adaptDensity(elapsed);
+  adaptResolution(elapsed);
   const dt = Math.min(0.1, elapsed);
   const skyDt = started ? advanceDay(dt) : dt;
   // Cloud drift, condensate and the sun advance on the same eased lapse clock.

@@ -82,6 +82,9 @@ export function mobileCamera(gl, host, session = mobileSession(host)) {
     submit(now) {
       fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
       if (!fence) return stop();
+      // Send this frame now so the GPU can work while the browser handles
+      // input and HUD updates, retaining at most one frame in flight.
+      gl.flush();
       submitted = lastPoll = now;
       waiting = 0;
       if (lastTurn !== -Infinity && !reported) {

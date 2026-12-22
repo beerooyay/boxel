@@ -36,3 +36,26 @@ export function waterBounds(patches, vp, planes, outsideView, near, width, heigh
   return [Math.max(0, 0.5 + 0.5 * left - pad / width), Math.max(0, 0.5 + 0.5 * bottom - pad / height),
     Math.min(1, 0.5 + 0.5 * right + pad / width), Math.min(1, 0.5 + 0.5 * top + pad / height)];
 }
+
+// Project the water rectangle into a wider mirror, leaving the spare border
+// on either side for camera motion. Keep the scissor and its bilinear sample
+// limits separate: the last valid texel is half a pixel inside each edge.
+export function mirrorRegion(rect, scale, width, height, crop, limits) {
+  for (let axis = 0; axis < 2; axis++) {
+    const size = axis ? height : width;
+    const first = Math.floor(rect[axis] * scale * size);
+    const end = Math.ceil((1 - (1 - rect[axis+2]) * scale) * size);
+    crop[axis] = first / size;
+    crop[axis+2] = end / size;
+    limits[axis] = (first + .5) / size;
+    limits[axis+2] = (end - .5) / size;
+  }
+}
+
+// A narrow portrait lens can run out of cached scenery after just a few
+// degrees. Convert the smaller angular margin to a unit-vector chord.
+export function mirrorTurnLimit(tanX, tanY, scale) {
+  const horizontal = Math.atan(tanX/scale) - Math.atan(tanX);
+  const vertical = Math.atan(tanY/scale) - Math.atan(tanY);
+  return 2 * Math.sin(.5 * Math.min(horizontal,vertical));
+}
