@@ -126,3 +126,38 @@ fn distant_region_does_not_change_local_exchange() {
     }
     assert_eq!(b.resident(), 2 * a.resident());
 }
+
+#[test]
+fn local_certificate_contains_all_sample_errors_across_moving_sources() {
+    let mut fields =
+        [ConservativeField::new(0), ConservativeField::localized(512, false), ConservativeField::localized(512, true)];
+    let laws = laws();
+    let origin = [-24; 3];
+    let size = [48; 3];
+    for tick in 0..6 {
+        for (channel, value) in [(0, 26000), (1, 13000), (3, 4000)] {
+            for field in &mut fields {
+                assert_eq!(field.deposit([tick * 2 - 6, -1, 0], channel, value), value);
+                assert_eq!(field.deposit([1_000_000, -1, 0], channel, value), value);
+            }
+        }
+        for field in &mut fields {
+            field.step(&laws);
+        }
+        for field in &fields[1..] {
+            assert_eq!(field.totals(), fields[0].totals());
+            let local = field.error_window(origin, size);
+            for (i, &bound) in local.iter().enumerate() {
+                let p = [i % 48, i / 48 % 48, i / (48 * 48)].map(|x| x as i64 - 24);
+                assert!(bound <= field.bound());
+                for c in 0..CHANNELS {
+                    assert!(
+                        field.sample(p, c).abs_diff(fields[0].sample(p, c)) <= bound,
+                        "tick {tick}, pos {p:?}, channel {c}"
+                    );
+                }
+            }
+            assert_eq!(field.error_window([500_000; 3], [3; 3]), vec![0; 27]);
+        }
+    }
+}

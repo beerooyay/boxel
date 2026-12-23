@@ -1,3 +1,4 @@
+use crate::compact::CompactBrick;
 use crate::layout::{RegionKey, RegionPlan, region_key};
 use crate::operator::{brick, cell, shave};
 use crate::{Bank, CHANNELS, Crisp, DENOMINATOR, Layout, Raster};
@@ -135,8 +136,38 @@ impl Brick {
 /// Conservative bitplane storage. The discarded low-bit mass is retained in
 /// four integer ledgers and deterministically redistributed within the brick.
 pub(crate) struct ConservedBrick {
-    packed: Brick,
+    encoding: ConservedEncoding,
     residual: [u32; CHANNELS],
+    support: Option<Box<ResidualSupport>>,
+}
+
+enum ConservedEncoding {
+    Planes(Brick),
+    Exact(Box<CompactBrick>),
+}
+
+/// A nonzero-tail mask for each channel. Redistributing only over those
+/// cells conserves the ledger and exactly preserves the support on decode.
+struct ResidualSupport {
+    mask: [[u64; BRICK_CELLS / 64]; CHANNELS],
+    share: [u16; CHANNELS],
+    extra: [u16; CHANNELS],
+}
+
+impl ResidualSupport {
+    fn tail(&self, i: usize) -> u16 {
+        let channel = i % CHANNELS;
+        let cell = i / CHANNELS;
+        let word = cell / 64;
+        let bit = 1u64 << (cell % 64);
+        let mask = &self.mask[channel];
+        if mask[word] & bit == 0 {
+            return 0;
+        }
+        let rank =
+            mask[..word].iter().map(|word| word.count_ones()).sum::<u32>() + (mask[word] & (bit - 1)).count_ones();
+        self.share[channel] + u16::from(rank < u32::from(self.extra[channel]))
+    }
 }
 impl ConservedBrick {
     pub(crate) fn new(mut values: Box<Values>, crisp: Crisp) -> Self {
@@ -147,26 +178,128 @@ impl ConservedBrick {
             }
             shave(&mut values, crisp.mask());
         }
-        Self { packed: Brick::new(values, crisp, true), residual }
+        Self { encoding: ConservedEncoding::Planes(Brick::new(values, crisp, true)), residual, support: None }
+    }
+    pub(crate) fn new_supported(mut values: Box<Values>, crisp: Crisp) -> Self {
+        let saving = BRICK_VALUES * (8 - usize::from(crisp.keep())) / 8;
+        if saving <= std::mem::size_of::<ResidualSupport>() {
+            return Self::new(values, Crisp::lattice(8));
+        }
+        let mut residual = [0u32; CHANNELS];
+        let mut count = [0u32; CHANNELS];
+        let mut mask = [[0u64; BRICK_CELLS / 64]; CHANNELS];
+        for (i, &value) in values.iter().enumerate() {
+            let tail = value & !crisp.mask();
+            if tail != 0 {
+                let channel = i % CHANNELS;
+                let cell = i / CHANNELS;
+                residual[channel] += u32::from(tail);
+                count[channel] += 1;
+                mask[channel][cell / 64] |= 1u64 << (cell % 64);
+            }
+        }
+        let support = if residual.iter().all(|&r| r == 0) {
+            None
+        } else {
+            Some(Box::new(ResidualSupport {
+                mask,
+                share: std::array::from_fn(|c| (residual[c] / count[c].max(1)) as u16),
+                extra: std::array::from_fn(|c| (residual[c] % count[c].max(1)) as u16),
+            }))
+        };
+        shave(&mut values, crisp.mask());
+        Self { encoding: ConservedEncoding::Planes(Brick::new(values, crisp, true)), residual, support }
+    }
+    pub(crate) fn new_compact(values: Box<Values>) -> Self {
+        if let Some(compact) = CompactBrick::encode(&values) {
+            Self { encoding: ConservedEncoding::Exact(Box::new(compact)), residual: [0; CHANNELS], support: None }
+        } else {
+            Self::new(values, Crisp::lattice(8))
+        }
+    }
+    fn retained(&self, i: usize) -> u16 {
+        match &self.encoding {
+            ConservedEncoding::Planes(brick) => brick.read(i),
+            ConservedEncoding::Exact(brick) => brick.read(i),
+        }
     }
     pub(crate) fn read(&self, i: usize) -> u16 {
+        if let Some(support) = &self.support {
+            return self.retained(i) + support.tail(i);
+        }
         let residual = self.residual[i % CHANNELS];
         let share = residual / BRICK_CELLS as u32;
         let extra = u32::from((i / CHANNELS) < (residual % BRICK_CELLS as u32) as usize);
-        self.packed.read(i) + (share + extra) as u16
+        self.retained(i) + (share + extra) as u16
     }
     pub(crate) fn decode(&self) -> Box<Values> {
-        Box::new(std::array::from_fn(|i| self.read(i)))
+        if let ConservedEncoding::Exact(compact) = &self.encoding {
+            compact.decode()
+        } else if self.residual == [0; CHANNELS] {
+            let ConservedEncoding::Planes(brick) = &self.encoding else { unreachable!() };
+            let mut values = Box::new([0; BRICK_VALUES]);
+            brick.copy(0, values.as_mut());
+            values
+        } else if let Some(support) = &self.support {
+            let mut rank = [0u16; CHANNELS];
+            Box::new(std::array::from_fn(|i| {
+                let c = i % CHANNELS;
+                let cell = i / CHANNELS;
+                let value = self.retained(i);
+                if support.mask[c][cell / 64] & (1u64 << (cell % 64)) == 0 {
+                    return value;
+                }
+                let tail = support.share[c] + u16::from(rank[c] < support.extra[c]);
+                rank[c] += 1;
+                value + tail
+            }))
+        } else {
+            Box::new(std::array::from_fn(|i| self.read(i)))
+        }
     }
     pub(crate) fn totals(&self) -> [u64; CHANNELS] {
         let mut totals = self.residual.map(u64::from);
         for i in 0..BRICK_VALUES {
-            totals[i % CHANNELS] += u64::from(self.packed.read(i));
+            totals[i % CHANNELS] += u64::from(self.retained(i));
         }
         totals
     }
+    pub(crate) fn copy_into(&self, out: &mut [u16]) {
+        assert_eq!(out.len(), BRICK_VALUES);
+        if let ConservedEncoding::Planes(brick) = &self.encoding {
+            if self.residual == [0; CHANNELS] {
+                brick.copy(0, out);
+                return;
+            }
+        }
+        out.copy_from_slice(self.decode().as_ref());
+    }
     pub(crate) fn bytes(&self) -> usize {
-        self.packed.bytes() + std::mem::size_of_val(&self.residual)
+        let payload = match &self.encoding {
+            ConservedEncoding::Planes(brick) => brick.bytes(),
+            ConservedEncoding::Exact(brick) => brick.bytes(),
+        };
+        payload
+            + std::mem::size_of_val(&self.residual)
+            + self.support.as_ref().map_or(0, |_| std::mem::size_of::<ResidualSupport>())
+    }
+
+    pub(crate) fn append_render_record(&self, bytes: &mut Vec<u8>) {
+        // Byte offsets are 8-aligned, and raw fallback records have an
+        // 8-byte header so the GPU can use aligned ushort4 loads.
+        match &self.encoding {
+            ConservedEncoding::Exact(compact) => {
+                bytes.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]);
+                compact.append(bytes);
+            }
+            ConservedEncoding::Planes(_) => {
+                bytes.extend_from_slice(&[0; 8]);
+                for value in self.decode().iter() {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+        bytes.resize(bytes.len().next_multiple_of(8), 0);
     }
 }
 
@@ -551,6 +684,34 @@ impl Dense {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn support_codec_preserves_zeros_totals_and_tail_bounds() {
+        for seed in 0..16usize {
+            let original: Values =
+                std::array::from_fn(
+                    |i| {
+                        if (i + seed) % (seed + 2) == 0 { ((i * 31337 + seed) & 65535) as u16 } else { 0 }
+                    },
+                );
+            let mut totals = [0u64; CHANNELS];
+            for (i, &value) in original.iter().enumerate() {
+                totals[i % CHANNELS] += u64::from(value);
+            }
+            for keep in 0..=8 {
+                let crisp = Crisp::lattice(keep);
+                let brick = ConservedBrick::new_supported(Box::new(original), crisp);
+                let decoded = brick.decode();
+                assert_eq!(brick.totals(), totals);
+                assert!(brick.bytes() <= BRICK_VALUES * 2 + 16);
+                for (i, (&decoded, &original)) in decoded.iter().zip(&original).enumerate() {
+                    assert_eq!(decoded, brick.read(i));
+                    assert_eq!(decoded == 0, original == 0);
+                    assert!(decoded.abs_diff(original) <= !crisp.mask());
+                }
+            }
+        }
+    }
+
     #[test]
     fn packed_precision_roundtrips_all_lanes() {
         let original: Values = std::array::from_fn(|i| ((i as u32 * 31337 + 6123) & 65535) as u16);

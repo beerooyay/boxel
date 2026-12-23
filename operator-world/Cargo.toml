@@ -16,3 +16,7 @@ required-features = ["metal-preview"]
 [[example]]
 name = "flux_bench"
 required-features = ["flux-bench", "praetor"]
+
+[[example]]
+name = "compact_metal"
+required-features = ["metal-preview"]

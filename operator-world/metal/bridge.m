@@ -19,8 +19,8 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> d,id<MTLLibrary> lib,N
 @interface BoxelPreview:NSObject
 @property id<MTLDevice> device;
 @property id<MTLCommandQueue> queue;
-@property id<MTLComputePipelineState> denseRender,sparseRender,transport,deposit,surfaceDense,surfaceSparse,lowDense,lowSparse,compositeDense,compositeSparse;
-@property id<MTLBuffer> denseA,denseB,hostDense,pages,atlas,materials,weights,events,output,surface,low,lowDepth;
+@property id<MTLComputePipelineState> denseRender,sparseRender,compactRender,unpackCompact,relocateCompact,transport,deposit,surfaceDense,surfaceSparse,surfaceCompact,lowDense,lowSparse,lowCompact,compositeDense,compositeSparse,compositeCompact;
+@property id<MTLBuffer> denseA,denseB,hostDense,pages,atlas,decoded,compactOffsets,materials,weights,events,output,surface,low,lowDepth;
 @property uint32_t side,width,height;
 @property BOOL flip;
 @end
@@ -38,11 +38,17 @@ void *boxel_metal_create(const char *src,size_t len,uint32_t side,uint32_t width
         id<MTLLibrary> lib=[ctx.device newLibraryWithSource:source options:options error:&error];
         if(!lib){fprintf(stderr,"Metal shader: %s\n",error.localizedDescription.UTF8String);return NULL;}
         ctx.denseRender=pipeline(ctx.device,lib,@"render_dense");ctx.sparseRender=pipeline(ctx.device,lib,@"render_sparse");
+        ctx.compactRender=pipeline(ctx.device,lib,@"render_compact");
+        ctx.unpackCompact=pipeline(ctx.device,lib,@"unpack_compact_atlas");
+        ctx.relocateCompact=pipeline(ctx.device,lib,@"relocate_compact_pages");
+        ctx.surfaceCompact=pipeline(ctx.device,lib,@"surface_compact");
+        ctx.lowCompact=pipeline(ctx.device,lib,@"volume_compact_low");
+        ctx.compositeCompact=pipeline(ctx.device,lib,@"composite_compact");
         ctx.transport=pipeline(ctx.device,lib,@"step_dense");ctx.deposit=pipeline(ctx.device,lib,@"deposit_dense");
         ctx.surfaceDense=pipeline(ctx.device,lib,@"surface_dense");ctx.surfaceSparse=pipeline(ctx.device,lib,@"surface_sparse");
         ctx.lowDense=pipeline(ctx.device,lib,@"volume_dense_low");ctx.lowSparse=pipeline(ctx.device,lib,@"volume_sparse_low");
         ctx.compositeDense=pipeline(ctx.device,lib,@"composite_dense");ctx.compositeSparse=pipeline(ctx.device,lib,@"composite_sparse");
-        if(!ctx.denseRender||!ctx.sparseRender||!ctx.transport||!ctx.deposit||!ctx.surfaceDense||!ctx.surfaceSparse||!ctx.lowDense||!ctx.lowSparse||!ctx.compositeDense||!ctx.compositeSparse)return NULL;
+        if(!ctx.denseRender||!ctx.sparseRender||!ctx.compactRender||!ctx.unpackCompact||!ctx.relocateCompact||!ctx.surfaceCompact||!ctx.lowCompact||!ctx.compositeCompact||!ctx.transport||!ctx.deposit||!ctx.surfaceDense||!ctx.surfaceSparse||!ctx.lowDense||!ctx.lowSparse||!ctx.compositeDense||!ctx.compositeSparse)return NULL;
         size_t w=side+2,dense_bytes=w*w*w*8;
         // Keep the reference GPU state resident between frames; the CPU paths
         // need a separate staging buffer and only allocate it on first use.
@@ -69,19 +75,25 @@ void boxel_metal_reset(void *ptr){@autoreleasepool {
     BoxelPreview *ctx=(__bridge BoxelPreview*)ptr;
     if(ctx.denseA){memset(ctx.denseA.contents,0,ctx.denseA.length);memset(ctx.denseB.contents,0,ctx.denseB.length);}ctx.flip=NO;
 }}
-// mode: 0 CPU dense, 1 CPU sparse atlas, 2 GPU dense step and render.
-int boxel_metal_frame(void *ptr,uint32_t mode,const uint16_t *samples,size_t sample_count,const uint32_t *pages,size_t page_count,const uint32_t *events,size_t event_count,const SceneParams *params,uint8_t *rgba,MetalMetrics *metrics){
+// mode: 0 CPU dense, 1 CPU sparse atlas, 2 GPU dense step and render, 3 direct compact atlas, 4 unpacked compact atlas. Samples are bytes.
+int boxel_metal_frame(void *ptr,uint32_t mode,const uint8_t *samples,size_t sample_count,const uint32_t *pages,size_t page_count,const uint32_t *offsets,size_t offset_count,const uint32_t *events,size_t event_count,const SceneParams *params,uint8_t *rgba,MetalMetrics *metrics){
     @autoreleasepool {
         BoxelPreview *ctx=(__bridge BoxelPreview*)ptr;double begin=now_ms();
         id<MTLBuffer> state=nil;id<MTLCommandBuffer> sim=nil;
         if(mode==0){
-            id<MTLBuffer> b=ctx.hostDense;if(!ensure_buffer(ctx.device,&b,sample_count*2))return -1;ctx.hostDense=b;
-            memcpy(b.contents,samples,sample_count*2);state=b;
-        }else if(mode==1){
+            id<MTLBuffer> b=ctx.hostDense;if(!ensure_buffer(ctx.device,&b,sample_count))return -1;ctx.hostDense=b;
+            memcpy(b.contents,samples,sample_count);state=b;
+        }else if(mode==1||mode==3||mode==4){
             id<MTLBuffer> b=ctx.pages,a=ctx.atlas;
-            if(!ensure_buffer(ctx.device,&b,page_count*4)||!ensure_buffer(ctx.device,&a,sample_count*2))return -1;
+            if(!ensure_buffer(ctx.device,&b,page_count*4)||!ensure_buffer(ctx.device,&a,sample_count))return -1;
             ctx.pages=b;ctx.atlas=a;
-            memcpy(b.contents,pages,page_count*4);if(sample_count)memcpy(a.contents,samples,sample_count*2);state=a;
+            memcpy(b.contents,pages,page_count*4);if(sample_count)memcpy(a.contents,samples,sample_count);state=a;
+            if(mode==4){
+                id<MTLBuffer> offsetsBuffer=ctx.compactOffsets,decoded=ctx.decoded;
+                if(!ensure_buffer(ctx.device,&offsetsBuffer,offset_count*4)||!ensure_buffer(ctx.device,&decoded,offset_count*4096))return -1;
+                ctx.compactOffsets=offsetsBuffer;ctx.decoded=decoded;
+                if(offset_count)memcpy(offsetsBuffer.contents,offsets,offset_count*4);
+            }
         }else{
             if(!ctx.denseA||!ctx.denseB||!ctx.materials)return -3;
             id<MTLBuffer> e=ctx.events;if(!ensure_buffer(ctx.device,&e,event_count*32))return -1;ctx.events=e;
@@ -103,10 +115,25 @@ int boxel_metal_frame(void *ptr,uint32_t mode,const uint16_t *samples,size_t sam
             [enc dispatchThreads:MTLSizeMake(side,side,side) threadsPerThreadgroup:MTLSizeMake(8,8,2)];[enc endEncoding];
             [sim commit];state=next;ctx.flip=!ctx.flip;
         }
+        if(mode==4){
+            sim=[ctx.queue commandBuffer];
+            if(offset_count){
+                id<MTLComputeCommandEncoder> unpack=[sim computeCommandEncoder];
+                [unpack setComputePipelineState:ctx.unpackCompact];
+                [unpack setBuffer:ctx.atlas offset:0 atIndex:0];[unpack setBuffer:ctx.compactOffsets offset:0 atIndex:1];[unpack setBuffer:ctx.decoded offset:0 atIndex:2];
+                uint32_t count=(uint32_t)offset_count;[unpack setBytes:&count length:4 atIndex:3];
+                [unpack dispatchThreads:MTLSizeMake(offset_count*512,1,1) threadsPerThreadgroup:MTLSizeMake(128,1,1)];[unpack endEncoding];
+            }
+            id<MTLComputeCommandEncoder> relocate=[sim computeCommandEncoder];
+            [relocate setComputePipelineState:ctx.relocateCompact];[relocate setBuffer:ctx.atlas offset:0 atIndex:0];[relocate setBuffer:ctx.pages offset:0 atIndex:1];
+            uint32_t pageCount=(uint32_t)page_count;[relocate setBytes:&pageCount length:4 atIndex:2];
+            [relocate dispatchThreads:MTLSizeMake(page_count,1,1) threadsPerThreadgroup:MTLSizeMake(128,1,1)];[relocate endEncoding];
+            [sim commit];state=ctx.decoded;
+        }
         id<MTLCommandBuffer> render=[ctx.queue commandBuffer];
         // The dense pipeline does not access the page buffer; bind a valid dummy.
-        id<MTLBuffer> table=mode==1?ctx.pages:ctx.weights;
-        id<MTLComputePipelineState> direct=mode==1?ctx.sparseRender:ctx.denseRender;
+        id<MTLBuffer> table=(mode==1||mode==3||mode==4)?ctx.pages:ctx.weights;
+        id<MTLComputePipelineState> direct=mode==3?ctx.compactRender:((mode==1||mode==4)?ctx.sparseRender:ctx.denseRender);
         if(params->mode==1){
             size_t loW=(ctx.width+1)/2,loH=(ctx.height+1)/2;
             if(!ctx.surface)ctx.surface=buffer(ctx.device,(size_t)ctx.width*ctx.height*16);
@@ -114,14 +141,14 @@ int boxel_metal_frame(void *ptr,uint32_t mode,const uint16_t *samples,size_t sam
             if(!ctx.lowDepth)ctx.lowDepth=buffer(ctx.device,loW*loH*4);
             if(!ctx.surface||!ctx.low||!ctx.lowDepth)return -1;
             id<MTLComputeCommandEncoder> s=[render computeCommandEncoder];
-            [s setComputePipelineState:mode==1?ctx.surfaceSparse:ctx.surfaceDense];
+            [s setComputePipelineState:mode==3?ctx.surfaceCompact:((mode==1||mode==4)?ctx.surfaceSparse:ctx.surfaceDense)];
             [s setBuffer:state offset:0 atIndex:0];[s setBuffer:table offset:0 atIndex:1];[s setBuffer:ctx.surface offset:0 atIndex:2];[s setBytes:params length:sizeof(*params) atIndex:3];
             [s dispatchThreads:MTLSizeMake(ctx.width,ctx.height,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];[s endEncoding];
             id<MTLComputeCommandEncoder> l=[render computeCommandEncoder];
-            [l setComputePipelineState:mode==1?ctx.lowSparse:ctx.lowDense];[l setBuffer:state offset:0 atIndex:0];[l setBuffer:table offset:0 atIndex:1];[l setBuffer:ctx.low offset:0 atIndex:2];[l setBytes:params length:sizeof(*params) atIndex:3];[l setBuffer:ctx.lowDepth offset:0 atIndex:4];
+            [l setComputePipelineState:mode==3?ctx.lowCompact:((mode==1||mode==4)?ctx.lowSparse:ctx.lowDense)];[l setBuffer:state offset:0 atIndex:0];[l setBuffer:table offset:0 atIndex:1];[l setBuffer:ctx.low offset:0 atIndex:2];[l setBytes:params length:sizeof(*params) atIndex:3];[l setBuffer:ctx.lowDepth offset:0 atIndex:4];
             [l dispatchThreads:MTLSizeMake(loW,loH,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];[l endEncoding];
             id<MTLComputeCommandEncoder> c=[render computeCommandEncoder];
-            [c setComputePipelineState:mode==1?ctx.compositeSparse:ctx.compositeDense];[c setBuffer:state offset:0 atIndex:0];[c setBuffer:table offset:0 atIndex:1];[c setBuffer:ctx.output offset:0 atIndex:2];[c setBytes:params length:sizeof(*params) atIndex:3];[c setBuffer:ctx.surface offset:0 atIndex:4];[c setBuffer:ctx.low offset:0 atIndex:5];[c setBuffer:ctx.lowDepth offset:0 atIndex:6];
+            [c setComputePipelineState:mode==3?ctx.compositeCompact:((mode==1||mode==4)?ctx.compositeSparse:ctx.compositeDense)];[c setBuffer:state offset:0 atIndex:0];[c setBuffer:table offset:0 atIndex:1];[c setBuffer:ctx.output offset:0 atIndex:2];[c setBytes:params length:sizeof(*params) atIndex:3];[c setBuffer:ctx.surface offset:0 atIndex:4];[c setBuffer:ctx.low offset:0 atIndex:5];[c setBuffer:ctx.lowDepth offset:0 atIndex:6];
             [c dispatchThreads:MTLSizeMake(ctx.width,ctx.height,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];[c endEncoding];
         }else{
             id<MTLComputeCommandEncoder> enc=[render computeCommandEncoder];[enc setComputePipelineState:direct];
@@ -146,5 +173,5 @@ int boxel_metal_read_state(void *ptr,uint16_t *out,size_t count){@autoreleasepoo
 
 size_t boxel_metal_buffers(void *ptr){@autoreleasepool{
     BoxelPreview *c=(__bridge BoxelPreview*)ptr;
-    return c.denseA.length+c.denseB.length+c.hostDense.length+c.pages.length+c.atlas.length+c.materials.length+c.weights.length+c.events.length+c.output.length+c.surface.length+c.low.length+c.lowDepth.length;
+    return c.denseA.length+c.denseB.length+c.hostDense.length+c.pages.length+c.atlas.length+c.decoded.length+c.compactOffsets.length+c.materials.length+c.weights.length+c.events.length+c.output.length+c.surface.length+c.low.length+c.lowDepth.length;
 }}

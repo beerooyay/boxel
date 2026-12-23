@@ -1,7 +1,7 @@
 //! Host-side Metal bridge for the animated operator-world research renderer.
 //! The reference GPU simulation stores its complete state on device between
 //! frames. The sparse path stages only the current render-window brick atlas.
-use crate::{Bank, Dense, RenderAtlas};
+use crate::{Bank, Dense, RenderAtlas, flux::CompactRenderAtlas};
 use std::{ffi::c_void, ptr::NonNull};
 
 #[repr(C)]
@@ -55,10 +55,12 @@ unsafe extern "C" {
     fn boxel_metal_frame(
         ctx: *mut c_void,
         mode: u32,
-        samples: *const u16,
+        samples: *const u8,
         sample_count: usize,
         pages: *const u32,
         page_count: usize,
+        offsets: *const u32,
+        offset_count: usize,
         events: *const GpuDeposit,
         event_count: usize,
         params: *const SceneParams,
@@ -141,11 +143,12 @@ impl Renderer {
             unused: 0.,
         }
     }
-    fn frame(
+    fn frame_bytes(
         &mut self,
         mode: u32,
-        samples: &[u16],
+        samples: &[u8],
         pages: &[u32],
+        offsets: &[u32],
         events: &[GpuDeposit],
         p: &SceneParams,
         rgba: &mut [u8],
@@ -171,6 +174,8 @@ impl Renderer {
                 samples.len(),
                 pages.as_ptr(),
                 pages.len(),
+                offsets.as_ptr(),
+                offsets.len(),
                 events.as_ptr(),
                 events.len(),
                 p,
@@ -182,6 +187,43 @@ impl Renderer {
             return Err(format!("Metal render failed ({result})"));
         }
         Ok(m)
+    }
+    fn frame(
+        &mut self,
+        mode: u32,
+        samples: &[u16],
+        pages: &[u32],
+        events: &[GpuDeposit],
+        p: &SceneParams,
+        rgba: &mut [u8],
+    ) -> Result<MetalMetrics, String> {
+        let bytes =
+            unsafe { std::slice::from_raw_parts(samples.as_ptr().cast::<u8>(), std::mem::size_of_val(samples)) };
+        self.frame_bytes(mode, bytes, pages, &[], events, p, rgba)
+    }
+    pub fn compact(
+        &mut self,
+        atlas: &CompactRenderAtlas,
+        p: &SceneParams,
+        rgba: &mut [u8],
+    ) -> Result<MetalMetrics, String> {
+        if atlas.pages.len() != (self.side / 8).pow(3) {
+            return Err("invalid compact atlas".into());
+        }
+        self.frame_bytes(3, &atlas.records, &atlas.pages, &[], &[], p, rgba)
+    }
+    /// Decode the compact camera-window bricks once on-device, then use the
+    /// native sparse trilinear renderer. Decode time is in simulation_ms.
+    pub fn compact_cached(
+        &mut self,
+        atlas: &CompactRenderAtlas,
+        p: &SceneParams,
+        rgba: &mut [u8],
+    ) -> Result<MetalMetrics, String> {
+        if atlas.pages.len() != (self.side / 8).pow(3) {
+            return Err("invalid compact atlas".into());
+        }
+        self.frame_bytes(4, &atlas.records, &atlas.pages, &atlas.offsets, &[], p, rgba)
     }
     pub fn cpu_dense(&mut self, dense: &Dense, p: &SceneParams, rgba: &mut [u8]) -> Result<MetalMetrics, String> {
         if dense.padded_samples().len() != (self.side + 2).pow(3) * 4 {

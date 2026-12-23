@@ -1,7 +1,8 @@
 //! Conservative nonlinear exchange. Each face is evaluated once and its signed
 //! transfer is applied to both cells. The four channels are independent here.
+use crate::certificate::LossHistory;
 use crate::volume::ConservedBrick;
-use crate::{BRICK_CELLS, BRICK_VALUES, BrickKey, CHANNELS, Crisp};
+use crate::{BRICK_CELLS, BRICK_VALUES, BrickKey, CHANNELS, Crisp, RenderAtlas};
 use std::collections::{BTreeMap, BTreeSet};
 
 const BINS: usize = 16;
@@ -104,6 +105,20 @@ unsafe extern "C" {
 
 type Values = [u16; BRICK_VALUES];
 
+/// Sparse page table with byte offsets into exact variable-length records.
+#[derive(Default)]
+pub struct CompactRenderAtlas {
+    pub(crate) pages: Vec<u32>,
+    pub(crate) records: Vec<u8>,
+    pub(crate) offsets: Vec<u32>,
+}
+
+impl CompactRenderAtlas {
+    pub fn bytes(&self) -> usize {
+        self.pages.len() * 4 + self.records.len() + self.offsets.len() * 4
+    }
+}
+
 /// Sparse closed-system transport. Six alternating matchings tile the global
 /// lattice faces. An edge belongs to exactly one matching and no cell belongs
 /// to two simultaneous exchanges. Compression preserves each channel total.
@@ -111,11 +126,68 @@ pub struct ConservativeField {
     bricks: BTreeMap<BrickKey, ConservedBrick>,
     tolerance: u16,
     bound: u16,
+    support_preserving: bool,
+    lossless_compact: bool,
+    history: Option<LossHistory>,
 }
 
 impl ConservativeField {
     pub fn new(tolerance: u16) -> Self {
-        Self { bricks: BTreeMap::new(), tolerance, bound: 0 }
+        Self {
+            bricks: BTreeMap::new(),
+            tolerance,
+            bound: 0,
+            support_preserving: false,
+            lossless_compact: false,
+            history: None,
+        }
+    }
+
+    /// Enable spatial certificates from the start of a simulation.
+    pub fn localized(tolerance: u16, support_preserving: bool) -> Self {
+        Self { support_preserving, history: Some(LossHistory::default()), ..Self::new(tolerance) }
+    }
+
+    /// Lossless variable-width storage of the exact physical state.
+    pub fn compact_exact() -> Self {
+        Self { lossless_compact: true, ..Self::new(0) }
+    }
+
+    /// Restore a field from an exact brick snapshot. Zero bricks need no
+    /// allocation. This starts a new zero-error reference epoch.
+    pub fn from_exact_bricks(bricks: impl IntoIterator<Item = (BrickKey, Box<Values>)>, compact: bool) -> Self {
+        let mut field = if compact { Self::compact_exact() } else { Self::new(0) };
+        for (key, values) in bricks {
+            assert!(key.0.iter().all(|v| (-125_000_000_000..=125_000_000_000).contains(v)));
+            if values.iter().all(|&v| v == 0) {
+                continue;
+            }
+            let brick = if compact {
+                ConservedBrick::new_compact(values)
+            } else {
+                ConservedBrick::new(values, Crisp::lattice(8))
+            };
+            assert!(field.bricks.insert(key, brick).is_none(), "duplicate brick in exact snapshot");
+        }
+        field
+    }
+
+    pub fn certificate_bytes(&self) -> usize {
+        self.history.as_ref().map_or(0, LossHistory::bytes)
+    }
+
+    /// A window certificate against the same event and operator sequence.
+    /// Ordinary fields without a loss history return their global bound.
+    pub fn error_window(&self, origin: [i64; 3], size: [usize; 3]) -> Vec<u16> {
+        self.history.as_ref().map_or_else(
+            || {
+                vec![
+                    self.bound;
+                    size.into_iter().try_fold(1usize, |a, b| a.checked_mul(b)).expect("certificate window overflow")
+                ]
+            },
+            |history| history.window(origin, size),
+        )
     }
 
     pub fn bound(&self) -> u16 {
@@ -148,6 +220,50 @@ impl ConservativeField {
         self.bricks.get(&BrickKey::containing(p)).map_or(0, |brick| brick.read(i))
     }
 
+    fn render_pages(&self, origin: [i64; 3], side: usize) -> impl Iterator<Item = (usize, &ConservedBrick)> {
+        assert!(side > 0 && side % 8 == 0 && origin.iter().all(|v| v % 8 == 0));
+        let n = side / 8;
+        let base = BrickKey::containing(origin).0;
+        self.bricks.iter().filter_map(move |(key, brick)| {
+            let q: [i128; 3] = std::array::from_fn(|i| i128::from(key.0[i]) - i128::from(base[i]));
+            if q.iter().any(|&v| v < 0 || v >= n as i128) {
+                return None;
+            }
+            let [x, y, z] = q.map(|v| v as usize);
+            Some(((z * n + y) * n + x, brick))
+        })
+    }
+
+    pub fn render_atlas(&self, origin: [i64; 3], side: usize, atlas: &mut RenderAtlas) {
+        let count = (side / 8).checked_pow(3).expect("render region too large");
+        atlas.pages.resize(count, u32::MAX);
+        atlas.pages.fill(u32::MAX);
+        atlas.values.clear();
+        for (page, brick) in self.render_pages(origin, side) {
+            atlas.pages[page] = u32::try_from(atlas.values.len() / BRICK_VALUES).expect("atlas too large");
+            let start = atlas.values.len();
+            atlas.values.resize(start + BRICK_VALUES, 0);
+            brick.copy_into(&mut atlas.values[start..]);
+        }
+    }
+
+    pub fn compact_render_atlas(&self, origin: [i64; 3], side: usize, atlas: &mut CompactRenderAtlas) {
+        let count = (side / 8).checked_pow(3).expect("render region too large");
+        atlas.pages.resize(count, u32::MAX);
+        atlas.pages.fill(u32::MAX);
+        atlas.records.clear();
+        atlas.offsets.clear();
+        for (page, brick) in self.render_pages(origin, side) {
+            let offset = u32::try_from(atlas.records.len()).expect("atlas too large");
+            assert_ne!(offset, u32::MAX);
+            atlas.pages[page] = offset;
+            let slot = u32::try_from(atlas.offsets.len()).expect("atlas too large");
+            atlas.offsets.push(offset);
+            brick.append_render_record(&mut atlas.records);
+            atlas.records[offset as usize + 4..offset as usize + 8].copy_from_slice(&slot.to_le_bytes());
+        }
+    }
+
     /// Returns the accepted quantity, explicitly accounting for saturation.
     pub fn deposit(&mut self, p: [i64; 3], channel: usize, amount: u16) -> u16 {
         assert!(p.iter().all(|v| (-1_000_000_000_000..=1_000_000_000_000).contains(v)));
@@ -174,21 +290,39 @@ impl ConservativeField {
         // Both the original tail and the restored tail lie in [0, Q-1].
         let crisp = Crisp::choose(u16::MAX, allowance);
         let mut loss = 0;
+        let mut local_losses = Vec::new();
         self.bricks = active
             .into_iter()
             .map(|(key, values)| {
                 if crisp.keep() == 8 {
-                    return (key, ConservedBrick::new(values, crisp));
+                    let brick = if self.lossless_compact {
+                        ConservedBrick::new_compact(values)
+                    } else {
+                        ConservedBrick::new(values, crisp)
+                    };
+                    return (key, brick);
                 }
                 let before = values.clone();
-                let brick = ConservedBrick::new(values, crisp);
+                let brick = if self.support_preserving {
+                    ConservedBrick::new_supported(values, crisp)
+                } else {
+                    ConservedBrick::new(values, crisp)
+                };
+                let mut local_loss = 0;
                 for (i, value) in before.iter().enumerate() {
-                    loss = loss.max(value.abs_diff(brick.read(i)));
+                    local_loss = local_loss.max(value.abs_diff(brick.read(i)));
+                }
+                loss = loss.max(local_loss);
+                if self.history.is_some() && local_loss > 0 {
+                    local_losses.push((key, local_loss));
                 }
                 (key, brick)
             })
             .collect();
         self.bound += loss;
+        if let Some(history) = &mut self.history {
+            history.record(local_losses);
+        }
     }
 }
 

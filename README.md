@@ -14,7 +14,7 @@ Blaize Rouyea and Corey Bourgeois developed the underlying theory in their Octob
 
 ## Prism
 
-Prism is RB Labs’ independent 3D simulation and rendering research architecture, housed in the [`operator-world` crate](operator-world). [Invention disclosure](operator-world/INVENTION.md) · [Prism research specification](operator-world/PRISM.md) · [Metal frame experiments](operator-world/results/metal/README.md) · [Conservative learned operators](operator-world/results/prism/README.md).
+Prism is RB Labs’ independent 3D simulation and rendering research architecture, housed in the [`operator-world` crate](operator-world). [Invention disclosure](operator-world/INVENTION.md) · [Prism research specification](operator-world/PRISM.md) · [Exact physical world memory experiments](operator-world/results/spatial-precision/README.md) · [Metal frame experiments](operator-world/results/metal/README.md) · [Conservative learned operators](operator-world/results/prism/README.md).
 
 ## What distinguishes Boxel
 

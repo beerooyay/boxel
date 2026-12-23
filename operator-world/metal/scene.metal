@@ -35,21 +35,61 @@ inline float4 dense_voxel(device const ushort4 *data,int3 p,uint n){
     uint3 q=uint3(p)+1;uint w=n+2;return float4(data[(q.z*w+q.y)*w+q.x])*(1.f/65535.f);
 }
 inline uint page_id(device const uint *pages,uint3 b,uint n){uint w=n/8;return pages[(b.z*w+b.y)*w+b.x];}
-inline float4 sparse_voxel(device const ushort4 *data,device const uint *pages,int3 p,uint n){
+inline uint read16(device const uchar *p){return uint(p[0])|(uint(p[1])<<8);}
+inline uint read32(device const uchar *p){return read16(p)|(read16(p+2)<<16);}
+inline ushort4 compact_voxel(device const ushort4 *data,uint slot,uint cell){
+    device const uchar *record=(device const uchar*)data+slot;
+    if(record[0]==0)return ((device const ushort4*)(record+8))[cell];
+    device const uchar *offsets=record+8;
+    uint lane=cell%64,slice=(cell/64)*4;
+    ushort4 result=0;
+    for(uint c=0;c<4;c++){
+        device const uchar *p=offsets+64+read16(offsets+2*(slice+c));
+        uint tag=uint(*p++),bits=tag&31,base=0,rank=lane;
+        if(tag&32){base=read16(p);p+=2;}
+        if(tag&64){
+            uint lo=read32(p),hi=read32(p+4);p+=8;
+            uint mask=lane<32?lo:hi,bit=1u<<(lane%32);
+            if(!(mask&bit))continue;
+            rank=popcount(mask&(bit-1))+(lane<32?0u:popcount(lo));
+        }
+        if(bits==0){result[c]=ushort(base);continue;}
+        uint start=rank*bits,shift=start%8,count=(shift+bits+7)/8;
+        p+=start/8;
+        uint word=uint(p[0]);
+        if(count>1)word|=uint(p[1])<<8;
+        if(count>2)word|=uint(p[2])<<16;
+        result[c]=ushort(base+((word>>shift)&((1u<<bits)-1)));
+    }
+    return result;
+}
+kernel void unpack_compact_atlas(device const ushort4 *records [[buffer(0)]],device const uint *offsets [[buffer(1)]],device ushort4 *out [[buffer(2)]],constant uint &count [[buffer(3)]],uint i [[thread_position_in_grid]]){
+    if(i>=count*512u)return;
+    out[i]=compact_voxel(records,offsets[i/512u],i%512u);
+}
+kernel void relocate_compact_pages(device const uchar *records [[buffer(0)]],device uint *pages [[buffer(1)]],constant uint &count [[buffer(2)]],uint i [[thread_position_in_grid]]){
+    if(i>=count)return;
+    uint offset=pages[i];
+    if(offset!=0xffffffffu)pages[i]=read32(records+offset+4);
+}
+template<bool Compact> inline float4 atlas_voxel(device const ushort4 *data,uint slot,uint cell){
+    if(Compact)return float4(compact_voxel(data,slot,cell))*(1.f/65535.f);
+    return float4(data[slot*512+cell])*(1.f/65535.f);
+}
+template<bool Compact> inline float4 sparse_voxel(device const ushort4 *data,device const uint *pages,int3 p,uint n){
     if(any(p<0)||any(p>=int(n)))return float4(0);
     uint3 q=uint3(p),b=q/8,local=q%8;uint slot=page_id(pages,b,n);
     if(slot==0xffffffffu)return float4(0);
-    return float4(data[slot*512+(local.z*8+local.y)*8+local.x])*(1.f/65535.f);
+    return atlas_voxel<Compact>(data,slot,(local.z*8+local.y)*8+local.x);
 }
 inline float4 interpolate(float4 a,float4 b,float4 c,float4 d,float4 e,float4 f,float4 g,float4 h,float3 m){
     return mix(mix(mix(a,b,m.x),mix(c,d,m.x),m.y),mix(mix(e,f,m.x),mix(g,h,m.x),m.y),m.z);
 }
-inline float4 atlas_sample(device const ushort4 *data,uint slot,uint3 local,float3 m){
-    uint i=slot*512+(local.z*8+local.y)*8+local.x;
-    constexpr float s=1.f/65535.f;
-    return interpolate(float4(data[i])*s,float4(data[i+1])*s,float4(data[i+8])*s,float4(data[i+9])*s,float4(data[i+64])*s,float4(data[i+65])*s,float4(data[i+72])*s,float4(data[i+73])*s,m);
+template<bool Compact> inline float4 atlas_sample(device const ushort4 *data,uint slot,uint3 local,float3 m){
+    uint i=(local.z*8+local.y)*8+local.x;
+    return interpolate(atlas_voxel<Compact>(data,slot,i),atlas_voxel<Compact>(data,slot,i+1),atlas_voxel<Compact>(data,slot,i+8),atlas_voxel<Compact>(data,slot,i+9),atlas_voxel<Compact>(data,slot,i+64),atlas_voxel<Compact>(data,slot,i+65),atlas_voxel<Compact>(data,slot,i+72),atlas_voxel<Compact>(data,slot,i+73),m);
 }
-template <bool Sparse> inline float4 field(device const ushort4 *data,device const uint *pages,float3 world,uint n){
+template <bool Sparse, bool Compact=false> inline float4 field(device const ushort4 *data,device const uint *pages,float3 world,uint n){
     float3 q=world+float(n)*0.5f;int3 p=int3(floor(q));float3 m=fract(q);
     if(any(p < -1)||any(p>=int(n)))return float4(0);
     if(Sparse){
@@ -59,9 +99,9 @@ template <bool Sparse> inline float4 field(device const ushort4 *data,device con
         if(all(p>=0)&&all(p+1<int(n))&&all((uint3(p)%8)<7u)){
             uint3 local=uint3(p)%8;uint slot=page_id(pages,uint3(p)/8,n);
             if(slot==0xffffffffu)return float4(0);
-            return atlas_sample(data,slot,local,m);
+            return atlas_sample<Compact>(data,slot,local,m);
         }
-        return interpolate(sparse_voxel(data,pages,p,n),sparse_voxel(data,pages,p+int3(1,0,0),n),sparse_voxel(data,pages,p+int3(0,1,0),n),sparse_voxel(data,pages,p+int3(1,1,0),n),sparse_voxel(data,pages,p+int3(0,0,1),n),sparse_voxel(data,pages,p+int3(1,0,1),n),sparse_voxel(data,pages,p+int3(0,1,1),n),sparse_voxel(data,pages,p+1,n),m);
+        return interpolate(sparse_voxel<Compact>(data,pages,p,n),sparse_voxel<Compact>(data,pages,p+int3(1,0,0),n),sparse_voxel<Compact>(data,pages,p+int3(0,1,0),n),sparse_voxel<Compact>(data,pages,p+int3(1,1,0),n),sparse_voxel<Compact>(data,pages,p+int3(0,0,1),n),sparse_voxel<Compact>(data,pages,p+int3(1,0,1),n),sparse_voxel<Compact>(data,pages,p+int3(0,1,1),n),sparse_voxel<Compact>(data,pages,p+1,n),m);
     }
     if(all(p>=0)&&all(p+1<int(n))){
         uint3 v=uint3(p)+1;uint w=n+2,i=(v.z*w+v.y)*w+v.x;
@@ -155,14 +195,14 @@ inline float surface_distance(float3 eye,float3 rd){
     float far=600.f;if(rd.y<-.0001f){float t=(groundY-eye.y)/rd.y;if(t>0.f&&t<far)far=t;}
     for(uint i=0;i<6;i++)far=min(far,ellipsoid(eye,rd,rocks[i]));return far;
 }
-template <bool Sparse> inline float4 surface_trace(device const ushort4 *data,device const uint *pages,constant SceneParams &params,float3 eye,float3 rd){
+template <bool Sparse, bool Compact=false> inline float4 surface_trace(device const ushort4 *data,device const uint *pages,constant SceneParams &params,float3 eye,float3 rd){
     float3 color=sky(rd);float far=600.f;int rock=-1;
-    if(rd.y<-.0001f){float t=(groundY-eye.y)/rd.y;if(t>0.f&&t<far){far=t;float3 p=eye+rd*t;color=water_color(p,rd,params.time,field<Sparse>(data,pages,p+float3(0,1,0),params.side));}}
+    if(rd.y<-.0001f){float t=(groundY-eye.y)/rd.y;if(t>0.f&&t<far){far=t;float3 p=eye+rd*t;color=water_color(p,rd,params.time,field<Sparse,Compact>(data,pages,p+float3(0,1,0),params.side));}}
     for(uint i=0;i<6;i++){float t=ellipsoid(eye,rd,rocks[i]);if(t<far){far=t;rock=int(i);}}
-    if(rock>=0){float3 p=eye+rd*far;float3 n=normalize((p-rocks[rock].center)/(rocks[rock].radius*rocks[rock].radius));color=rock_color(p,n,rd,field<Sparse>(data,pages,p+n*.5f,params.side));}
+    if(rock>=0){float3 p=eye+rd*far;float3 n=normalize((p-rocks[rock].center)/(rocks[rock].radius*rocks[rock].radius));color=rock_color(p,n,rd,field<Sparse,Compact>(data,pages,p+n*.5f,params.side));}
     return float4(color,far);
 }
-template <bool Sparse> inline float4 volume_trace(device const ushort4 *data,device const uint *pages,constant SceneParams &params,float3 eye,float3 rd,float far){
+template <bool Sparse, bool Compact=false> inline float4 volume_trace(device const ushort4 *data,device const uint *pages,constant SceneParams &params,float3 eye,float3 rd,float far){
     // The ray domain is the same for all pipelines and encompasses the
     // visible sources. The full simulation can span a much larger cube.
     float2 hit=box_hit(eye,rd,float3(-25,-5.5,-23),float3(25,25,23));
@@ -192,17 +232,17 @@ template <bool Sparse> inline float4 volume_trace(device const ushort4 *data,dev
                     i+=max(1u,uint(max(0.f,floor((safe-.002f)/params.step))));
                     continue;
                 }
-                f=atlas_sample(data,slot,uint3(v)%8,fract(q));fetched=true;
+                f=atlas_sample<Compact>(data,slot,uint3(v)%8,fract(q));fetched=true;
             }
         }
         i++;
-        if(!fetched)f=field<Sparse>(data,pages,p,params.side);
+        if(!fetched)f=field<Sparse,Compact>(data,pages,p,params.side);
         float density=f.w*.94f+f.y*.32f+f.x*.10f+f.z*.08f;
         if(density<.00025f)continue;
         float detail=.25f+.75f*noise3(p*.85f+float3(-params.time*.33f,params.time*.55f,.4f));
         detail*=.65f+.35f*noise3(p*2.3f+float3(params.time*.48f,-params.time*.7f,.6f));
         density*=detail;
-        float4 sunSample=field<Sparse>(data,pages,p+normalize(sunDir)*1.8f,params.side);
+        float4 sunSample=field<Sparse,Compact>(data,pages,p+normalize(sunDir)*1.8f,params.side);
         float shadow=exp(-(sunSample.w*1.45f+sunSample.y*.43f)*2.2f);
         float alpha=1.f-exp(-density*params.step*1.55f);
         float3 emission=(warm*f.x*.46f+cool*f.z*.61f+steam*(f.w*.43f+f.y*.16f)*(.28f+.72f*shadow))/(density+.0001f);
@@ -214,10 +254,10 @@ inline uchar4 finish_pixel(float3 color,float2 pixel,constant SceneParams &param
     float2 uv=screen_uv(pixel,params);float vignette=1.f-.20f*min(dot(uv,uv),1.f);
     return uchar4(uchar3(round(tonemap(color*vignette)*255.f)),255);
 }
-template <bool Sparse> inline uchar4 render_pixel(device const ushort4 *data,device const uint *pages,constant SceneParams &params,uint2 pixel){
+template <bool Sparse, bool Compact=false> inline uchar4 render_pixel(device const ushort4 *data,device const uint *pages,constant SceneParams &params,uint2 pixel){
     float3 eye;float3 rd=camera_ray(float2(pixel),params,eye);
-    float4 surface=surface_trace<Sparse>(data,pages,params,eye,rd);
-    float4 volume=volume_trace<Sparse>(data,pages,params,eye,rd,surface.w);
+    float4 surface=surface_trace<Sparse,Compact>(data,pages,params,eye,rd);
+    float4 volume=volume_trace<Sparse,Compact>(data,pages,params,eye,rd,surface.w);
     return finish_pixel(volume.xyz+volume.w*surface.xyz,float2(pixel),params);
 }
 kernel void render_dense(device const ushort4 *state [[buffer(0)]],device const uint *pages [[buffer(1)]],device uchar4 *output [[buffer(2)]],constant SceneParams &params [[buffer(3)]],uint2 p [[thread_position_in_grid]]){
@@ -227,23 +267,29 @@ kernel void render_sparse(device const ushort4 *state [[buffer(0)]],device const
     if(p.x<params.width&&p.y<params.height)output[p.y*params.width+p.x]=render_pixel<true>(state,pages,params,p);
 }
 
+kernel void render_compact(device const ushort4 *state [[buffer(0)]],device const uint *pages [[buffer(1)]],device uchar4 *output [[buffer(2)]],constant SceneParams &params [[buffer(3)]],uint2 p [[thread_position_in_grid]]){
+    if(p.x<params.width&&p.y<params.height)output[p.y*params.width+p.x]=render_pixel<true,true>(state,pages,params,p);
+}
+
 // Experimental reconstruction: surface shading stays full resolution. Only
 // volume scattering is evaluated on a half-resolution grid. Depth-aware
 // reconstruction respects silhouettes; unresolved depth edges use full rays.
-#define SURFACE_KERNEL(NAME,SPARSE) \
+#define SURFACE_KERNEL(NAME,SPARSE,COMPACT) \
 kernel void NAME(device const ushort4 *state [[buffer(0)]],device const uint *pages [[buffer(1)]],device float4 *out [[buffer(2)]],constant SceneParams &params [[buffer(3)]],uint2 p [[thread_position_in_grid]]){ \
     if(p.x>=params.width||p.y>=params.height)return;float3 eye;float3 rd=camera_ray(float2(p),params,eye); \
-    out[p.y*params.width+p.x]=surface_trace<SPARSE>(state,pages,params,eye,rd); }
-SURFACE_KERNEL(surface_dense,false)
-SURFACE_KERNEL(surface_sparse,true)
-#define LOW_KERNEL(NAME,SPARSE) \
+    out[p.y*params.width+p.x]=surface_trace<SPARSE,COMPACT>(state,pages,params,eye,rd); }
+SURFACE_KERNEL(surface_dense,false,false)
+SURFACE_KERNEL(surface_sparse,true,false)
+SURFACE_KERNEL(surface_compact,true,true)
+#define LOW_KERNEL(NAME,SPARSE,COMPACT) \
 kernel void NAME(device const ushort4 *state [[buffer(0)]],device const uint *pages [[buffer(1)]],device float4 *out [[buffer(2)]],constant SceneParams &params [[buffer(3)]],device float *depth [[buffer(4)]],uint2 p [[thread_position_in_grid]]){ \
     uint2 size=(uint2(params.width,params.height)+1)/2;if(any(p>=size))return; \
     float2 full=min(float2(p)*2.f+.5f,float2(params.width-1,params.height-1));float3 eye;float3 rd=camera_ray(full,params,eye); \
-    float far=surface_distance(eye,rd);uint index=p.y*size.x+p.x;depth[index]=far;out[index]=volume_trace<SPARSE>(state,pages,params,eye,rd,far); }
-LOW_KERNEL(volume_dense_low,false)
-LOW_KERNEL(volume_sparse_low,true)
-template<bool Sparse> inline uchar4 reconstruct_pixel(device const ushort4 *state,device const uint *pages,device const float4 *surface,device const float4 *low,device const float *depth,constant SceneParams &params,uint2 p){
+    float far=surface_distance(eye,rd);uint index=p.y*size.x+p.x;depth[index]=far;out[index]=volume_trace<SPARSE,COMPACT>(state,pages,params,eye,rd,far); }
+LOW_KERNEL(volume_dense_low,false,false)
+LOW_KERNEL(volume_sparse_low,true,false)
+LOW_KERNEL(volume_compact_low,true,true)
+template<bool Sparse, bool Compact=false> inline uchar4 reconstruct_pixel(device const ushort4 *state,device const uint *pages,device const float4 *surface,device const float4 *low,device const float *depth,constant SceneParams &params,uint2 p){
     uint2 size=(uint2(params.width,params.height)+1)/2;float4 s=surface[p.y*params.width+p.x];
     float2 q=(float2(p)+.5f)*.5f-.5f;int2 corner=int2(floor(q));float2 f=fract(q);float4 volume=0.f;float weights=0.f,nearest=1e6f;
     for(int y=0;y<2;y++)for(int x=0;x<2;x++){
@@ -255,12 +301,13 @@ template<bool Sparse> inline uchar4 reconstruct_pixel(device const ushort4 *stat
     // A missing depth match matters only if the volume could be visible. Rays
     // that miss its bounding box can keep transparent volume at no extra cost.
     if(weights<.02f||nearest>1.7f){float3 eye;float3 rd=camera_ray(float2(p),params,eye);
-        volume=volume_trace<Sparse>(state,pages,params,eye,rd,s.w);
+        volume=volume_trace<Sparse,Compact>(state,pages,params,eye,rd,s.w);
     }else{volume/=weights;}
     return finish_pixel(volume.xyz+volume.w*s.xyz,float2(p),params);
 }
-#define COMPOSITE_KERNEL(NAME,SPARSE) \
+#define COMPOSITE_KERNEL(NAME,SPARSE,COMPACT) \
 kernel void NAME(device const ushort4 *state [[buffer(0)]],device const uint *pages [[buffer(1)]],device uchar4 *output [[buffer(2)]],constant SceneParams &params [[buffer(3)]],device const float4 *surface [[buffer(4)]],device const float4 *low [[buffer(5)]],device const float *depth [[buffer(6)]],uint2 p [[thread_position_in_grid]]){ \
-    if(p.x<params.width&&p.y<params.height)output[p.y*params.width+p.x]=reconstruct_pixel<SPARSE>(state,pages,surface,low,depth,params,p); }
-COMPOSITE_KERNEL(composite_dense,false)
-COMPOSITE_KERNEL(composite_sparse,true)
+    if(p.x<params.width&&p.y<params.height)output[p.y*params.width+p.x]=reconstruct_pixel<SPARSE,COMPACT>(state,pages,surface,low,depth,params,p); }
+COMPOSITE_KERNEL(composite_dense,false,false)
+COMPOSITE_KERNEL(composite_sparse,true,false)
+COMPOSITE_KERNEL(composite_compact,true,true)

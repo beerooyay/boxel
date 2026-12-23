@@ -2,7 +2,7 @@
 
 **A research architecture for learned, conservative, persistent 3D worlds and physically guided neural rendering**
 
-Research specification, revision 0.2 · 22 December 2026 · RB Labs
+Research specification, revision 0.3 · 23 December 2026 · RB Labs
 
 Prism is the standalone name of RB Labs’ three-dimensional operator-world architecture. It develops Blaize Rouyea and Corey Bourgeois's certified-locality work, Bourgeois's *Light Prism Voxel: A Matter-Conditioned Local Operator Framework for Anisotropic Radiative Transport* (August 2026), and Iota's Shave/Crisp representation into a unified simulation and rendering architecture. This specification describes both the executable implementation and its research direction.
 
@@ -82,6 +82,8 @@ $$
 For N=512, the maximum tail ledger is 130,560, fitting in 17 bits. Four 32-bit ledgers add 16 bytes per brick. Keeping only the upper byte reduces the 4,096-byte numerical payload to 2,064 bytes (49.6% reduction). This excludes object metadata, temporary unpacked buffers and allocator overhead. Full keep retains every sample exactly.
 
 The split retains global quantity while moving small amounts inside the brick during restoration. For a nonexpansive operator with a fixed parameter schedule, a carried error bound evolves as eₙ₊₁≤eₙ+maxᵢ|δᵢ|. The implementation chooses the keep level within the remaining bound and measures the local loss. In a closed system it preserves totals through exchange and compression. Saturating deposits report the accepted amount explicitly, and exact and approximate runs can accept different totals at saturation. Because loss can accumulate even without change in total, the policy eventually requires full precision unless a tighter contraction certificate, authoritative checkpoint or physical error reset is available. A packed cell is an approximation; storing R alone cannot recover its exact original spatial distribution.
+
+The follow-up implements two additional representation modes. Support-aware redistribution preserves the set of positive tails at compression time, with exact totals and the earlier tail-error guarantee. A separate exact significant-bit codec selects dense or occupancy-indexed minimum-relative integer codes per 64-value spatial channel slice, preserving every numerical bit. Across synthetic held-out scenarios this exact encoding reduces state payload by 2.64–6.53×, and on independent quantized Mantaflow fields by 3.78–6.40×. It adds CPU encoding overhead, with direct GPU queries or a decoded active-window cache available for rendering. [Exact physical world memory study](results/spatial-precision/README.md)
 
 ### 2.4. Passive optical transport
 
@@ -185,6 +187,8 @@ $$
 Each exact discrete channel is enclosed by these endpoints. Iterate from the background to the eye to enclose the entire ray, including every integer rounding. A deterministic material map uses nonnegative dot products of the four state channels for source radiance and optical-depth index. A 257-entry monotone transmission table samples exp(−k/32), k = 0…256. Saturation and quantization are part of the discrete model. Consequently a field interval gives a valid source interval, and reversing its optical-depth endpoints bounds transmission. The Lean proof verifies the blend interval, while the implementation and tests connect it to the tabulated material map and composed rays.
 
 The [optical certificate experiment](results/prism/README.md#optical-certificate) exercises this bridge on a conservatively transported 48³ volume. It certifies all 2,304 RGB rays for each of three precision budgets. Interval width measures the worst-case uncertainty of the discrete rendering model. It can guide retaining more information in future updates or sampling a better available authoritative representation. Once a state's spatial residual is discarded, increasing subsequent precision alone cannot reconstruct that lost detail.
+
+The subsequent spatial certificate records each brick's compression loss and propagates its possible influence through a finite causal envelope. A window sums the maximum reachable loss per historical step, then supplies its cell-specific bounds to the existing ray interval compositor. This tightens the certificate for localized activity over short horizons. The bounds become pessimistic once the influence cones overlap broadly. [Study and proof audit](results/spatial-precision/README.md#spatial-error-history)
 
 The continuous problem requires another error term. With constant coefficients, $|T-T'|\le\delta|\sigma_t-\sigma_t'|$. For additive emission $E=j\int_0^\delta e^{-\sigma_t s}\,ds$, if $|j'|\le J$, then $|E-E'|\le\delta |j-j'|+(J\delta^2/2)|\sigma_t-\sigma_t'|$. These terms follow from the mean value theorem on the nonnegative extinction domain, and can be propagated with measured or certified material and geometry bounds. This proof has yet to be mechanized. Surface intersections, multiple scattering, temporal reconstruction, tone mapping and the learned appearance stage require their own treatment.
 
