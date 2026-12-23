@@ -1,0 +1,4 @@
+tolerance,state_bound,packed_payload_bytes,resident_bricks,rays,covered_rays,max_actual_rgb_error,max_interval_width,mean_max_width,rays_within_1pct_width,exact_composite_ms,adaptive_and_interval_ms
+0,0,234384,57,2304,2304,0,0,0.00,2304,0.2976,0.8356
+64,64,242608,59,2304,2304,922,4808,153.32,2110,0.2976,0.8293
+512,512,407088,99,2304,2304,2288,20114,3013.63,1598,0.2976,0.8105

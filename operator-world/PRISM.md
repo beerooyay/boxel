@@ -1,10 +1,10 @@
-# Boxel Prism
+# Prism
 
 **A research architecture for learned, conservative, persistent 3D worlds and physically guided neural rendering**
 
-Research specification, revision 0.1 · 22 December 2026 · RB Labs
+Research specification, revision 0.2 · 22 December 2026 · RB Labs
 
-Prism is the proposed name for Boxel's three-dimensional operator-world research. It develops Blaize Rouyea and Corey Bourgeois's certified-locality work, Bourgeois's *Light Prism Voxel: A Matter-Conditioned Local Operator Framework for Anisotropic Radiative Transport* (August 2026), and Iota's Shave/Crisp representation into a unified simulation and rendering architecture. This specification describes both the executable implementation and its research direction.
+Prism is the standalone name of RB Labs’ three-dimensional operator-world architecture. It develops Blaize Rouyea and Corey Bourgeois's certified-locality work, Bourgeois's *Light Prism Voxel: A Matter-Conditioned Local Operator Framework for Anisotropic Radiative Transport* (August 2026), and Iota's Shave/Crisp representation into a unified simulation and rendering architecture. This specification describes both the executable implementation and its research direction.
 
 ## 1. The computational object
 
@@ -16,7 +16,7 @@ $$
 
 Here m is mass, p is momentum, E is total energy, Y stores constituent masses, L represents angular/spectral radiance, M is material and geometry metadata, and z represents optional learned latent features. A field of typed cell states, material operators and explicit source events is the authoritative world. All quantities have declared units, ranges, discretization and ownership. For example, a mass state in kilograms per cell changes resolution through summation, while density in kilograms per cubic metre changes through a volume-weighted average.
 
-A cell references a small operator program or parameter block. Operators consume neighbors, vector geometry, material and the physical time step. The engine schedules them by active support and declared information dependencies. The current implementation stores four normalized 16-bit channels and material-conditioned 14-feature integer operators. The general state above is a target ABI, with momentum, constituent mass and angular radiance awaiting implementation.
+A cell references a small operator program or parameter block. Operators consume neighbors, vector geometry, material and the physical time step. The engine schedules them by active support and declared information dependencies. The current implementation stores four normalized 16-bit channels and material-conditioned 14-feature integer operators. The general state above is a target ABI, with momentum, constituent mass and spatial angular radiance awaiting implementation. A passive angular energy primitive and bounded ray compositor now have standalone implementations.
 
 ### 1.1. The hierarchy
 
@@ -27,7 +27,7 @@ A cell references a small operator program or parameter block. Operators consume
 
 Analytic vector shapes use continuous positions and orientations, bounding tests and adaptive tessellation. This already supports arbitrarily oriented capsules and cubic Bézier paths. Domain addressing is sparse and independent of the active world extent. A large domain may contain extensive active matter, in which case its work and memory grow accordingly. The target scheduler should persist remote active state across visibility changes, with time-step and precision decisions based on physical influence, rather than treating visibility as physical existence.
 
-Martel provides a useful example of hierarchical 3D layout and detail. VDB/NanoVDB establish sparse volumetric data structures and GPU access. Prism combines its hierarchy with explicitly scheduled operators, compressed physical state and a carried numerical certificate. [Martel](https://arxiv.org/abs/2612.35454) · [NanoVDB](https://research.nvidia.com/labs/prl/publication/nanovdb/) · [VDB](https://www.museth.org/Ken/OpenVDB_files/Museth_TOG13.pdf)
+Martel provides a useful example of hierarchical 3D layout and detail. VDB/NanoVDB establish sparse volumetric data structures and GPU access. Dynamic GPU NanoVDB also implements topology changes and efficient sparse stencil processing. Prism combines its hierarchy with explicitly scheduled operators, compressed physical state and a carried numerical certificate. [Martel](https://arxiv.org/abs/2612.35454) · [NanoVDB](https://research.nvidia.com/labs/prl/publication/nanovdb/) · [Dynamic GPU NanoVDB](https://research.nvidia.com/labs/prl/publication/sifakis2026dynamic/) · [VDB](https://www.museth.org/Ken/OpenVDB_files/Museth_TOG13.pdf)
 
 ## 2. Physics as constrained computation
 
@@ -93,6 +93,19 @@ $$
 
 For passive material, K is nonnegative and every weighted column sum is bounded by its incident-energy weight. Choose nonnegative raw entries, normalize each column to its allowed energy budget and retain an explicit absorption/escape term. If L represents spectral radiance, the weights include the proper angular, spectral, area and projection factors needed to measure energy flux. This gives passivity in the discretized optical model; reciprocity, phase function normalization and angular accuracy require further constraints. For a coupled matter/light operator, absorbed radiative energy is credited to matter and thermally emitted energy debited, with external light tracked at the boundaries. The fully coupled solver must account for mass, momentum and energy independently, with appropriate fixed-point ranges.
 
+### 2.5. Implemented angular energy operator
+
+In the implementation, the angular bins contain energy counts in a common quantum. Write $a_i$ for the incident count, $w_{ij}$ for the integer fraction directed from i to j, and Q = 65536. Project a proposed nonnegative column onto $\sum_j w_{ij}\le Q$ by scaling and rounding down when its sum exceeds Q. The operator evaluates
+
+$$
+b_j=\sum_i \left\lfloor w_{ij} a_i/Q\right\rfloor,\qquad
+A=\sum_i\left(a_i-\sum_j\left\lfloor w_{ij}a_i/Q\right\rfloor\right).
+$$
+
+Since each quantized transfer is at most its real-valued budget, $A\ge 0$ and $\sum_j b_j+A=\sum_i a_i$. The implementation assigns coefficient and transfer rounding residuals to absorption. With calibrated weights, the ledger can separately track physical absorption and numerical residuals. For general directional radiance, discretization must first convert to common energy-flux counts using the quadrature and projected area weights in §2.4. The current primitive handles up to 64 angular bins. Spatial angular-field evolution and feedback into the thermal field are future work.
+
+[`src/optics.rs`](src/optics.rs) executes the primitive and [`proof/Optics.lean`](proof/Optics.lean) verifies its natural-number budget and conservation. Tests exercise extreme u32 inputs, directional transfers and projected random columns. The operator is a deliberately small, compiled potential target for a learned material controller.
+
 ## 3. The Prism Transformer architecture
 
 The world operator is divided into a **physical execution program** and a **learned proposal program**. The latter can use transformer attention to condition material laws on wider contexts, select resolution and predict appearance features. Physical transfers continue to execute through bounded, shared face or reaction operators. This permits more expressive models without depending on their unconstrained output for exact conservation.
@@ -152,7 +165,30 @@ The scattering term contains incident light integrated against a normalized phas
 
 Prior approaches show how to reduce the cost of expensive lighting: temporal/spatial importance resampling for direct light and neural caching for indirect light. They are candidates for the reference and runtime renderer, paired with depth-aware volume reconstruction and sparse world queries. [Kajiya's rendering equation](https://icg.gwu.edu/sites/g/files/zaxdzs6126/files/downloads/The%20rendering%20equation.pdf) · [ReSTIR](https://research.nvidia.com/labs/rtr/publication/bitterli2020spatiotemporal/) · [Neural radiance caching](https://arxiv.org/abs/2106.12372)
 
-### 4.2. Reconstruct appearance with world guidance
+### 4.2. Carry the world certificate through the ray
+
+For a homogeneous segment of length $\delta$ with extinction $\sigma_t\ge0$ and constant source function $S$, the equation of transfer reduces to
+
+$$
+L_{\rm near}=(1-T)S+T L_{\rm far},\quad T=e^{-\sigma_t\delta}.
+$$
+
+When $\sigma_t>0$, $S=j/\sigma_t$ for total source density j. This form describes the bounded constant-source case, including its transparent limit $T=1$. Independent emission at zero extinction requires an additive emission term in the general transfer equation. [Physically Based Rendering, equation of transfer](https://pbr-book.org/4ed/Light_Transport_II_Volume_Rendering/The_Equation_of_Transfer)
+
+Prism's implemented Q16 compositor evaluates $F(t,S,R)=\lfloor((Q-t)S+tR)/Q\rfloor$, using integer RGB radiance and transmission $t\in[0,Q]$. Let the material law and incoming background supply certified intervals $t\in[t_l,t_h]$, $S\in[S_l,S_h]$, $R\in[R_l,R_h]$. F is monotone in S and R. For fixed S and R, the numerator is affine in t, and floor is monotone. The extrema therefore satisfy
+
+$$
+F_{\rm lower}=\min(F(t_l,S_l,R_l),F(t_h,S_l,R_l)),\qquad
+F_{\rm upper}=\max(F(t_l,S_h,R_h),F(t_h,S_h,R_h)).
+$$
+
+Each exact discrete channel is enclosed by these endpoints. Iterate from the background to the eye to enclose the entire ray, including every integer rounding. A deterministic material map uses nonnegative dot products of the four state channels for source radiance and optical-depth index. A 257-entry monotone transmission table samples exp(−k/32), k = 0…256. Saturation and quantization are part of the discrete model. Consequently a field interval gives a valid source interval, and reversing its optical-depth endpoints bounds transmission. The Lean proof verifies the blend interval, while the implementation and tests connect it to the tabulated material map and composed rays.
+
+The [optical certificate experiment](results/prism/README.md#optical-certificate) exercises this bridge on a conservatively transported 48³ volume. It certifies all 2,304 RGB rays for each of three precision budgets. Interval width measures the worst-case uncertainty of the discrete rendering model. It can guide retaining more information in future updates or sampling a better available authoritative representation. Once a state's spatial residual is discarded, increasing subsequent precision alone cannot reconstruct that lost detail.
+
+The continuous problem requires another error term. With constant coefficients, $|T-T'|\le\delta|\sigma_t-\sigma_t'|$. For additive emission $E=j\int_0^\delta e^{-\sigma_t s}\,ds$, if $|j'|\le J$, then $|E-E'|\le\delta |j-j'|+(J\delta^2/2)|\sigma_t-\sigma_t'|$. These terms follow from the mean value theorem on the nonnegative extinction domain, and can be propagated with measured or certified material and geometry bounds. This proof has yet to be mechanized. Surface intersections, multiple scattering, temporal reconstruction, tone mapping and the learned appearance stage require their own treatment.
+
+### 4.3. Reconstruct appearance with world guidance
 
 NVIDIA's DLSS 5 research describes a causal 3D-guided generative appearance stage conditioned on rendered frames, engine motion vectors, previous temporal state and artist controls. Renderer-derived scene attributes supervise model training. It demonstrates the importance of preserving authorial and temporal constraints for a real-time learned renderer. We can independently develop a Prism model with those principles and build directly on our spatial simulation. NVIDIA's publication does not expose its production model weights or a complete implementation. [DLSS 5 research](https://research.nvidia.com/labs/adlr/DLSS5/)
 
@@ -173,7 +209,7 @@ where R_t is the conventional physically shaded radiance and g_t is a confidence
 
 A practical first model uses a small multiscale convolutional/attention decoder, local pixel patches and recurrent hidden state, with world-space features concatenated at corresponding scales. Quantization-aware training and device-dependent widths permit a fused FP16 or INT8 implementation. A region-level latent can be cached across frames and reused by several cameras. Different viewing directions need view-dependent inputs to avoid baked-in light and inconsistent reflections. The high-frequency outputs must be constrained by normals/material boundaries and artist-authored textures. Geometry remains testable from the conventional renderer.
 
-### 4.3. Training and falsification
+### 4.4. Training and falsification
 
 Generate sequences of paired low-cost and high-sample physically rendered frames, with exact camera motion, object transforms, shadow changes, atmospheric states, lighting discontinuities, masks and physical channels. Use a held-out split by entire scene, material, lighting and traversal to avoid learning only one valley or camera path. Photographic material data can extend appearance priors, with scene geometry and authored material retained in the input. Train with a weighted combination of linear radiance/reconstruction error, perceptual feature loss, motion-reprojected temporal error on valid pixels, material and boundary consistency, and physical parameter penalties where the output has calibrated units. Use a bounded, reference-tested temporal history and mark disocclusions. This is independent supervised training with additional controls for temporal and visual stability.
 
@@ -206,15 +242,16 @@ The proposed combination consists of:
 1. A persistent, vector-addressed region/brick hierarchy that couples geometry, optical state and typed physical quantities.
 2. Shared, conservatively constrained learned face operators plus explicit sources and reactions, with native execution through compact quantized laws.
 3. Certified numerical locality and precision budgets combined with mass-preserving residual ledgers in packed bricks.
-4. Hierarchical local attention that proposes operators and detail levels, with a quantitative allowance for state-dependent parameter divergence.
-5. World-anchored neural appearance reconstruction, constrained by geometry, material, causal motion/history and authored light, evaluated independently of the physical certificate.
+4. Optical energy exchange with a ledger and a propagated interval for discrete camera radiance.
+5. Hierarchical local attention that proposes operators and detail levels, with a quantitative allowance for state-dependent parameter divergence.
+6. World-anchored neural appearance reconstruction, constrained by geometry, material, causal motion/history and authored light, evaluated independently of the physical certificate.
 
 | Prior work | Relevant contribution | Proposed Prism research question |
 |---|---|---|
 | Boxel certified locality | Error envelopes and regional accounting for diffusion | Extend support and error budgets to constrained, learned multi-channel 3D operators. |
 | Corey's Light Prism Voxel | Matter-conditioned angular radiative transfer | Couple passive energy accounting to typed matter and sparse persistent fields. |
 | Iota Shave/Crisp | Bitplane precision representation | Keep per-brick conserved ledgers while allocating encoding precision against a propagated error bound. |
-| Martel, VDB/NanoVDB | Hierarchical 3D generation, sparse volumetric structure | Execute certified physical operators and optical queries over vector-authored persistent state. |
+| Martel, VDB/NanoVDB, dynamic NanoVDB | Hierarchical 3D generation, dynamic GPU sparse grids and stencil computation | Execute certified physical operators and optical queries over vector-authored persistent state. |
 | Transformer and conservative learned PDE solvers | Attention, learned flux functions and conservation-aware neural solvers | Bound context dependencies and quantized coefficient sensitivity while co-scheduling representation and physics. |
 | ReSTIR, NRC, DLSS 5 | Efficient lighting, neural radiance caches and learned 3D-guided appearance | Build an independent learned appearance module conditioned on Prism's world-space physics and authored control. |
 
@@ -227,8 +264,8 @@ The literature already contains conservative neural PDE architectures, including
 | Physical storage and locality | Sparse vector layout, original Q8 operator, packed Crisp, exact conservative scalar exchange, Lean proofs, dense parity | Multiresolution conserved quantities with cross-level fluxes, stronger locality/error certificates and dense convergence on advective fixtures. |
 | Learned operator | Fitted nonlinear gradient law; 49.7× lower MAE on the synthetic held-out curve | Fit material closures to unseen physical trajectories, compare against conventional solvers and characterize out-of-distribution errors. |
 | Native execution | Praetor/Rust/C kernel parity and matched timing | End-to-end GPU sparse face scheduling, hardware and occupancy comparison, persistent state under motion. |
-| Real-time optical rendering | Matched Metal scene, exact pixel parity and 44.631 dB reconstruction fixture | Physically coupled animated water, smoke, flame, participating media and geometry-based high-sample training capture. |
+| Real-time optical rendering | Matched Metal scene, exact pixel parity and 44.631 dB reconstruction fixture, discrete optical energy and ray interval tests | Physically coupled animated water, smoke, flame, participating media and geometry-based high-sample training capture. |
 | Neural appearance | Specified model and evaluation protocol | Train and compare a temporally stable small model on several independent sequences, including the same camera traversals, changing geometry and lighting. |
 | Edge deployment | Prior desktop offscreen timings | Integrate experimental render mode into Tarn after correctness and motion/appearance acceptance; profile real desktop and iPhone sessions against the complete 60 Hz budget. |
 
-The implementation lives in the existing `operator-world` crate, whose interfaces retain the pilot's name for compatibility. The research branch is a local Boxel worktree. The released Tarn renderer remains an independent product until integration measurements establish a basis for switching.
+See the [dated invention disclosure](INVENTION.md) for the more specific research claims and the proposed product milestones. The implementation lives in the existing `operator-world` crate, whose interfaces retain the pilot's name for compatibility. The research branch is a local Boxel worktree. The released Tarn renderer remains an independent product until integration measurements establish a basis for switching.

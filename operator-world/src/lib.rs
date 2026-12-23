@@ -4,6 +4,7 @@
 //! continuous physical equation or the rendered image.
 
 pub mod flux;
+pub mod optics;
 mod layout;
 #[cfg(all(feature = "metal-preview", target_os = "macos"))]
 pub mod metal;

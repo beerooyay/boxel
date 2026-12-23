@@ -1,8 +1,8 @@
-# Boxel Prism — 3D operator world (research pilot)
+# Prism — 3D operator world (research pilot)
 
-Formerly Living Boxel. See the [Prism research specification](PRISM.md) for the formal architecture, physics, learned operators, prior work and neural rendering design. The new [conservative learned transport experiments](results/prism/README.md) include a Lean proof and Praetor/C/Rust parity and performance.
+Prism is the standalone research name. See the [dated invention disclosure](INVENTION.md) and the [Prism research specification](PRISM.md) for the formal architecture, physics, learned operators, prior work and neural rendering design. The new [conservative learned transport experiments](results/prism/README.md) include a Lean proof and Praetor/C/Rust parity and performance.
 
-An executable extension of Boxel's 2D certified-locality work into a sparse, integer 3D state field. The experiment is in a standalone workspace crate. Tarn's released renderer and the original Boxel field remain independent of this research crate.
+An executable extension of the earlier 2D certified-locality work into a sparse, integer 3D state field. The experiment is in a standalone workspace crate. Tarn's released renderer and the original Boxel field remain independent of this research crate.
 
 ## Design
 
@@ -97,7 +97,7 @@ The native example renders the actual simulation field at 800×460 using continu
 | Uniform adaptive budget | 82,944 B | 0.0016480 | 504 | 32.14 dB | 2.9158 |
 | View-focused local caps | 102,400 B | 0.0013733 | 507 | 36.15 dB | 1.8611 |
 
-[View the rendered comparison](results/index.html). Image metrics are measured from the RGB outputs; the transport certificate is a channel-state guarantee before rendering. The view-focused policy has reduced observed image error at the cost of additional active payload, with the global bound preserved.
+[View the rendered comparison](results/index.html). Image metrics are measured from the RGB outputs; the original transport certificate is a channel-state guarantee before rendering. The conservative solver now also has a separate [discrete optical certificate](results/prism/README.md#optical-certificate) that propagates its error envelope into ray radiance. The view-focused policy has reduced observed image error at the cost of additional active payload, with the global bound preserved.
 
 ### Next experiments
 

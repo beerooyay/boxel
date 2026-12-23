@@ -12,9 +12,9 @@ audit separately counts blocks observed above their allowance. [Certificate and 
 
 Blaize Rouyea and Corey Bourgeois developed the underlying theory in their October 2026 alphaXiv preprint. [*Certified Locality in Diffusive Simulation*](https://www.alphaxiv.org/abs/2610.diffusive-simulation-tolerance-footprints)
 
-## Boxel Prism
+## Prism
 
-The 3D operator-world research is developed in the [`operator-world` crate](operator-world). [Prism research specification](operator-world/PRISM.md) · [Metal frame experiments](operator-world/results/metal/README.md) · [Conservative learned operators](operator-world/results/prism/README.md).
+Prism is RB Labs’ independent 3D simulation and rendering research architecture, housed in the [`operator-world` crate](operator-world). [Invention disclosure](operator-world/INVENTION.md) · [Prism research specification](operator-world/PRISM.md) · [Metal frame experiments](operator-world/results/metal/README.md) · [Conservative learned operators](operator-world/results/prism/README.md).
 
 ## What distinguishes Boxel
 
