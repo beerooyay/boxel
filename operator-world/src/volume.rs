@@ -132,6 +132,44 @@ impl Brick {
     }
 }
 
+/// Conservative bitplane storage. The discarded low-bit mass is retained in
+/// four integer ledgers and deterministically redistributed within the brick.
+pub(crate) struct ConservedBrick {
+    packed: Brick,
+    residual: [u32; CHANNELS],
+}
+impl ConservedBrick {
+    pub(crate) fn new(mut values: Box<Values>, crisp: Crisp) -> Self {
+        let mut residual = [0; CHANNELS];
+        if crisp.keep() < 8 {
+            for (i, &value) in values.iter().enumerate() {
+                residual[i % CHANNELS] += u32::from(value & !crisp.mask());
+            }
+            shave(&mut values, crisp.mask());
+        }
+        Self { packed: Brick::new(values, crisp, true), residual }
+    }
+    pub(crate) fn read(&self, i: usize) -> u16 {
+        let residual = self.residual[i % CHANNELS];
+        let share = residual / BRICK_CELLS as u32;
+        let extra = u32::from((i / CHANNELS) < (residual % BRICK_CELLS as u32) as usize);
+        self.packed.read(i) + (share + extra) as u16
+    }
+    pub(crate) fn decode(&self) -> Box<Values> {
+        Box::new(std::array::from_fn(|i| self.read(i)))
+    }
+    pub(crate) fn totals(&self) -> [u64; CHANNELS] {
+        let mut totals = self.residual.map(u64::from);
+        for i in 0..BRICK_VALUES {
+            totals[i % CHANNELS] += u64::from(self.packed.read(i));
+        }
+        totals
+    }
+    pub(crate) fn bytes(&self) -> usize {
+        self.packed.bytes() + std::mem::size_of_val(&self.residual)
+    }
+}
+
 #[derive(Default, Clone, Copy, Debug)]
 pub struct StepStats {
     pub candidates: usize,

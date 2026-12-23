@@ -1,4 +1,6 @@
-# Living Boxel — 3D operator world (research pilot)
+# Boxel Prism — 3D operator world (research pilot)
+
+Formerly Living Boxel. See the [Prism research specification](PRISM.md) for the formal architecture, physics, learned operators, prior work and neural rendering design. The new [conservative learned transport experiments](results/prism/README.md) include a Lean proof and Praetor/C/Rust parity and performance.
 
 An executable extension of Boxel's 2D certified-locality work into a sparse, integer 3D state field. The experiment is in a standalone workspace crate. Tarn's released renderer and the original Boxel field remain independent of this research crate.
 

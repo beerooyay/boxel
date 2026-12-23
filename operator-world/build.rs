@@ -15,6 +15,9 @@ fn main() {
     if env::var_os("CARGO_FEATURE_METAL_PREVIEW").is_some() {
         build_metal();
     }
+    if env::var_os("CARGO_FEATURE_FLUX_BENCH").is_some() {
+        build_flux_c();
+    }
     let module = Path::new("praetor/boxel_operator/src/transport.lang");
     println!("cargo:rerun-if-changed={}", module.display());
     for var in ["OURC", "PRAETOR_RUNTIME", "CC", "AR"] {
@@ -36,7 +39,7 @@ fn main() {
     let ourc = env::var("OURC").unwrap_or_else(|_| "ourc".into());
     let compiled = run(Command::new(ourc).arg(&source).arg("--show-llvm"));
     let text = String::from_utf8(compiled.stdout).unwrap();
-    assert!(text.contains("define void @boxel_transport_brick") && text.contains("define void @boxel_shave_brick"));
+    assert!(text.contains("define void @boxel_transport_brick") && text.contains("define void @boxel_shave_brick") && text.contains("define void @prism_exchange_pairs"));
     fs::write(&ir, text.replace("@main(", "@boxel_operator_unused_entry(")).unwrap();
     let cc = env::var("CC").unwrap_or_else(|_| "clang".into());
     run(Command::new(&cc).args(["-O3", "-Wno-override-module", "-c"]).arg(&ir).arg("-o").arg(&object));
@@ -70,4 +73,17 @@ fn build_metal() {
     for framework in ["Foundation", "Metal"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
+}
+
+fn build_flux_c() {
+    println!("cargo:rerun-if-changed=examples/flux_reference.c");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let object = out.join("flux_reference.o");
+    let archive = out.join("libprism_flux_reference.a");
+    let cc = env::var("CC").unwrap_or_else(|_| "clang".into());
+    run(Command::new(cc).args(["-O3", "-c", "examples/flux_reference.c", "-o"]).arg(&object));
+    let ar = env::var("AR").unwrap_or_else(|_| "ar".into());
+    run(Command::new(ar).arg("crs").arg(&archive).arg(&object));
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=prism_flux_reference");
 }

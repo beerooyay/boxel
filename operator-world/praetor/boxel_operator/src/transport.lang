@@ -54,3 +54,27 @@ pub fn boxel_shave_brick(data: *u16, mask: u16) {
         i = i + 1;
     }
 }
+
+// Shared face flux with the same bounded integer law as Rust and C.
+pub fn prism_exchange_pairs(data: *u16, n: u64, slopes: *u16, prefix: *u16) {
+    let values = slice(data, n * 2);
+    let weights = slice(slopes, 16);
+    let bases = slice(prefix, 16);
+    let i: u64 = 0;
+    while i < n {
+        let a = u32(values[i * 2]);
+        let b = u32(values[i * 2 + 1]);
+        let d: u32 = 0;
+        if a >= b { d = a - b; } else { d = b - a; }
+        let k = u64(d >> 12);
+        let q = u32(bases[k]) + (((d & 4095) * u32(weights[k])) >> 8);
+        if a >= b {
+            values[i * 2] = u16(a - q);
+            values[i * 2 + 1] = u16(b + q);
+        } else {
+            values[i * 2] = u16(a + q);
+            values[i * 2 + 1] = u16(b - q);
+        }
+        i = i + 1;
+    }
+}

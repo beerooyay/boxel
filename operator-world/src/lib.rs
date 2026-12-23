@@ -3,6 +3,7 @@
 //! The precision budget is relative to the full fixed-point lattice, not to a
 //! continuous physical equation or the rendered image.
 
+pub mod flux;
 mod layout;
 #[cfg(all(feature = "metal-preview", target_os = "macos"))]
 pub mod metal;

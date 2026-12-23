@@ -7,7 +7,12 @@ description = "Experimental sparse 3D operator fields with budgeted precision"
 [features]
 praetor = []
 metal-preview = []
+flux-bench = []
 
 [[example]]
 name = "metal_scene"
 required-features = ["metal-preview"]
+
+[[example]]
+name = "flux_bench"
+required-features = ["flux-bench", "praetor"]
