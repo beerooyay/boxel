@@ -14,6 +14,8 @@ Blaize Rouyea and Corey Bourgeois developed the underlying theory in their Octob
 
 ## Prism
 
+[Exact decisions from partial worlds](operator-world/results/margins/README.md) covers the overlapping rain experiment, Lean proofs and Metal timings for 17 learned futures.
+
 [Learned futures and exact replay](operator-world/results/branches/README.md) · [NanoVDB](operator-world/results/rivals/nano.md) · [ZFP and Zstd](operator-world/results/rivals/zfp.md)
 
 Prism is RB Labs’ independent 3D simulation and rendering research architecture, housed in the [`operator-world` crate](operator-world). [Invention disclosure](operator-world/INVENTION.md) · [Prism research specification](operator-world/PRISM.md) · [Exact physical world memory experiments](operator-world/results/spatial-precision/README.md) · [Metal frame experiments](operator-world/results/metal/README.md) · [Conservative learned operators](operator-world/results/prism/README.md).

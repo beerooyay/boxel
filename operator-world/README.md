@@ -1,5 +1,7 @@
 # Prism — 3D operator world (research pilot)
 
+[Exact decisions from partial worlds](results/margins/README.md) covers the overlapping rain experiment, Lean proofs and Metal timings for 17 learned futures.
+
 [Learned smoke forecasts and exact replay](results/branches/README.md) include a new Lean theorem, matched reruns and controller tests. See also [NanoVDB](results/rivals/nano.md), [ZFP and Zstd](results/rivals/zfp.md) and [Iota to Prism](results/rivals/LINEAGE.md).
 
 Prism is the standalone research name. See the [dated invention disclosure](INVENTION.md) and the [Prism research specification](PRISM.md) for the formal architecture, physics, learned operators, prior work and neural rendering design. The new [conservative learned transport experiments](results/prism/README.md) include a Lean proof and Praetor/C/Rust parity and performance.

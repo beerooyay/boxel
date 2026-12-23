@@ -165,3 +165,125 @@ impl OpticalLaw {
         )
     }
 }
+
+/// A segment for a single bounded sensor. The bound on the *unread* suffix
+/// is part of the type. The more general RGB Segment can hold HDR values.
+#[derive(Clone, Copy, Debug)]
+pub struct SensorSegment {
+    transmission: u32,
+    source: u16,
+}
+
+impl Segment {
+    /// Select one normalized channel. Reject out-of-range HDR coefficients.
+    pub fn sensor(self, channel: usize) -> Option<SensorSegment> {
+        Some(SensorSegment::new(self.transmittance, u16::try_from(*self.source.get(channel)?).ok()?))
+    }
+}
+
+impl SensorSegment {
+    pub fn new(transmission: u32, source: u16) -> Self {
+        assert!(transmission <= Q);
+        Self { transmission, source }
+    }
+
+    pub fn over(self, behind: u16) -> u16 {
+        mix(self.transmission, u32::from(self.source), u32::from(behind)) as u16
+    }
+
+    /// Smallest behind value sufficient for an inclusive test. 0 means
+    /// always true and Q impossible. The ambiguous branch implies t > 0.
+    pub fn required(self, cutoff: u16) -> u32 {
+        let t = self.transmission;
+        let rhs = Q * u32::from(cutoff);
+        let c = (Q - t) * u32::from(self.source);
+        if rhs <= c {
+            0
+        } else if rhs > c + t * (Q - 1) {
+            Q
+        } else {
+            1 + (rhs - c - 1) / t
+        }
+    }
+}
+
+/// Decide whether one final sensor value reaches the threshold. Samples
+/// arrive nearest first, opposite to the order of arithmetic in 'over'.
+/// Returns the decision and number of segments read. Only for a bounded
+/// one-channel path with sources and transmissions independent of 'behind'.
+pub fn reaches(
+    nearest_first: impl IntoIterator<Item = SensorSegment>,
+    background: u16,
+    mut cutoff: u16,
+) -> (bool, usize) {
+    let mut reads = 0;
+    if cutoff == 0 {
+        return (true, reads);
+    }
+    for sample in nearest_first {
+        reads += 1;
+        match sample.required(cutoff) {
+            0 => return (true, reads),
+            Q => return (false, reads),
+            k => cutoff = k as u16,
+        }
+    }
+    (background >= cutoff, reads)
+}
+
+#[cfg(test)]
+mod threshold_tests {
+    use super::*;
+
+    #[test]
+    fn exact_boundary_and_adjacent_values() {
+        for t in [0, 1, 7, 32767, 32768, 65535, Q] {
+            for s in [0, 1, 20000, 65534, 65535] {
+                let seg = SensorSegment::new(t, s);
+                for x in 0..=u16::MAX {
+                    let y = seg.over(x);
+                    assert!(u32::from(x) >= seg.required(y));
+                    if y < u16::MAX {
+                        assert!(u32::from(x) < seg.required(y + 1));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn attenuation_does_not_imply_forgetting_on_integer_lattice() {
+        // For every 0 < t < Q, both source and source-1 are fixed points.
+        for t in 1..Q {
+            let step = SensorSegment::new(t, 45875);
+            assert_eq!(step.over(45874), 45874);
+            assert_eq!(step.over(45875), 45875);
+            assert_eq!(step.required(45875), 45875);
+        }
+    }
+
+    #[test]
+    fn compositing_consistent_with_rgb_including_ties() {
+        let mut seed = 17u32;
+        let mut rand = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed >> 16
+        };
+        for n in 0..1000 {
+            let ray: Vec<_> = (0..n % 97).map(|_| Segment::new(rand(), [rand(), rand(), rand()])).collect();
+            let bg = [rand(), rand(), rand()];
+            let y = ray.iter().rev().fold(bg, |r, s| s.over(r));
+            for c in 0..3 {
+                for k in [0, y[c], (y[c] + 1).min(65535), rand()] {
+                    let (hit, work) = reaches(ray.iter().map(|s| s.sensor(c).unwrap()), bg[c] as u16, k as u16);
+                    assert_eq!(hit, y[c] >= k);
+                    assert!(work <= ray.len());
+                }
+            }
+        }
+        assert!(Segment::new(Q, [Q; 3]).sensor(0).is_none());
+        let opaque = SensorSegment::new(0, 100);
+        assert_eq!(reaches(std::iter::repeat(opaque), 0, 100), (true, 1));
+        assert_eq!(reaches([opaque], 0, 101), (false, 1));
+    }
+}
