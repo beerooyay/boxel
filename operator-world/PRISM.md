@@ -4,6 +4,8 @@
 
 Research specification, revision 0.3 · 23 December 2026 · RB Labs
 
+**Experimental addendum.** [Learned futures](results/branches/README.md) tests a separate action-conditioned density model on Prism checkpoints. Its query replay theorem concerns equality with a full network rollout. The learned density rule has no conservation projection.
+
 Prism is the standalone name of RB Labs’ three-dimensional operator-world architecture. It develops Blaize Rouyea and Corey Bourgeois's certified-locality work, Bourgeois's *Light Prism Voxel: A Matter-Conditioned Local Operator Framework for Anisotropic Radiative Transport* (August 2026), and Iota's Shave/Crisp representation into a unified simulation and rendering architecture. This specification describes both the executable implementation and its research direction.
 
 ## 1. The computational object

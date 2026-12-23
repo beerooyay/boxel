@@ -7,6 +7,7 @@ mod certificate;
 mod compact;
 pub mod flux;
 mod layout;
+pub mod learned;
 #[cfg(all(feature = "metal-preview", target_os = "macos"))]
 pub mod metal;
 mod operator;
