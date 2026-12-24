@@ -23,3 +23,7 @@ dependencies = [
 [[package]]
 name = "boxel-operator-world"
 version = "0.1.0"
+
+[[package]]
+name = "prism-query"
+version = "0.1.0"

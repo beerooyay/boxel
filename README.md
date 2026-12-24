@@ -14,6 +14,8 @@ Blaize Rouyea and Corey Bourgeois developed the underlying theory in their Octob
 
 ## Prism
 
+[Prism Query](prism-query/README.md) is the standalone Rust interface for exact, reusable multi-action queries. The [observer benchmark](operator-world/results/observer-query/summary.csv) covers waves and coupled directional energy transport, with setup and execution reported separately.
+
 [Nonlinear 3D fluid queries](operator-world/results/fluid3d/README.md) reproduce 17 exact probe forecasts for thermal smoke and water–air mixtures under 1 ms at p95, including 125-cell observers using two threads. Independent Blender FLIP and smoke learned tests expose remaining accuracy limits.
 
 [Adaptive decisions across smoke and water](operator-world/results/refine/README.md) test a learned proposal with selective refinement. Water reached 1,024/1,024 exact decisions under the tested linear wave equation. Smoke reached 364/480 exact on new Blender scenes, with 0.194 ms p95 for the 17-choice query.
