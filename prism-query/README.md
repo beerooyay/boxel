@@ -46,3 +46,11 @@ From the repository root, run `cargo test --release -p prism-query` and
 `cargo run --release -p prism-query --example measure`. The second command
 writes per-request data to stdout and a summary to stderr. The artifact
 includes the proof, the timing data and the earlier specialist fluid study.
+
+For decision-only applications, `Plan::prepare_selection()` prepares an
+index for up to 64 scenarios. It runs just the dependencies of the supplied
+scenario mask and leaves unselected outputs unchanged. A caller can use
+this after excluding scenarios with externally established loss bounds.
+The [nonlinear transport example](examples/certified_transport.rs) shows
+the full certificate and exact fallback. A scenario mask alone carries
+no correctness guarantee about the decision.

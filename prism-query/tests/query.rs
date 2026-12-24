@@ -51,3 +51,28 @@ fn prepared_plan_can_follow_an_observer() {
         Err(Error::CoordinateOverflow)
     );
 }
+
+#[test]
+fn selection_keeps_shared_inputs_and_preserves_unselected_slots() {
+    let plan = Plan::compile(&[[0; 3]], 5, 3, [[0; 3], [1, 0, 0]], 256, |branch, tick, cell| {
+        u32::from(cell == [1, 0, 0] && tick < branch as u32)
+    })
+    .unwrap();
+    let select = plan.prepare_selection().unwrap();
+    let init = |[x, _, _]: [i32; 3]| x;
+    let update = |_, _, token: u32, [a, b]: [i32; 2]| a + 2 * b + token as i32;
+    let mut scratch = vec![0; plan.scratch_len()];
+    let mut full = [0; 3];
+    plan.evaluate(&mut scratch, &mut full, init, update).unwrap();
+    assert_eq!(select.evaluate(0, &mut scratch, &mut full, init, update), Err(Error::InvalidSelection));
+    assert_eq!(select.evaluate(8, &mut scratch, &mut full, init, update), Err(Error::InvalidSelection));
+    for mask in 1..8 {
+        scratch.fill(-10_000);
+        let mut selected = [-1; 3];
+        let executed = select.evaluate(mask, &mut scratch, &mut selected, init, update).unwrap();
+        assert_eq!(selected, std::array::from_fn(|i| if mask & (1 << i) != 0 { full[i] } else { -1 }));
+        if mask.count_ones() == 1 {
+            assert!(executed < plan.update_count());
+        }
+    }
+}

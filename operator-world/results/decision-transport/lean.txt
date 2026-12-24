@@ -1,0 +1,2 @@
+'CounterfactualBounds.run_enclosed' does not depend on any axioms
+'CounterfactualBounds.restricted_winner' depends on axioms: [propext, Classical.choice, Quot.sound]

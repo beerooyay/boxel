@@ -104,6 +104,10 @@ fn evaluate(plan: &Plan<7>, scratch: &mut [State], output: &mut [State], seed: u
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--linear-audit") {
+        audit_linear_wave();
+        return;
+    }
     eprintln!(
         "rule,side,initial,merged_updates,independent_updates,scratch_bytes,compile_ms,median_us,p95_us,max_us,independent_p95_us,under_1ms,dense_checks,dense_median_ms"
     );
@@ -178,6 +182,159 @@ fn main() {
                 times.iter().filter(|&&us| us < 1000.0).count(),
                 dense_times.len(),
                 dense_times.get(dense_times.len() / 2).map_or(String::new(), |ms| format!("{ms:.3}"))
+            );
+        }
+    }
+}
+
+// Transpose the linear recurrence in f64. This is a different arithmetic
+// contract from exact f32 replay, even though the real recurrence is linear.
+fn audit_linear_wave() {
+    let center = [20; 3];
+    let probes = [center, [21, 20, 20], [20, 20, 21]];
+    let source = [center, [20, 22, 20]];
+    let cells = SIDE.pow(3) as usize;
+    let mut plane = vec![0.0_f64; cells];
+    let mut previous = plane.clone();
+    let mut next = plane.clone();
+    let mut next_previous = plane.clone();
+    for probe in probes {
+        plane[index(probe)] = 1.0 / 3.0;
+    }
+    let mut actions = [0.0; CHOICES];
+    let start = Instant::now();
+    for tick in (0..HORIZON).rev() {
+        for (branch, effect) in actions.iter_mut().enumerate() {
+            for site in source {
+                *effect += 0.01_f32 as f64 * plane[index(site)] * control(branch, tick, site, center) as f64;
+            }
+        }
+        for z in 1..SIDE - 1 {
+            for y in 1..SIDE - 1 {
+                for x in 1..SIDE - 1 {
+                    let c = [x, y, z];
+                    let i = index(c);
+                    let value = plane[i];
+                    if value == 0.0 && previous[i] == 0.0 {
+                        continue;
+                    }
+                    let weight = 0.12_f32 as f64;
+                    next[i] += previous[i] + (2.0 - 6.0 * weight) * value;
+                    next_previous[i] -= value;
+                    for [a, b, d] in &STENCIL[1..] {
+                        next[index([x + a, y + b, z + d])] += weight * value;
+                    }
+                }
+            }
+        }
+        std::mem::swap(&mut next, &mut plane);
+        std::mem::swap(&mut next_previous, &mut previous);
+        next.fill(0.0);
+        next_previous.fill(0.0);
+    }
+    let mut weights = Vec::new();
+    for z in 0..SIDE {
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let c = [x, y, z];
+                let i = index(c);
+                let w = plane[i] + previous[i];
+                if w != 0.0 {
+                    weights.push((c, w));
+                }
+            }
+        }
+    }
+    eprintln!("adjoint_build_ms={:.6},weights={}", start.elapsed().as_secs_f64() * 1e3, weights.len());
+    let plan =
+        Plan::compile(&probes, HORIZON, CHOICES, STENCIL, 600_000, |branch, tick, c| control(branch, tick, c, center))
+            .unwrap();
+    assert_eq!(weights.len(), plan.required_initial_cells().len());
+    let mut scratch = vec![[0.0; 7]; plan.scratch_len()];
+    let mut states = [[0.0; 7]; 51];
+    let mut fp64_scratch = vec![[0.0_f64; 2]; plan.scratch_len()];
+    let mut fp64_states = [[0.0_f64; 2]; 51];
+    println!("goal,seed,exact_choice,adjoint_choice,exact_us,adjoint_us,max_f32_error,max_f64_error");
+    for k in 0..2080_u32 {
+        let seed = 7623 + k * 31;
+        evaluate(&plan, &mut scratch, &mut states, seed, false);
+        let mut values = [0.0; CHOICES];
+        for (branch, group) in states.chunks_exact(3).enumerate() {
+            values[branch] = (group[0][0] + group[1][0] + group[2][0]) / 3.0;
+        }
+        let (group, target) = if k % 2 == 0 {
+            ("sweep", 0.015 * ((seed.wrapping_mul(34619) >> 5) & 65535) as f32 / 65535.0)
+        } else {
+            let mut ordered = values;
+            ordered.sort_by(f32::total_cmp);
+            let i = (k as usize / 2) % (CHOICES - 1);
+            ("near_tie", (ordered[i] + ordered[i + 1]) * 0.5)
+        };
+        let original = |scratch: &mut [State], states: &mut [State]| {
+            evaluate(&plan, scratch, states, seed, false);
+            states
+                .chunks_exact(3)
+                .enumerate()
+                .min_by(|(i, a), (j, b)| {
+                    let cost = |x: &[State]| ((x[0][0] + x[1][0] + x[2][0]) / 3.0 - target).abs();
+                    cost(a).total_cmp(&cost(b)).then(i.cmp(j))
+                })
+                .unwrap()
+                .0
+        };
+        let adjoint = || {
+            let base = weights.iter().map(|&(x, w)| w * initial(x, seed, false)[0] as f64).sum::<f64>();
+            let predicted = actions.map(|a| a + base);
+            let choice = predicted
+                .iter()
+                .enumerate()
+                .min_by(|(i, a), (j, b)| {
+                    (*a - target as f64).abs().total_cmp(&(*b - target as f64).abs()).then(i.cmp(j))
+                })
+                .unwrap()
+                .0;
+            (choice, predicted)
+        };
+        let (exact_choice, exact_time, (linear_choice, predicted), linear_time);
+        if k % 4 < 2 {
+            let start = Instant::now();
+            exact_choice = black_box(original(&mut scratch, &mut states));
+            exact_time = start.elapsed();
+            let start = Instant::now();
+            (linear_choice, predicted) = black_box(adjoint());
+            linear_time = start.elapsed();
+        } else {
+            let start = Instant::now();
+            (linear_choice, predicted) = black_box(adjoint());
+            linear_time = start.elapsed();
+            let start = Instant::now();
+            exact_choice = black_box(original(&mut scratch, &mut states));
+            exact_time = start.elapsed();
+        }
+        let error = predicted.iter().zip(values).map(|(a, b)| (a - b as f64).abs()).fold(0.0, f64::max);
+        // Check all 17 adjoint scores against direct f64 replay for each case.
+        plan.evaluate(
+            &mut fp64_scratch,
+            &mut fp64_states,
+            |c| [initial(c, seed, false)[0] as f64; 2],
+            |_, _, token, [center, a, b, c, d, e, f]| {
+                let x = center[0];
+                let lap = [a, b, c, d, e, f].iter().fold(0.0, |sum, v| sum + (v[0] - x));
+                [2.0 * x - center[1] + (0.12_f32 as f64) * lap + (0.01_f32 as f64) * token as f64, x]
+            },
+        )
+        .unwrap();
+        let f64_error = predicted
+            .iter()
+            .zip(fp64_states.chunks_exact(3))
+            .map(|(a, b)| (a - (b[0][0] + b[1][0] + b[2][0]) / 3.0).abs())
+            .fold(0.0, f64::max);
+        assert!(f64_error < 1e-12, "seed={seed}, f64_error={f64_error}");
+        if k >= 32 {
+            println!(
+                "{group},{seed},{exact_choice},{linear_choice},{:.6},{:.6},{error:.12e},{f64_error:.12e}",
+                exact_time.as_secs_f64() * 1e6,
+                linear_time.as_secs_f64() * 1e6
             );
         }
     }

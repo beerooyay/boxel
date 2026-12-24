@@ -1,0 +1,10 @@
+   Compiling prism-query v0.1.0 (/Users/beerooyay/dev/boxel-operator-world/prism-query)
+    Finished `release` profile [optimized] target(s) in 1.40s
+     Running `target/release/examples/certified_transport`
+setup_ms=54.785084,full_updates=39887
+cold,enclosure_ms=0.150708
+moderate,enclosure_ms=0.151875
+wide,enclosure_ms=0.167375
+shared_ms=56.072542
+lanes_ms=5.341833,site_counts=[5728, 4735, 3864, 3107, 2456, 1903, 1440, 1059, 752, 511, 328, 195, 104, 47, 16, 3],shared_counts=[5729, 4743, 3897, 3203, 2681, 2359, 2274, 2474, 2937, 2940, 2553, 1914, 1240, 644, 248, 51]
+adjoint_build_ms=0.607625,weights=6851

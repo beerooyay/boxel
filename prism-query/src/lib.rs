@@ -11,6 +11,7 @@ pub enum Error {
     CoordinateOverflow,
     NodeLimit,
     BufferSize,
+    InvalidSelection,
 }
 
 impl fmt::Display for Error {
@@ -39,6 +40,7 @@ pub struct Plan<const N: usize> {
     outputs: Vec<usize>,
     independent_updates: usize,
     bounds: [Cell; 2],
+    probes_per_scenario: usize,
 }
 
 impl<const N: usize> Plan<N> {
@@ -139,6 +141,7 @@ impl<const N: usize> Plan<N> {
         }
         Ok(Self {
             bounds,
+            probes_per_scenario: probes.len(),
             independent_updates: (points - initial.len()).saturating_mul(scenarios),
             initial,
             updates,
@@ -156,6 +159,19 @@ impl<const N: usize> Plan<N> {
 
     pub fn update_count(&self) -> usize {
         self.updates.len()
+    }
+
+    /// Count structurally distinct updates at each input tick.
+    pub fn updates_by_tick(&self) -> Vec<usize> {
+        let mut counts = Vec::new();
+        for step in &self.updates {
+            let tick = step.tick as usize;
+            if counts.len() <= tick {
+                counts.resize(tick + 1, 0);
+            }
+            counts[tick] += 1;
+        }
+        counts
     }
 
     pub fn independent_update_count(&self) -> usize {
@@ -215,5 +231,79 @@ impl<const N: usize> Plan<N> {
             *value = scratch[index];
         }
         Ok(())
+    }
+}
+
+/// An optional index for evaluating only selected scenarios of a prepared plan.
+pub struct Selection<'a, const N: usize> {
+    plan: &'a Plan<N>,
+    needed_by: Vec<u64>,
+    all: u64,
+}
+
+impl<const N: usize> Plan<N> {
+    /// Record which of at most 64 scenarios consumes each state.
+    pub fn prepare_selection(&self) -> Result<Selection<'_, N>, Error> {
+        let count = self.output_len() / self.probes_per_scenario;
+        if count > 64 {
+            return Err(Error::InvalidSelection);
+        }
+        let mut needed_by = vec![0; self.scratch_len()];
+        for (i, &slot) in self.outputs.iter().enumerate() {
+            needed_by[slot] |= 1_u64 << (i / self.probes_per_scenario);
+        }
+        for (i, step) in self.updates.iter().enumerate().rev() {
+            let consumers = needed_by[self.initial.len() + i];
+            for parent in step.key.dependencies {
+                needed_by[parent] |= consumers;
+            }
+        }
+        Ok(Selection { plan: self, needed_by, all: u64::MAX >> (64 - count) })
+    }
+}
+
+impl<const N: usize> Selection<'_, N> {
+    /// Evaluate the union of dependencies of the selected scenarios.
+    /// Leave unselected outputs unchanged. Return the number of updates run.
+    /// Scratch has the same layout and size as ordinary plan execution.
+    pub fn evaluate<T: Copy>(
+        &self,
+        mask: u64,
+        scratch: &mut [T],
+        output: &mut [T],
+        mut initial: impl FnMut(Cell) -> T,
+        mut update: impl FnMut(Cell, u32, u32, [T; N]) -> T,
+    ) -> Result<usize, Error> {
+        let plan = self.plan;
+        if mask == 0 || mask & !self.all != 0 {
+            return Err(Error::InvalidSelection);
+        }
+        if mask == self.all {
+            plan.evaluate(scratch, output, initial, update)?;
+            return Ok(plan.update_count());
+        }
+        if scratch.len() < plan.scratch_len() || output.len() != plan.output_len() {
+            return Err(Error::BufferSize);
+        }
+        for (i, &cell) in plan.initial.iter().enumerate() {
+            if self.needed_by[i] & mask != 0 {
+                scratch[i] = initial(cell);
+            }
+        }
+        let mut executed = 0;
+        for (i, step) in plan.updates.iter().enumerate() {
+            let slot = plan.initial.len() + i;
+            if self.needed_by[slot] & mask != 0 {
+                let args = step.key.dependencies.map(|index| scratch[index]);
+                scratch[slot] = update(step.cell, step.tick, step.key.action, args);
+                executed += 1;
+            }
+        }
+        for (i, (&slot, value)) in plan.outputs.iter().zip(output.iter_mut()).enumerate() {
+            if mask & (1_u64 << (i / plan.probes_per_scenario)) != 0 {
+                *value = scratch[slot];
+            }
+        }
+        Ok(executed)
     }
 }

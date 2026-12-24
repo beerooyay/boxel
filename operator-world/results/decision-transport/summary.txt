@@ -1,0 +1,10 @@
+cold sweep zero=810 winners=17 mean_updates=5692 p95_exact_us=97.542 p95_certified_us=92.208
+cold near_tie zero=0 winners=17 mean_updates=27231 p95_exact_us=97.500 p95_certified_us=96.125
+moderate sweep zero=0 winners=17 mean_updates=28994 p95_exact_us=99.125 p95_certified_us=104.834
+moderate near_tie zero=0 winners=17 mean_updates=31374 p95_exact_us=97.542 p95_certified_us=105.917
+wide sweep zero=0 winners=17 mean_updates=39887 p95_exact_us=97.375 p95_certified_us=97.375
+wide near_tie zero=0 winners=17 mean_updates=39887 p95_exact_us=97.333 p95_certified_us=97.334
+sweep adjoint=1024/1024 p95_exact_us=84.875 p95_adjoint_us=4.583 max_f64_error=1.21e-17 max_f32_error=3.91e-09
+near_tie adjoint=579/1024 p95_exact_us=84.208 p95_adjoint_us=4.625 max_f64_error=1.39e-17 max_f32_error=4.3e-09
+shared_us median_us=100.917 p95_us=110.917
+lanes_us median_us=1607.834 p95_us=1692.917
