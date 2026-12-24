@@ -1,0 +1,1 @@
+576 stress queries, 192 midpoints, 432 full hybrid refinements. All passed.

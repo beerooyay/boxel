@@ -1,0 +1,5 @@
+Post hoc optimistic selector diagnostic (knows the actual answer)
+Cheap-only exact 359 Always-field exact 366
+Choose from cheap and field with true best delay known 370 /480
+Choose from any of four predictions with oracle 415 /480
+Neither cheap nor field exact 110

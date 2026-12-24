@@ -1,0 +1,13 @@
+{
+  "threshold": 0.004,
+  "repeats": 8,
+  "hashes": {
+    "decide.cpp": "1afbc70b8d709afe75ba7a9735d0ebb9f2669e1b0bc509d8b77656b6363adf52",
+    "inputs.h": "c75e000054cd2590fc56e2e6adf7fbdc1bb2d92d2574645fcbafcf9191eb7bbf",
+    "readout.f64": "dfafffda4a09b40882433d5cc816d16f8559d9ed5639a730bab81fbe50a727cf",
+    "../../forecast/selected/model.f32": "5ba7b684ba02085809840b222aa019b42701416fc6bac1dbf9db8c701494a4bb",
+    "../bakes/group-e.csv": "79f4428a0d6fe5a20c58151f7d8822d9efebcf71b691ed6f9c02c010dd013dbd",
+    "/tmp/prism-refine/decide": "eb0ccbdc797a1082017b9a4297f5de2be919e5c81ebb565bfe933e2fa726c460"
+  },
+  "selection": "highest D count across tested margins, choose lowest cost (smallest threshold) among ties. Candidate formula frozen on D before opening E. Each request yields 17 drop scores and a choice."
+}

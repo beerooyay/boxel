@@ -1,0 +1,5 @@
+'RefinedDecision.signed_suffix' depends on axioms: [propext, Classical.choice, Quot.sound]
+'RefinedDecision.sum_enclosure' depends on axioms: [propext, Classical.choice, Quot.sound]
+'RefinedDecision.loss_difference_monotone' depends on axioms: [propext, Quot.sound]
+'RefinedDecision.endpoint_pair' depends on axioms: [propext, Quot.sound]
+'RefinedDecision.endpoint_winner' depends on axioms: [propext, Quot.sound]

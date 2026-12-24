@@ -1,0 +1,28 @@
+adaptive 480 exact 364 within tick 472 mean miss 0.018799056634306907 regret 0.002438142914324999 max regret 0.04428043365478518 score_mae 0.006063898293352225 stage1 78 high-bit choices 418
+always-field 480 exact 366 within tick 475 mean miss 0.018541420797506966 regret 0.0021805070775250592 max regret 0.039272749423980735 score_mae 0.005565019652145872 stage1 480 high-bit choices 405
+history-control 480 exact 349 within tick 467 mean miss 0.019495486927529174 regret 0.003134573207547267 max regret 0.04428043365478518 score_mae 0.006492805598674364 stage1 0 high-bit choices 0
+lookup 480 exact 195 within tick 363 mean miss 0.03435044382698835 regret 0.01798953010700643 max regret 0.13381288945674896 score_mae nan stage1 0 high-bit choices 0
+oracle 480 exact 480 within tick 480 mean miss 0.01636091371998191 regret 0.0 max regret 0.0 score_mae nan stage1 0 high-bit choices 0
+original 480 exact 311 within tick 464 mean miss 0.021405326736470064 regret 0.005044413016488155 max regret 0.06235802173614502 score_mae 0.00914369961561445 stage1 0 high-bit choices 0
+ms adaptive 3840 p50,p95,max [0.0523955, 0.19637919999999998, 0.303667] below 1 3840
+ms always-field 3840 p50,p95,max [0.190375, 0.22417324999999996, 0.59025] below 1 3840
+ms original 3840 p50,p95,max [0.16493750000000001, 0.19242854999999995, 0.612375] below 1 3840
+ms history-control 3840 p50,p95,max [0.041, 0.05362914999999998, 0.192083] below 1 3840
+adaptive exact fraction by source count
+method  adaptive  always-field  history-control  lookup  oracle  original
+sid
+1       0.720833         0.725         0.675000  0.4125     1.0  0.583333
+2       0.795833         0.800         0.779167  0.4000     1.0  0.712500
+accuracy gain vs original 0.11041666666666666 [0.058333333333333334, 0.1625] scene W/T/L 52 48 20
+accuracy gain vs lookup 0.35208333333333336 [0.29375, 0.41041666666666665] scene W/T/L 89 21 10
+accuracy gain vs history-control 0.03125 [0.004166666666666667, 0.06041666666666667] scene W/T/L 24 83 13
+accuracy gain vs always-field -0.004166666666666667 [-0.010416666666666666, 0.0] scene W/T/L 0 118 2
+out of range 101
+adaptive by stage        sum  size      mean
+stage
+0      317   402  0.788557
+1       47    78  0.602564
+oracle mean miss 0.01636091371998191
+timing outliers Empty DataFrame
+Columns: [sid, target, mode, trial, ms, choice, stage, bits]
+Index: []

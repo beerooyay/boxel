@@ -1,0 +1,16 @@
+Scenes 1024 dense action heights 17408 outside range 161 exact ties 0
+Unique height counts {17: 1024} preferred action histogram [(0, 36), (1, 18), (2, 43), (3, 39), (4, 49), (5, 47), (6, 58), (7, 72), (8, 73), (9, 63), (10, 94), (11, 97), (12, 93), (13, 59), (14, 31), (15, 13), (16, 139)]
+Regression choices corrected 351
+fixed exact decisions 1024 stages [(3, 1024)]
+  Low nibbles read on 881326 of 881326 nonzero adjoint terms, logical bits 100.000%
+ridge exact decisions 673 stages [(-1, 1024)]
+shave exact decisions 1024 stages [(0, 136), (1, 461), (2, 331), (3, 96)]
+  Low nibbles read on 404890 of 881326 nonzero adjoint terms, logical bits 81.980%
+hybrid exact decisions 1024 stages [(0, 134), (1, 463), (2, 331), (3, 96)]
+  Low nibbles read on 405327 of 881326 nonzero adjoint terms, logical bits 81.997%
+One complete query in ms. Count, p50, p95, maximum, below one ms
+fixed   4096 0.004750 0.005958 0.019709 4096
+ridge   4096 0.004042 0.005083 0.012750 4096
+shave   4096 0.005750 0.007208 0.024167 4096
+hybrid  4096 0.006000 0.007542 0.021917 4096
+dense   1024 1.319271 1.437036 1.610666 0
