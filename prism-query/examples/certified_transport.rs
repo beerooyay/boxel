@@ -114,6 +114,10 @@ fn candidates(predictions: &[Interval; CHOICES], target: f32) -> u64 {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--referee") {
+        live_shave::referee();
+        return;
+    }
     if std::env::args().any(|arg| arg == "--live-shave") {
         live_shave::benchmark();
         return;

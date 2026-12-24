@@ -365,16 +365,20 @@ impl RayPlan {
     }
 
     fn evaluate(&self, store: &Snapshot, caps: State, eligible: u64) -> ([Interval; CHOICES], usize) {
+        self.evaluate_with(eligible, |cell, i| store.interval(cell, 7, caps)[i])
+    }
+
+    fn evaluate_with(&self, eligible: u64, load: impl Fn(Cell, usize) -> Interval) -> ([Interval; CHOICES], usize) {
         let mut reads = 0;
         let heat = PROBES.map(|p| {
             reads += 1;
-            store.interval(p, 7, caps)[6]
+            load(p, 6)
         });
         let roots = self.leaves.map(|ticks| {
             ticks.map(|dirs| {
                 std::array::from_fn::<_, 6, _>(|i| {
                     reads += 1;
-                    store.interval(dirs[i], 7, caps)[i]
+                    load(dirs[i], i)
                 })
             })
         });
@@ -406,5 +410,150 @@ impl RayPlan {
             *output = Interval { lo: sum.lo / 3.0, hi: sum.hi / 3.0 };
         }
         (answers, reads)
+    }
+}
+
+/// Audit endpoint targets and compare against the same ray bound with exact
+/// roots, or with the cap box and no snapshot reads.
+pub(super) fn referee() {
+    let plan = Plan::compile(&PROBES, HORIZON, CHOICES, STENCIL, 600_000, control).unwrap();
+    let mut store = Snapshot::new();
+    let mut scratch = Scratch::new(&plan);
+    let mut fallback = Scratch::new(&plan);
+    let selection = plan.prepare_selection().unwrap();
+    println!(
+        "class,goal,seed,domain,prefix7_left,exact_roots_left,caps_only_left,midpoint_correct,prefix7_us,exact_roots_us,attainable_prefix_us,attainable_fullword_us,attainable_progressive_us,attainable_exact_us"
+    );
+    for (class, radiance, heat) in [("moderate", 0.0002, 0.001), ("wide", 0.004, 0.04)] {
+        let mut caps = [radiance; 7];
+        caps[6] = heat;
+        let ray = RayPlan::new(caps);
+        let caps_only = ray.evaluate_with(ALL, |_, i| Interval { lo: 0.0, hi: caps[i] }).0;
+        for k in 0..2112_u32 {
+            let seed = 17591 + k * 71;
+            store.fill(plan.required_initial_cells(), seed, caps);
+            plan.evaluate(&mut scratch.exact, &mut scratch.values, |c| store.exact(c), transport).unwrap();
+            let exact: [f32; CHOICES] = std::array::from_fn(|i| mean(&scratch.values[3 * i..3 * i + 3]));
+            let mut order = exact;
+            order.sort_by(f32::total_cmp);
+            let variation = ((seed.wrapping_mul(24667) >> 6) & 65535) as f32 / 65535.0;
+            let i = k as usize / 2 % (CHOICES - 1);
+            let (goal, target) = if k % 2 == 0 {
+                ("sweep", variation * (0.015 + heat))
+            } else {
+                ("near_tie", (order[i] + order[i + 1]) * 0.5)
+            };
+            let best = winner(&scratch.values, target, ALL);
+            let run = |full: bool| {
+                let (started, values) = if full {
+                    let start = Instant::now();
+                    let bounds = ray
+                        .evaluate_with(ALL, |c, i| {
+                            let v = store.exact(c)[i];
+                            Interval { lo: v, hi: v }
+                        })
+                        .0;
+                    (start, bounds)
+                } else {
+                    let start = Instant::now();
+                    let bounds = ray.evaluate(&store, caps, ALL).0;
+                    (start, bounds)
+                };
+                let candidates = black_box(prune(&values, target, ALL));
+                (values, candidates, started.elapsed().as_secs_f64() * 1e6)
+            };
+            let (p, f) = if k % 4 < 2 {
+                let p = run(false);
+                (p, run(true))
+            } else {
+                let f = run(true);
+                (run(false), f)
+            };
+            let domain = if target < order[0] || target > order[CHOICES - 1] { "outside" } else { "inside" };
+            let no_snapshot = prune(&caps_only, target, ALL);
+            for (pred, mask) in [(&p.0, p.1), (&f.0, f.1), (&caps_only, no_snapshot)] {
+                assert!(mask & (1 << best) != 0);
+                for (range, value) in pred.iter().zip(exact) {
+                    assert!(range.lo <= value && value <= range.hi);
+                }
+            }
+            let cheap =
+                p.0.iter()
+                    .enumerate()
+                    .min_by(|(i, a), (j, b)| {
+                        let loss = |x: &Interval| ((x.lo + x.hi) * 0.5 - target).abs();
+                        loss(a).total_cmp(&loss(b)).then(i.cmp(j))
+                    })
+                    .unwrap()
+                    .0;
+            if k >= 64 {
+                println!(
+                    "{class},{goal},{seed},{domain},{},{},{},{},{:.6},{:.6},,,,",
+                    p.1.count_ones(),
+                    f.1.count_ones(),
+                    no_snapshot.count_ones(),
+                    u8::from(cheap == best),
+                    p.2,
+                    f.2
+                );
+                if k % 2 == 0 {
+                    let interior = order[0] + variation * (order[CHOICES - 1] - order[0]);
+                    let best = winner(&scratch.values, interior, ALL);
+                    let prefix_mask = prune(&p.0, interior, ALL);
+                    let full_mask = prune(&f.0, interior, ALL);
+                    let cap_mask = prune(&caps_only, interior, ALL);
+                    let hybrid = prune(&f.0, interior, prefix_mask);
+                    for mask in [prefix_mask, full_mask, cap_mask, hybrid] {
+                        assert!(mask & (1 << best) != 0);
+                    }
+                    let cheap =
+                        p.0.iter()
+                            .enumerate()
+                            .min_by(|(i, a), (j, b)| {
+                                let loss = |x: &Interval| ((x.lo + x.hi) * 0.5 - interior).abs();
+                                loss(a).total_cmp(&loss(b)).then(i.cmp(j))
+                            })
+                            .unwrap()
+                            .0;
+                    let mut times = [0.0; 4];
+                    for offset in 0..4 {
+                        let mode = (k as usize / 2 + offset) % 4;
+                        let start = Instant::now();
+                        let decision = if mode == 3 {
+                            plan.evaluate(&mut fallback.exact, &mut fallback.values, |c| store.exact(c), transport)
+                                .unwrap();
+                            winner(&fallback.values, interior, ALL)
+                        } else {
+                            let mut keep = ALL;
+                            if mode != 1 {
+                                let (coarse, _) = ray.evaluate(&store, caps, keep);
+                                keep = prune(&coarse, interior, keep);
+                            }
+                            if mode != 0 && keep.count_ones() > 1 {
+                                let (full, _) = ray.evaluate_with(keep, |c, i| {
+                                    let v = store.exact(c)[i];
+                                    Interval { lo: v, hi: v }
+                                });
+                                keep = prune(&full, interior, keep);
+                            }
+                            black_box(interpolate(&[], keep, &selection, &store, &mut fallback, caps, interior).0)
+                        };
+                        times[mode] = start.elapsed().as_secs_f64() * 1e6;
+                        assert_eq!(decision, best);
+                    }
+                    println!(
+                        "{class},attainable,{seed},inside,{},{},{},{},,,{:.6},{:.6},{:.6},{:.6}",
+                        prefix_mask.count_ones(),
+                        full_mask.count_ones(),
+                        cap_mask.count_ones(),
+                        u8::from(cheap == best),
+                        times[0],
+                        times[1],
+                        times[2],
+                        times[3]
+                    );
+                }
+            }
+        }
     }
 }

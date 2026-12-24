@@ -1,0 +1,16 @@
+moderate sweep inside n=527 solo=[505, 509, 0] midpoint_correct=526
+moderate attainable inside n=1024 solo=[982, 996, 0] midpoint_correct=1020
+  prefix: p50=4.750 p95=5.958 max=105.834 us
+  fullword: p50=4.833 p95=5.250 max=107.875 us
+  progressive: p50=4.750 p95=5.792 max=105.125 us
+  exact: p50=103.417 p95=108.417 max=167.458 us
+moderate near_tie inside n=1024 solo=[0, 0, 0] midpoint_correct=362
+moderate sweep outside n=497 solo=[497, 497, 0] midpoint_correct=497
+wide sweep outside n=852 solo=[852, 852, 0] midpoint_correct=852
+wide attainable inside n=1024 solo=[299, 646, 0] midpoint_correct=987
+  prefix: p50=96.875 p95=103.458 max=117.708 us
+  fullword: p50=4.875 p95=101.791 max=115.459 us
+  progressive: p50=5.833 p95=102.958 max=119.583 us
+  exact: p50=103.375 p95=107.708 max=156.625 us
+wide near_tie inside n=1024 solo=[0, 0, 0] midpoint_correct=419
+wide sweep inside n=172 solo=[46, 104, 0] midpoint_correct=166

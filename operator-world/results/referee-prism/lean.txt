@@ -1,0 +1,2 @@
+'DecisionRead.necessary_and_sufficient' depends on axioms: [propext, Classical.choice, Quot.sound]
+'DecisionRead.all_sites_needed' depends on axioms: [propext]
