@@ -14,6 +14,8 @@ Blaize Rouyea and Corey Bourgeois developed the underlying theory in their Octob
 
 ## Prism
 
+[Nonlinear 3D fluid queries](operator-world/results/fluid3d/README.md) reproduce 17 exact probe forecasts for thermal smoke and water–air mixtures under 1 ms at p95, including 125-cell observers using two threads. Independent Blender FLIP and smoke learned tests expose remaining accuracy limits.
+
 [Adaptive decisions across smoke and water](operator-world/results/refine/README.md) test a learned proposal with selective refinement. Water reached 1,024/1,024 exact decisions under the tested linear wave equation. Smoke reached 364/480 exact on new Blender scenes, with 0.194 ms p95 for the 17-choice query.
 
 [Direct smoke forecasts](operator-world/results/forecast/README.md) reduced 16-frame density error from 21.78% to 8.48% on 20 new scenes. One M4 Max CPU query returned 17 final visibility scores in 0.252 ms at p95. Full final volumes took 7.12 ms at the median.

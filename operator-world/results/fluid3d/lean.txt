@@ -1,0 +1,3 @@
+'FluidCone.forward_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+'FluidCone.backward_eq' depends on axioms: [propext, Quot.sound]
+'FluidCone.cube_x_hop' depends on axioms: [propext, Quot.sound]

@@ -1,0 +1,80 @@
+raw learned 0 1017 / 1024 feasible 795 score mae 9.1462879647288e-06 extra miss 8.904316927861328e-08
+raw learned 1 954 / 1024 feasible 764 score mae 3.569003213532228e-05 extra miss 2.9343046890603515e-06
+test exact reference 2048
+(np.int64(0), np.int64(0)) 4096 median,p95,max 2.438166 2.641291 3.977916 under1 0
+(np.int64(0), np.int64(1)) 4096 median,p95,max 0.308291 0.337167 0.786959 under1 4096
+(np.int64(0), np.int64(2)) 4096 median,p95,max 0.0025 0.003166 0.033625 under1 4096
+(np.int64(0), np.int64(3)) 4096 median,p95,max 0.309895 0.339041 0.9735 under1 4096
+(np.int64(1), np.int64(0)) 4096 median,p95,max 2.398646 2.613666 5.685875 under1 0
+(np.int64(1), np.int64(1)) 4096 median,p95,max 0.331417 0.365542 1.020792 under1 4095
+(np.int64(1), np.int64(2)) 4096 median,p95,max 0.003 0.003708 0.034291 under1 4096
+(np.int64(1), np.int64(3)) 4096 median,p95,max 0.332875 0.366427 0.803583 under1 4096
+wide/test exact reference 2304
+(np.int64(0), np.int64(27), np.int64(0)) 3072 median,p95,max 6.633792 7.108962 8.269958 under1 0
+(np.int64(0), np.int64(27), np.int64(1)) 3072 median,p95,max 0.769542 0.840719 1.312333 under1 3066
+(np.int64(0), np.int64(125), np.int64(0)) 384 median,p95,max 10.983958 11.206896 12.060791 under1 0
+(np.int64(0), np.int64(125), np.int64(1)) 384 median,p95,max 1.236667 1.275446 1.425042 under1 0
+(np.int64(1), np.int64(27), np.int64(0)) 3072 median,p95,max 6.119666 6.239506 9.239833 under1 0
+(np.int64(1), np.int64(27), np.int64(1)) 3072 median,p95,max 0.741645 0.762791 1.022458 under1 3071
+(np.int64(1), np.int64(125), np.int64(0)) 384 median,p95,max 10.853229 11.008425 11.261584 under1 0
+(np.int64(1), np.int64(125), np.int64(1)) 384 median,p95,max 1.274625 1.298969 1.527125 under1 0
+feasible                    sum  size
+water probe_count
+0     27             0  1024
+      125           18   128
+1     27           369  1024
+      125           11   128
+tight/test exact reference 1536
+(np.int64(0), np.int64(27), np.int64(0)) 1536 median,p95,max 0.753084 0.819344 1.141958 under1 1531
+(np.int64(0), np.int64(27), np.int64(1)) 1536 median,p95,max 0.711792 0.771739 1.162 under1 1534
+(np.int64(0), np.int64(125), np.int64(0)) 768 median,p95,max 1.316666 1.443844 1.733375 under1 0
+(np.int64(0), np.int64(125), np.int64(1)) 768 median,p95,max 1.127625 1.234402 1.504958 under1 0
+(np.int64(1), np.int64(27), np.int64(0)) 1536 median,p95,max 0.786645 0.864896 1.19225 under1 1532
+(np.int64(1), np.int64(27), np.int64(1)) 1536 median,p95,max 0.741896 0.815802 1.186416 under1 1531
+(np.int64(1), np.int64(125), np.int64(0)) 768 median,p95,max 1.357874 1.495498 1.808584 under1 0
+(np.int64(1), np.int64(125), np.int64(1)) 768 median,p95,max 1.16802 1.282335 1.592208 under1 0
+feasible                    sum  size
+water probe_count
+0     27           448   512
+      125          179   256
+1     27           153   512
+      125           37   256
+parallel/test exact reference 1024
+(np.int64(0), np.int64(27), np.int64(1)) 1536 median,p95,max 0.673812 0.696656 0.794292 under1 1536
+(np.int64(0), np.int64(27), np.int64(2)) 1536 median,p95,max 0.369459 0.381855 0.444458 under1 1536
+(np.int64(0), np.int64(125), np.int64(1)) 1536 median,p95,max 1.060021 1.091636 1.233375 under1 2
+(np.int64(0), np.int64(125), np.int64(2)) 1536 median,p95,max 0.57302 0.589344 1.062417 under1 1535
+(np.int64(1), np.int64(27), np.int64(1)) 1536 median,p95,max 0.698896 0.720719 0.979125 under1 1536
+(np.int64(1), np.int64(27), np.int64(2)) 1536 median,p95,max 0.380812 0.395948 0.433416 under1 1536
+(np.int64(1), np.int64(125), np.int64(1)) 1536 median,p95,max 1.09425 1.118365 1.281292 under1 0
+(np.int64(1), np.int64(125), np.int64(2)) 1536 median,p95,max 0.588896 0.603594 0.725625 under1 1536
+feasible                    sum  size
+water probe_count
+0     27           225   256
+      125          173   256
+1     27            76   256
+      125           26   256
+mantaflow/results
+lookup 96 exact 38 within1 82 regret 0.004928452638538119 outside 4
+model 96 exact 42 within1 87 regret 0.003882723149110545 outside 4
+model 480 median,p95,max 0.035916 0.039752 0.046292 under1 480
+mantaflow/transfer
+ensemble 96 exact 32 within1 69 regret 0.006401236520775151 outside 6
+lookup 96 exact 28 within1 74 regret 0.006125078999255491 outside 6
+original 96 exact 39 within1 76 regret 0.004724662177249952 outside 6
+ensemble 480 median,p95,max 0.16648 0.173508 0.246042 under1 480
+gas/results
+density 64 exact 49 within1 64 regret 0.003117130650207389 outside 11
+prior 64 exact 47 within1 64 regret 0.0034032656345516295 outside 11
+thermal 64 exact 42 within1 64 regret 0.0055334774777293025 outside 11
+density 240 median,p95,max 0.133875 0.169471 0.179833 under1 240
+thermal 240 median,p95,max 0.656729 0.893467 0.90875 under1 240
+first FLIP model on fresh transfer seeds 480 0.037708 0.039252 0.048167 under1 480
+resident (np.int64(0), np.int64(40)) 2048000 64 0.254687 0.29352145 0.3085 under1 64
+resident (np.int64(0), np.int64(128)) 67108864 64 0.2390835 0.25181254999999997 0.258875 under1 64
+resident (np.int64(0), np.int64(256)) 536870912 64 0.2453125 0.2467017 0.256958 under1 64
+resident (np.int64(1), np.int64(40)) 2048000 64 0.22756300000000002 0.3254168999999996 0.481875 under1 64
+resident (np.int64(1), np.int64(128)) 67108864 64 0.238646 0.26724385 0.270667 under1 64
+resident (np.int64(1), np.int64(256)) 536870912 64 0.237854 0.24409365 0.2565 under1 64
+acoustic 0 0.2293713703248947 0.8714481309104569
+acoustic 1 0.9958816103988248 0.8820530274628064

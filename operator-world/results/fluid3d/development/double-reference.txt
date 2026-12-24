@@ -1,0 +1,2 @@
+smoke max absolute score discrepancy 4.392567003186354e-08 native and independent best 0
+water max absolute score discrepancy 1.0808749566736109e-07 native and independent best 7
