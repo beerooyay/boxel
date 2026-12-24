@@ -14,6 +14,8 @@ Blaize Rouyea and Corey Bourgeois developed the underlying theory in their Octob
 
 ## Prism
 
+[Direct smoke forecasts](operator-world/results/forecast/README.md) reduced 16-frame density error from 21.78% to 8.48% on 20 new scenes. One M4 Max CPU query returned 17 final visibility scores in 0.252 ms at p95. Full final volumes took 7.12 ms at the median.
+
 [Exact decisions from partial worlds](operator-world/results/margins/README.md) covers the overlapping rain experiment, Lean proofs and Metal timings for 17 learned futures.
 
 [Learned futures and exact replay](operator-world/results/branches/README.md) · [NanoVDB](operator-world/results/rivals/nano.md) · [ZFP and Zstd](operator-world/results/rivals/zfp.md)

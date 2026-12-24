@@ -1,0 +1,17 @@
+Evaluating best.f32 e9af8e9df9a57946129ab8c023d11cb19b7c33f2ac095253d99366105d3c35a7
+A single
+rollout_l1 17.8652% prior 21.4340% gain +0.035687 95% [+0.019078, +0.051400] W/T/L 9/0/1
+final_l1 28.9654% prior 39.3267% gain +0.103613 95% [+0.064184, +0.141426] W/T/L 9/0/1
+effect_l1 34.0412% prior 40.2382% gain +0.061970 95% [+0.051192, +0.069629] W/T/L 10/0/0
+A four
+rollout_l1 15.0996% prior 18.7509% gain +0.036513 95% [+0.028205, +0.043668] W/T/L 10/0/0
+final_l1 22.3493% prior 30.6792% gain +0.083299 95% [+0.065528, +0.098307] W/T/L 10/0/0
+effect_l1 33.4708% prior 38.6876% gain +0.052167 95% [+0.040580, +0.063484] W/T/L 10/0/0
+B mean target miss {'lookup': 0.036037, 'model': 0.039196, 'oracle': 0.013625}
+B model vs net-43 gain +0.000471 95% [-0.008611, +0.010250] W/T/L 8/0/12
+B model vs lookup gain -0.003159 95% [-0.008897, +0.002532] W/T/L 8/1/11
+C mean target miss {'augmented': 0.040975, 'direct': 0.040769, 'lookup': 0.049557, 'model': 0.051603, 'oracle': 0.032048}
+C model vs net-43 gain +0.008683 95% [+0.002987, +0.014531] W/T/L 14/0/6
+C model vs lookup gain -0.002046 95% [-0.006868, +0.002932] W/T/L 10/0/10
+C model vs direct gain -0.010834 95% [-0.014726, -0.007121] W/T/L 1/0/19
+C augmented vs direct gain -0.000206 95% [-0.000805, +0.000275] W/T/L 9/1/10

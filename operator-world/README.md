@@ -1,5 +1,7 @@
 # Prism — 3D operator world (research pilot)
 
+[Direct smoke forecasts](results/forecast/README.md) reduced 16-frame density error from 21.78% to 8.48% on 20 new scenes. One M4 Max CPU query returned 17 final visibility scores in 0.252 ms at p95. Full final volumes took 7.12 ms at the median.
+
 [Exact decisions from partial worlds](results/margins/README.md) covers the overlapping rain experiment, Lean proofs and Metal timings for 17 learned futures.
 
 [Learned smoke forecasts and exact replay](results/branches/README.md) include a new Lean theorem, matched reruns and controller tests. See also [NanoVDB](results/rivals/nano.md), [ZFP and Zstd](results/rivals/zfp.md) and [Iota to Prism](results/rivals/LINEAGE.md).

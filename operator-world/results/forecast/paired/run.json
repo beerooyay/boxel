@@ -1,0 +1,13 @@
+{
+  "folder": "paired",
+  "root": "/tmp/prism-fresh",
+  "initial": "../branches/weights/net-43.f32",
+  "threads": 4,
+  "batch": 2,
+  "steps": 1250,
+  "seed": 412,
+  "interval": 50,
+  "lr": 0.00025,
+  "l1": 0.16,
+  "effect": 0.4
+}

@@ -1,0 +1,15 @@
+B combined trials, wall ms
+all 800 p50 6.829585 p95 9.511272 max 13.433200 under 1 ms 0
+median component times {'restore_ms': 0.036604, 'predict_ms': 6.773705, 'score_ms': 0.005292}
+view 800 p50 0.183667 p95 0.274548 max 0.590500 under 1 ms 800
+median component times {'restore_ms': 0.037729, 'predict_ms': 0.144562, 'score_ms': 0.001375}
+Counts matching best simulated delay {'augmented': 50, 'direct': 45, 'lookup': 31, 'oracle': 80, 'raw': 50}
+Mean misses {'augmented': 0.0185161, 'direct': 0.0223546, 'lookup': 0.0360372, 'oracle': 0.0136252, 'raw': 0.0183897}
+D combined trials, wall ms
+all 800 p50 7.122500 p95 9.294527 max 10.889900 under 1 ms 0
+median component times {'restore_ms': 0.040666, 'predict_ms': 7.068875, 'score_ms': 0.005167}
+view 800 p50 0.191417 p95 0.251962 max 0.310125 under 1 ms 800
+median component times {'restore_ms': 0.041188, 'predict_ms': 0.146958, 'score_ms': 0.001416}
+Counts matching best simulated delay {'augmented': 58, 'direct': 58, 'lookup': 40, 'oracle': 80, 'raw': 52}
+Mean misses {'augmented': 0.0178216, 'direct': 0.0189031, 'lookup': 0.0302198, 'oracle': 0.0123707, 'raw': 0.0192133}
+Selected weights and executable digests agree with the holdout lock.

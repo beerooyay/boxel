@@ -1,0 +1,12 @@
+After shutdown only, mean per scene. Change uses total absolute change per scene.
+                  after    change
+model     sid
+candidate 1    0.098023  0.228590
+          2    0.091773  0.260580
+reference 1    0.305462  0.416537
+          2    0.267250  0.415687
+              after    change
+model
+candidate  0.094898  0.244585
+reference  0.286356  0.416112
+Improved scenes {'after': 20, 'change': 20}

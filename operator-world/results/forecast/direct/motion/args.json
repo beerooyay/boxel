@@ -1,0 +1,12 @@
+{
+  "folder": "motion",
+  "root": "/tmp/prism-fresh",
+  "seed": 401,
+  "threads": 3,
+  "steps": 6500,
+  "interval": 250,
+  "batch": 2048,
+  "lr": 0.002,
+  "effect": 0.35,
+  "l1": 0.1
+}

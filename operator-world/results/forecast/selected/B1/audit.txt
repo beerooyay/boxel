@@ -1,0 +1,12 @@
+All 340 predicted opacities equal the independent evaluator.
+20 paired trials per scene. All 119,340 raw samples agreed across paths.
+Pooled wall p50, p95, max in ms, fraction under 1 ms. No trials removed.
+single  view  0.17294 0.25729 0.32008 100.00%
+single  all   4.87842 6.84047 7.15746 0.00%
+Median ratio of per-scene medians 28.08x
+four    view  0.20644 0.30159 0.59050 100.00%
+four    all   8.18927 11.74916 13.43320 0.00%
+Median ratio of per-scene medians 38.81x
+pooled  view  0.18865 0.29135 0.59050 100.00%
+pooled  all   6.82958 11.58616 13.43320 0.00%
+Median ratio of per-scene medians 33.51x
