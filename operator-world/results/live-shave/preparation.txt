@@ -1,0 +1,6 @@
+   Compiling prism-query v0.1.0 (/Users/beerooyay/dev/boxel-operator-world/prism-query)
+    Finished `release` profile [optimized] target(s) in 1.99s
+     Running `target/release/examples/certified_transport --live-shave`
+plan_ms=56.101292,updates=39887,inputs=6851
+moderate_ray_setup_ms=0.031709
+wide_ray_setup_ms=0.034458

@@ -1,0 +1,30 @@
+   Compiling prism-query v0.1.0 (/Users/beerooyay/dev/boxel-operator-world/prism-query)
+    Finished `release` profile [optimized] target(s) in 2.06s
+     Running unittests src/lib.rs (target/release/deps/prism_query-458c11953b9b4f3e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/query.rs (target/release/deps/query-83dbe00a2bcc85f8)
+
+running 4 tests
+test repeated_and_distant_actions_share_history ... ok
+test validates_work_and_address_limits ... ok
+test selection_keeps_shared_inputs_and_preserves_unselected_slots ... ok
+test prepared_plan_can_follow_an_observer ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/certified_transport.rs (target/release/examples/certified_transport-8f66116515e0f982)
+
+running 1 test
+test live_shave::tests::prefixes_enclose_actual_values ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/measure.rs (target/release/examples/measure-a8193cb914165683)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

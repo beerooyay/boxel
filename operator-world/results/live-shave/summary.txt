@@ -1,0 +1,16 @@
+moderate sweep static zero=0 mean_survivors=4.939 median_us=94.375 p95_us=107.625 max_us=165.500 exact_p95_us=99.958
+moderate sweep prefix7 zero=1020 mean_survivors=1.004 median_us=132.167 p95_us=154.875 max_us=246.875 exact_p95_us=99.958
+moderate sweep progressive zero=1020 mean_survivors=1.004 median_us=132.167 p95_us=267.958 max_us=377.125 exact_p95_us=99.958
+moderate sweep ray7 zero=1002 mean_survivors=1.021 median_us=2.542 p95_us=3.875 max_us=102.750 exact_p95_us=99.958
+moderate near_tie static zero=0 mean_survivors=7.075 median_us=100.375 p95_us=108.708 max_us=121.750 exact_p95_us=99.791
+moderate near_tie prefix7 zero=0 mean_survivors=2.000 median_us=235.250 p95_us=253.083 max_us=316.500 exact_p95_us=99.791
+moderate near_tie progressive zero=0 mean_survivors=2.000 median_us=365.584 p95_us=388.542 max_us=448.583 exact_p95_us=99.791
+moderate near_tie ray7 zero=0 mean_survivors=2.000 median_us=96.333 p95_us=101.542 max_us=123.458 exact_p95_us=99.791
+wide sweep static zero=0 mean_survivors=17.000 median_us=99.667 p95_us=103.750 max_us=269.958 exact_p95_us=100.000
+wide sweep prefix7 zero=978 mean_survivors=1.046 median_us=171.917 p95_us=191.292 max_us=283.250 exact_p95_us=100.000
+wide sweep progressive zero=978 mean_survivors=1.046 median_us=314.417 p95_us=357.750 max_us=474.500 exact_p95_us=100.000
+wide sweep ray7 zero=898 mean_survivors=1.170 median_us=5.833 p95_us=101.250 max_us=110.125 exact_p95_us=100.000
+wide near_tie static zero=0 mean_survivors=17.000 median_us=99.459 p95_us=103.875 max_us=125.333 exact_p95_us=100.125
+wide near_tie prefix7 zero=0 mean_survivors=2.001 median_us=264.250 p95_us=273.959 max_us=468.083 exact_p95_us=100.125
+wide near_tie progressive zero=0 mean_survivors=2.001 median_us=410.125 p95_us=433.291 max_us=781.708 exact_p95_us=100.125
+wide near_tie ray7 zero=0 mean_survivors=2.491 median_us=98.708 p95_us=107.542 max_us=194.375 exact_p95_us=100.125

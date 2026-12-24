@@ -1,0 +1,24 @@
+Input: user-attached prism_laser_certificate.c, unchanged.
+Run: Apple Clang -O3 -ffp-contract=off, Apple M4 Max.
+Command: ./laser 40 16 7 4 1
+H=40 scenarios 16, wrong decisions 0, nonmonotone 0
+updates/decision: full plate x17 73522211 | exact local x17 16629655 | exact local bisect 6131686 | certified 269916
+cells read: plate 320271, exact cone box 151654, certified 1844
+ms/decision one core: exact local bisect 9.336 | certified mean 0.837 p50 0.843 p95 1.228 max 1.228
+radius needed: R2:0 R3:9 R4:7 R6:0 R8:0 R12:0 R16:0 R24:0 R40:0
+answers(-1..16): 0 0 0 1 6 9 0 0 0 0 0 0 0 0 0 0 0 0
+
+Interpretation: all 16 reached a reported radius shorter than the horizon.
+There is no Shave code in the supplied C file. No independent reproduction
+of the quoted 120 shaved runs was possible with the supplied files.
+The benchmark uses round-to-nearest enthalpy updates. Real-arithmetic
+operator monotonicity and a CFL estimate do not certify their machine-level
+implementation. The running maximum checks directly heated surface cells.
+Extending the conclusion to the full plate relies on a discrete maximum
+principle with the model's stated initial, boundary and time-step conditions.
+The radius ladder ends at 40. For H > 40 the program can count an unresolved
+case as a scenario without counting it as a wrong decision. Report unresolved
+results separately before treating the longer run as universally certified.
+The memo's small-window cell counts are final box volumes, not instrumented
+memory traffic across all attempts. Neither the reproduction nor the memo
+validates a safety limit on real hardware.

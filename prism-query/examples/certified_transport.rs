@@ -1,4 +1,7 @@
 //! Certify a nearest-target action for the nonlinear six-bin transport rule.
+#[path = "transport/live_shave.rs"]
+mod live_shave;
+
 use prism_query::{Cell, Plan};
 use std::{hint::black_box, time::Instant};
 
@@ -111,6 +114,10 @@ fn candidates(predictions: &[Interval; CHOICES], target: f32) -> u64 {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--live-shave") {
+        live_shave::benchmark();
+        return;
+    }
     if std::env::args().any(|arg| arg == "--lanes") {
         audit_lanes();
         return;
