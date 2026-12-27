@@ -1,0 +1,179 @@
+\documentclass[11pt]{amsart}
+\usepackage{graphicx,booktabs}
+\usepackage[hidelinks]{hyperref}
+\newtheorem{theorem}{Theorem}
+\addtolength{\textheight}{2\baselineskip}
+\title[Prism and certified decisions]{Prism: How Much of a World Do You Need to Read to Prove Which Action Wins?}
+\author{Blaize Rouyea}
+\address{RB Labs}
+\email{blaize@rblabs.cloud}
+\author{Corey Bourgeois}
+\address{RB Labs}
+\email{corey@rblabs.cloud}
+\date{December 2026}
+\subjclass[2020]{Primary 68U20, 65G40. Secondary 65M06.}
+\keywords{interval arithmetic, local simulation, optical transport, certified decisions}
+\begin{document}
+\begin{abstract}
+Which of 17 actions brings three probes closest to a heat target? We ask how much of a local simulation we have to read to prove the answer. Prism traces incoming rays to bound their effect at the probes and runs exact replay when the bounds leave more than one possible winner. On 1,024 attainable targets per class in a nonlinear 3D light-and-heat model, class caps alone settled no choices. Reading the upper 16 bits of each binary32 input, including seven fraction bits, settled 982 moderate and 299 wide cases. Reading full words at the same sites settled 996 and 646. Reading prefixes first and adding precision as needed reduced median prepared query time from 103.4 microseconds to 4.8 and 5.8, respectively. The wide p95 stayed close to exact replay. Every tested decision agreed with the reference solver. We report the original sweep and its 497 moderate and 852 wide out-of-range targets separately from the attainable and deliberate near-tie tests.
+\end{abstract}
+
+\maketitle
+\section{We wanted to read less}
+In Iota we stored the high and low bits of a number separately \cite{iota}. Suppose we leave the low bits unread. Can anything in them change the answer? In October we asked a similar question about heat. We wanted to know how far an event could matter once we set a tolerance \cite{old}. One question was about bits. The other was about space.
+
+The optical example grew out of Corey's \emph{Light Prism Voxel} draft. The matter in each cell determines how much light it absorbs, and the absorbed light can change that matter before the next step. For background on directional transport in sparse voxel octrees, see Max \cite{max}. We start on a regular grid so the packet paths are easy to follow.
+
+Here we take three heat readings at tick 16 and choose the closest of 17 schedules to a target. Say one schedule misses by 3 and another misses by somewhere between 4 and 9. We can rule out the second one. If its range is 2 to 5, we have more work to do. How much of the world do we have to read before we can make the choice?
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{live-shave-results.pdf}
+\caption{There are 17 actions, 16 ticks and three probes. The bar gives the median. The diamond marks p95. The sweeps include 497 moderate and 852 wide targets outside the range the actions can reach. To test close decisions, we put other targets between adjacent exact scores.}
+\end{figure}
+
+\section{What can we leave out?}
+Take one probe at tick 16 and ask which values it uses from tick 15. For each of those values, ask the same question about tick 14. Work backward to the start and repeat for the other probes. Every dependency we encounter goes into the schedule. A cell outside this set has no path to an output through the declared updates within the chosen time.
+
+Now put two actions side by side. At a particular cell and tick we can share a result if the local action and the ordered input histories agree. Start from the common snapshot. Matching inputs give matching values, so the same deterministic update gives the same next value. The artifact checks this induction in Lean. This is how we use numerical dependence and earlier methods for sharing simulation work \cite{cfl,clonex,granular,diff}.
+
+Next ask how much of a starting value we have to read. We use finite nonnegative binary32 values, with zero stored as positive zero. Their unsigned bit patterns are in numeric order. Write $p$ for the prefix and $b$ for the unread bit count. Finish the pattern with zeros to get $p2^b$ and with ones to get $(p+1)2^b-1$. The true value lies between the decoded endpoints. In the benchmark we read one 16-bit word that contains the sign, exponent and seven fraction bits. When we say seven-bit below, we are counting only the fraction bits. We can fetch the lower 16 bits if we need them.
+
+\begin{theorem}[Exact decision from bounded futures]
+For each action $i$, let $[L_i,U_i]$ enclose its exact loss. Lower losses win, with ties going to the lower index. Choose an index $j$ with the smallest pair $(U_j,j)$ in lexicographic order. Keep the actions satisfying $(L_i,i)\le(U_j,j)$. Exact choice among the survivors gives the same winner as exact choice among all actions. A sole survivor can be returned directly.
+\end{theorem}
+
+\begin{proof}
+The incumbent $j$ survives because $L_j\le U_j$. For an action we drop, even its best possible pair is worse than $(U_j,j)$. The true pair for $j$ can only improve on that upper bound. The dropped action therefore loses to $j$ in every allowed completion. We can repeat the same test after getting tighter bounds on any of the survivors.
+\end{proof}
+
+Comparing the loss intervals uses branch and bound \cite{bb}. Sui and Tang study how few evaluations can settle a selection \cite{cas}. Zhang and Wang bound which actions to re-screen in a learned world model \cite{rescreen}. Our bounds come from reading starting values of a spatial simulation. Lean checks the prefix and decision rules and the composition of sound intervals. It takes the local numerical enclosure as a hypothesis. Here is the argument for that enclosure.
+
+
+\subsection*{What happens when the bounds touch?}
+Take three actions numbered 0, 1 and 2. Suppose their loss intervals are $[3,5]$, $[2,3]$ and $[3,6]$. Action 1 has the best upper bound. Action 2 cannot beat it: the best it can do is tie at 3, and its index is higher. Action 0 stays in. If both actions end up at 3, action 0 wins. So the same lower endpoint can be enough to drop one action and still leave another in the running.
+
+Say the next read narrows action 1 to $[2,2.5]$. Now action 0 can go too. This is what we mean by certifying a choice. We still do not know the exact loss of action 1, but the missing digits can no longer change which action wins. If the intervals still touch in a way that could change the choice, we replay the surviving actions from the original snapshot.
+
+\section{Where the light came from}
+Picture light arriving from the left. The cell keeps some and sends the rest to the right. If the cell gets warmer, it keeps more of the next packet. The cell to the right can then receive less. That is why two globally ordered hot and cold runs do not bound every channel by the usual monotonicity argument \cite{coogan}.
+
+Each cell holds six optical values and heat $h$. Per tick, the cell absorbs the fraction $\alpha(h)=\min(0.9,0.03+0.1h)$ of each incoming packet. It adds the absorbed energy to its heat and subtracts it from the packet, which continues in the same direction. A source can add light to a packet. We use one band, dimensionless values and no scattering or re-emission.
+
+Our first try was to put intervals wherever we would normally put numbers. Rounded addition and nonnegative multiplication preserve endpoint order. If the incoming energy lies in $[a,b]$ and the absorbed energy lies in $[c,d]$, subtract the upper absorbed value from the lower incoming value, and vice versa, using the reference rounding. The cell absorbs between zero and the full incoming packet, so we can clamp the transmitted interval to $[\max(0,a-d),\min(b,b-c)]$. This gives a bound through the whole graph. It still makes us visit much of that graph.
+
+We then asked where the packet at the probe came from. It had followed a straight line. A packet can cross each of the two fixed source cells at most once. Only one direction can receive a pulse. That gives us an upper bound on arriving light. Start with the class's initial heat cap, add the largest permitted absorption at the first tick, and repeat using the previous cap. The heat caps bound attenuation along each path. That leaves two affine expressions for the light reaching a probe in terms of the packet's starting value. In a query we read that starting value and advance heat intervals at the probes.
+
+The ray calculation skips the initial heat along each path. Its bound assumes that every initial heat and optical value in the dependency graph falls within the stated class caps. Our generator supplies snapshots within those caps. A host supplying its own snapshots has to enforce or check the caps before using the bound.
+
+\subsection*{How wide is the roundoff allowance?}
+On each hop the reference adds the source, multiplies to get the absorbed amount and subtracts that amount from the packet. In the optical range $[0,1]$ the absolute error of each binary32 rounding is at most $2^{-25}$. We bound the rounded coefficient $\alpha$ itself by using the same monotone binary32 function at both heat endpoints. An earlier error gets multiplied by a transmission factor at most one. The three packet operations can accumulate at most $16\cdot3\cdot2^{-25}$ over the path.
+
+We also allow $256\cdot2^{-52}$ per ray for the binary64 preparation and evaluation. Coefficients, offsets and amounts have magnitude at most one. For each of at most 16 hops, count the factor subtraction, the gain multiplication, and the addition and multiplication for the offset. Previous errors are carried by factors at most one, and a factor error multiplies a value of magnitude at most one. Including the final product and additions, 256 unit-scale rounding terms give a conservative bound. Widening each endpoint by $2\cdot10^{-6}$ covers both allowances. Rounding the widened endpoints to binary32 preserves the enclosure of the binary32 reference value. At each probe we keep the reference order of operations, then take the mean heat and measure its distance from the target.
+
+Scattering, moving sources or heat exchange between cells would change the ray argument. The shared replay can still use those updates if we give it their dependencies.
+
+
+\subsection*{What goes into a query?}
+The fixed pieces are the update rule, the two source locations, the list of schedules, the probes and the horizon. We use these to build the shared replay schedule. The ray preparation also uses the class caps to bound how much light each packet could lose on its way to a probe. A new snapshot from the same class can use that preparation again. Change the caps or move a source and the prepared bounds have to be checked again.
+
+A query supplies a snapshot and a target. The staged method starts by decoding intervals from the high words at the ray starting sites. It advances probe heat bounds, turns the resulting score ranges into loss ranges and applies the survivor test. For a score interval $[a,b]$ and target $t$, the real-arithmetic lower bound on absolute loss is the distance from $t$ to $[a,b]$. The upper bound is $\max(|a-t|,|b-t|)$. In the rounded calculation the endpoint operations use the reference rounding. If the first test leaves more than one action, the full-word pass removes uncertainty about the starting optical values read at those sites. It still uses the same attenuation bounds along the rays. Exact replay is the final step when that remaining uncertainty matters.
+
+\section{How often could we stop?}
+We ran optimized Rust on one Apple M4 Max. We used 17 schedules at two sources on the same optical line and sampled three probes after 16 ticks. The moderate caps on optical values and heat were 0.0002 and 0.001. The wide caps were 0.004 and 0.04. Each class had 1,024 seeded snapshots for the sweep and 1,024 cases with targets midway between adjacent exact scores. We placed those targets before timing and rotated the order of the methods.
+
+
+\begin{table}[t]
+\centering
+\caption{Prepared p95 latency in microseconds. The last column counts ray queries with no exact simulation out of 1,024.}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Workload & Exact & Direct 7-bit & Ray 7-bit & No replay \\
+\midrule
+Moderate sweep & 100.0 & 154.9 & 3.9 & 1,002 \\
+Wide sweep & 100.0 & 191.3 & 101.3 & 898 \\
+Moderate near tie & 99.8 & 253.1 & 101.5 & 0 \\
+Wide near tie & 100.1 & 274.0 & 107.5 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+First we counted the decisions that never needed exact replay. With intervals throughout the graph, seven fraction bits settled 1,020 moderate sweep cases and 978 wide cases. Then we looked at the clock. Even with those skips, the interval graph took longer than exact replay. Starting with three fraction bits and trying again at seven cost more. Both passes read the same upper word.
+
+The ray medians on the original sweep were 2.5 and 5.8 microseconds. On the near ties, the bounds left us an average of 2.00 moderate or 2.49 wide actions to check. We still needed replay, and the tails cost a little more. All 4,096 sweep and near-tie decisions agreed with the reference. Replayed survivor states matched bit for bit, and every tested ray interval contained the corresponding exact score. Those interval checks included ten extra corner or patterned states.
+
+Before fallback there are 291 prefix cell accesses. Charge all seven high words each time, including repeated accesses, and the logical payload is at most 4,074 bytes. Reading both words of all seven channels at the 6,851 initial cells of the exact schedule gives 191,828 bytes. The data were already in memory. Generating and storing the snapshots took about 28 microseconds at p95 outside query timing. Building the shared schedule took about 56 milliseconds and preparing ray factors about 0.03 milliseconds per class. Every measured query finished within a millisecond on this host.
+
+\subsection*{Which targets could an action reach?}
+We went back to the original sweep and counted. In the moderate group, 497 targets were outside the range of the exact scores. The rays settled all 497 and 505 of the 527 inside. For wide inputs, they settled all 852 outside the range and 46 of the 172 inside. A target past either end still has a closest action. How often we ask for one changes the count.
+
+We kept the same snapshots. This time we placed each target at its original seeded quantile between the smallest and largest exact scores. We used those scores only to build the test before timing. Then we tried the same rays with the caps alone, the high words, and the full words at the same sites.
+
+
+\begin{table}[t]
+\centering
+\caption{Number of attainable queries settled without exact replay, out of 1,024 per class. Every column uses the same straight-ray enclosure. The cap-only column reads no snapshot.}
+\small
+\begin{tabular}{lrrr}
+\toprule
+Class & Class caps alone & Seven-bit rays & Full-word rays \\
+\midrule
+Moderate & 0 & 982 & 996 \\
+Wide & 0 & 299 & 646 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The caps settled zero. In the wide class the high words settled 299 and the full words settled 646. In the moderate class those counts were 982 and 996. Those are three different amounts of evidence fed to the same ray calculation.
+
+We also timed a staged query. Read the high words first. If more than one action survives, fetch the full ray inputs. If the choice is still unresolved, replay the remaining actions. The exact median was 103.4 microseconds for both classes. The staged medians were 4.8 and 5.8, and the staged p95 values were 5.8 and 103.0, compared with exact p95 values of 108.4 and 107.7. Full-word rays gave medians of 4.8 and 4.9, with p95 values of 5.3 and 101.8. Every timed answer matched the reference.
+
+Why start with the high word if the full word is already sitting in memory? Some queries can stop before reading the rest. Following the rays saves the time measured here. The high words can save bytes, and a second pass can cost time. We haven't measured the tradeoff when the low words are more expensive to fetch.
+
+
+\subsection*{Which part saved the time?}
+There are two savings to keep apart. The ray bound saves visits to intermediate cells. The prefix saves reads at the cells we still visit. The direct interval experiment shows why that distinction matters: it avoided many full replays and still lost on time. The full-word ray experiment goes the other way. It read more of the input at each ray site and had a lower median than the staged method in the wide class. In this in-memory test, getting the rest of a word could be cheaper than making another pass.
+
+The wide attainable tail shows what happens when the bound is not enough. Full words settle 646 of 1,024 cases, leaving 378 that still require replay. Those cases can come from uncertainty in attenuation or losses close enough that the intervals cannot separate them. We did not measure how many were due to each cause. This is why we report both the number of decisions made without replay and the p95. The first says how often the bound was enough. The second shows the cost of the harder queries to someone using the method.
+
+\section{When an easier calculation is available}
+For a linear wave, we can take one dot product against the initial state and add 17 fixed offsets. That took 4.6 microseconds at p95. It agreed with binary32 replay on all 1,024 ordinary targets and 579 of 1,024 targets put at decision boundaries. A change in the rounding order is enough to change some of those close choices.
+
+We also ran the nonlinear control in contiguous action lanes with two rolling spatial buffers. Its states agreed with exact shared replay. It took 1.693 milliseconds at p95, compared with 0.111 for exact sharing on that workload. At the measured medians the difference in setup took about 34 queries to pay back.
+
+\subsection*{Could the same test choose a laser power?}
+Heat conduction gives a case where two full completions are enough. Suppose a fixed update preserves the order of its input temperatures. List the powers from lowest to highest and assume the peak is nondecreasing in power. To force the highest safe interior power to be $j$, check that $j$ is safe in the hottest allowed completion and that $j+1$ is unsafe in the coldest. If either test fails, one of those completions already contradicts the proposed answer. At the ends of the list the inequality without a rival drops out. The Lean statement assumes the needed order property.
+
+We reran 16 examples from a C implementation that moves a laser over a plate and puts hot and cold walls around a small region. At 40 steps, all 16 choices agreed with full-plate replay. The average number of updates was about 270,000, against 6.13 million for exact local bisection. The C program rounds to nearest and uses approximate properties. Checking the peak away from the directly heated footprint requires a discrete maximum principle. The radius ladder can run out on longer horizons. This reproduction covers the spatial walls and reports decisions of the simulation. It does not cover the separate laser experiments on shaved inputs or establish a safe setting for hardware. The application was motivated by a published laser control study \cite{laser}.
+
+
+\section{What is still unread?}
+The first pass with intervals saved exact updates and cost more time. We got the time back when we worked out where those packets came from. Then we counted which targets the actions could actually reach. That check changed how we read the first figure. It also made the two zeroes in Table 2 worth keeping. Knowing the most heat we had allowed everywhere was too little information to choose an action. A few starting values, in the right places, often gave us enough.
+
+The choice is exact for the reference update used here. The Blender forecasts in our earlier work are empirical. A pressure projection or a particle transfer has different dependencies from a packet moving in a straight line. We also haven't measured how much time the Shave saves when the low words have to come from a slower store. Both words were already in memory in this test.
+
+If we shave again after each tick, there is another question. A ledger can tell us the total heat stayed the same. It cannot by itself say whether the part we moved would have reached one of the three probes. What we'd like to know is how much of that history could still change the choice.
+
+\section*{Artifacts}
+The source archive contains the benchmarks, the timing rows, the plotting script and the Lean statements. The earlier Prism package contains the fluid data.
+
+\section*{Writing and computation}
+OpenAI's ChatGPT assisted with drafting and revision, including the worked example and expanded benchmark explanation, as well as numerical experiments, benchmark code and Lean formalization. Anthropic's Claude assisted with the exploratory laser code, checks and manuscript wording. The machine-checked statements and the numerical measurements have separate scopes.
+
+\begin{thebibliography}{10}
+\setlength{\itemsep}{0pt}
+\bibitem{old} B. Rouyea and C. Bourgeois, \emph{Certified locality in diffusive simulation}, 2026. \url{https://www.alphaxiv.org/abs/2610.diffusive-simulation-tolerance-footprints}
+\bibitem{iota} B. Rouyea and C. Bourgeois, \emph{The iota gateway: Active evidence transport for neural weights}, 2026. \url{https://www.rblabs.cloud/iota-gateway}
+\bibitem{max} N. Max, \emph{Global illumination in sparse voxel octrees}, Vis. Comput. \textbf{38} (2022), 1443--1456. \url{https://doi.org/10.1007/s00371-021-02078-6}
+\bibitem{cfl} R. Courant, K. Friedrichs, and H. Lewy, \emph{On the partial difference equations of mathematical physics}, IBM J. Res. Dev. \textbf{11} (1967), 215--234. \url{https://doi.org/10.1147/rd.112.0215}
+\bibitem{clonex} S. B. Yoginath and K. S. Perumalla, \emph{Scalable cloning on large-scale GPU platforms with application to time-stepped simulations on grids}, ACM TOMACS \textbf{28} (2018), article 5. \url{https://doi.org/10.1145/3158669}
+\bibitem{granular} P. Pecher et al., \emph{Granular cloning: Intra-object parallelism in ensemble studies}, SIGSIM PADS, 2018, 165--176. \url{https://doi.org/10.1145/3200921.3200927}
+\bibitem{diff} M. Hanai et al., \emph{Exact-differential simulation}, ACM TOMACS \textbf{29} (2019), article 18. \url{https://doi.org/10.1145/3301499}
+\bibitem{bb} S. Ross et al., \emph{Online planning algorithms for POMDPs}, J. Artif. Intell. Res. \textbf{32} (2008), 663--704. \url{https://pmc.ncbi.nlm.nih.gov/articles/PMC2748358/}
+\bibitem{cas} Y. Sui and Y. Tang, \emph{Certify the decision, not every score: Exact top-$k$ selection from few evaluations}, arXiv:2610.14996, 2026. \url{https://arxiv.org/abs/2610.14996}
+\bibitem{rescreen} G. Zhang and Y. Wang, \emph{Certified directional re-screening for real-time planning with learned world models}, arXiv:2612.36767, 2026. \url{https://arxiv.org/abs/2612.36767}
+\bibitem{coogan} S. Coogan, \emph{Mixed monotonicity for reachability and safety in dynamical systems}, IEEE CDC tutorial, 2020. \url{https://coogan.ece.gatech.edu/papers/pdf/coogan2020mmtutorial.pdf}
+\bibitem{laser} S. Halilovic, Y. Zhang, and D. M. Tartakovsky, \emph{Model predictive control for laser thermal processing}, arXiv:2607.13289, 2026. \url{https://arxiv.org/abs/2607.13289}
+\end{thebibliography}
+\end{document}
